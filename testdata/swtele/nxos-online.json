@@ -1,0 +1,18 @@
+{
+  "show running-config": "hostname LAB-EDGE\ninterface Ethernet1/7\n switchport access vlan 171",
+  "show interface transceiver details": "Ethernet1/7\n    transceiver is not present",
+  "show port-channel summary": "Group Port-       Type     Protocol  Member Ports\n      Channel",
+  "show environment": "Temperature:",
+  "show interface counters": "Port     InOctets   InUcastPkts\nEth1/7   1024       4",
+  "show interface counters errors": "Port     Align-Err   FCS-Err\nEth1/7   0           0",
+  "show ip interface brief vrf all": "IP Interface Status for VRF \"default\"\nInterface   IP Address    Interface Status\nVlan171     192.0.2.254   protocol-up/link-up/admin-up",
+  "show logging last 100": "2026 Dec 3 09:00:00 LAB-EDGE %ETHPORT-5-IF_UP: Interface Ethernet1/7 is up",
+  "show clock": "09:00:00.000 UTC Thu Dec 3 2026",
+  "show ntp peer-status": "remote local st poll reach delay vrf\nTotal peers: 0",
+  "show vrf": "VRF-Name  VRF-ID  State  Reason\ndefault   1       Up     --",
+  "show ip route summary vrf all": "IP Route Table for VRF \"default\"\nTotal number of routes: 1\nTotal number of paths: 1",
+  "show ipv6 route summary vrf all": "IPv6 Routing Table for VRF \"default\"\nTotal number of routes: 0\nTotal number of paths: 0",
+  "show ip ospf neighbors vrf all": "OSPF Process ID 1 VRF default\nTotal number of neighbors: 0",
+  "show bgp vrf all all summary": "BGP summary information for VRF default, address family IPv4 Unicast\nBGP table version is 1, IPv4 Unicast config peers 0, capable peers 0",
+  "show cdp neighbors detail": "Total cdp entries displayed : 0"
+}

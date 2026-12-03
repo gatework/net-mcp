@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Build the pinned Go modules and exercise every advertised operation in five domains."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+DOMAINS = ("netops", "fabric", "wireless", "swtele", "baseline")
+
+
+def go(*args):
+    return subprocess.check_output(["go", *args], cwd=ROOT, text=True).strip()
+
+
+def verify(args, work):
+    work.mkdir(parents=True, exist_ok=True)
+    binary = work / "bin"
+    binary.mkdir(exist_ok=True)
+    packages = ["./cmd/net-mcp", "./testdata/routecheck", "./testdata/routefixture", "./testdata/stoneos"]
+    modules = {}
+    for name in args.domains:
+        module = "github.com/gatework/" + ("netops-cli" if name == "netops" else name)
+        packages.append(module + "/cmd/" + name)
+        modules[name] = module
+    if "fabric" in args.domains and "netops" not in args.domains:
+        packages.append("github.com/gatework/netops-cli/cmd/netops")
+    go("build", "-trimpath", "-o", str(binary) + os.sep, *packages)
+    sources = {name: go("list", "-m", "-f", "{{.Dir}}", module) for name, module in modules.items()}
+    with tempfile.TemporaryDirectory(prefix="private-recordings-", dir=work) as recording:
+        for name in args.domains:
+            if name == "netops":
+                command = ["scripts/verify-netops-routes.py", "--cli", binary / name, "--fixture",
+                           binary / "routefixture", "--ssh", binary / "stoneos"]
+            else:
+                command = [f"scripts/verify-{name}.py", "--" + name, binary / name, "--skip-codex"]
+                if name in ("fabric", "wireless", "baseline"):
+                    command += ["--" + name + "-source", sources[name]]
+                command += ["--ssh-fixture", binary / "stoneos"]
+                if name == "fabric":
+                    command += ["--netops", binary / "netops"]
+            coverage = {}
+            for transport in ("http", "stdio"):
+                trace = work / f"{name}.{transport}.jsonl"
+                trace.write_text("")  # A previous invocation cannot satisfy this run.
+                trace.chmod(0o600)
+                env = {**os.environ, "GATEWORK_VERIFY_TRACE": str(trace), "GATEWORK_VERIFY_TRANSPORT": transport,
+                       "EXPECT_RECORD_DIR": recording, "PYTHONDONTWRITEBYTECODE": "1"}
+                print(f"Verifying {name} over {transport}", flush=True)
+                subprocess.run([sys.executable, *command, "--net-mcp", binary / "net-mcp"], check=True, cwd=ROOT, env=env)
+                subprocess.run([binary / "routecheck", name, trace], check=True)
+                coverage[transport] = outcomes(name, trace)
+            report = compare(name, coverage)
+            (work / (name + ".routes.json")).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+
+
+def outcomes(name, trace):
+    results = {}
+    with trace.open() as stream:
+        for line in stream:
+            row = json.loads(line)
+            tool = row["tool"]
+            doc = row.get("document")
+            if not tool.startswith(name + "_") or not doc or doc["result"] is None:
+                continue
+            if doc["status"] not in ("error", "invalid", "failed", "interrupted"):
+                results.setdefault(tool, []).append({"schema": doc["schema"], "status": doc["status"],
+                                                     "arguments": row["arguments"]})
+    return results
+
+
+def compare(name, by_transport):
+    http, stdio = by_transport["http"], by_transport["stdio"]
+    scoped = {"netops_watch_status", "netops_watch_cancel"} if name == "netops" else set()
+    if (set(stdio) - set(http)) != scoped or set(http) - set(stdio):
+        raise RuntimeError(f"{name}: transport catalogs differ: {sorted(set(http) ^ set(stdio))}")
+    for tool in http:
+        http_shapes = {(doc["schema"], doc["status"]) for doc in http[tool]}
+        stdio_shapes = {(doc["schema"], doc["status"]) for doc in stdio[tool]}
+        # HTTP watch returns the completed samples, including partial rounds.
+        # Stdio returns a ticket; callers retrieve the outcome separately.
+        if tool in ("wireless_watch", "swtele_watch"):
+            if not http_shapes.intersection(stdio_shapes):
+                raise RuntimeError(f"{tool}: incompatible watch results: {http_shapes} vs {stdio_shapes}")
+        elif http_shapes != stdio_shapes:
+            raise RuntimeError(f"{tool}: response schema or status differs: {http_shapes} vs {stdio_shapes}")
+    return {"schema": "gatework.route-verification.v1", "domain": name, "routes": [
+        {"tool": tool, "http": http.get(tool, []), "stdio": stdio[tool]} for tool in sorted(stdio)]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--domains", nargs="+", choices=DOMAINS, default=DOMAINS)
+    parser.add_argument("--output", type=Path, help="retain the per-domain JSONL fixture evidence and binaries")
+    args = parser.parse_args()
+    if args.output:
+        verify(args, args.output.resolve())
+    else:
+        with tempfile.TemporaryDirectory(prefix="net-mcp-routes-") as directory:
+            verify(args, Path(directory))
+
+
+if __name__ == "__main__":
+    main()

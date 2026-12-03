@@ -3,9 +3,13 @@ module github.com/gatework/net-mcp
 go 1.26.0
 
 require (
-	github.com/gatework/netops v0.21.1
-	github.com/gatework/netops-cli v0.4.0
-	github.com/google/jsonschema-go v0.4.3
+	github.com/gatework/baseline v0.14.0
+	github.com/gatework/fabric v0.20.0
+	github.com/gatework/firemon v0.21.0
+	github.com/gatework/netops v0.22.1
+	github.com/gatework/netops-cli v0.5.0
+	github.com/gatework/swtele v0.17.0
+	github.com/gatework/wireless v0.15.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )
 
@@ -35,15 +39,11 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/gatework/bam v0.4.2 // indirect
 	github.com/gatework/bam-cli v0.2.0 // indirect
-	github.com/gatework/baseline v0.13.0 // indirect
 	github.com/gatework/expect v0.7.0 // indirect
-	github.com/gatework/fabric v0.19.0 // indirect
-	github.com/gatework/firemon v0.20.1 // indirect
 	github.com/gatework/net-connector v0.21.0 // indirect
-	github.com/gatework/swtele v0.16.0 // indirect
-	github.com/gatework/wireless v0.14.1 // indirect
 	github.com/gobwas/glob v1.1.0 // indirect
 	github.com/gofrs/flock v0.13.2 // indirect
+	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/renameio/v2 v2.0.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // indirect

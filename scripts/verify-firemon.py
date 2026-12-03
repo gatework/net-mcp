@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""Verify both Firemon CLI generations, the HTTP catalog and an actual Codex conversation."""
+import argparse
+import contextlib
+import functools
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.request
+
+import stdio_client
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "testdata" / "firemon"
+FILE = "tickets.csv"
+FLOW = {"src": "10.0.0.5", "dst": "198.51.100.20", "service": "tcp/80"}
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+@functools.cache
+def cli_actions(binary):
+    def walk(path):
+        help_text = subprocess.check_output([binary, *path, "--help"], text=True)
+        body = help_text.partition("操作选项：")[0]
+        children = re.findall(r"^  ([a-z][a-z0-9-]*) +(?=[\u4e00-\u9fffA-Z])", body, re.M)
+        if path == ["change"] and "--plan" in help_text and not children:
+            return ["change_" + a for a in ("plan", "show", "verify", "apply")]
+        actions = ["_".join(path)] if path and (not children or path == ["converge"]) else []
+        for name in children:
+            if name not in ("completion", "help"):
+                actions.extend(walk(path + [name]))
+        return actions
+
+    return {"firemon_" + name for name in walk([])}
+
+
+def prepare(directory):
+    conf = directory / "conf"
+    profiles = conf / "environments"
+    profiles.mkdir(parents=True)
+    (profiles / "lab.yml").write_text("inventory: devices.yml\n")
+    (profiles / "devices.yml").write_text("devices:\n  - {id: LAB, mgmt: 192.0.2.30, platform: hillstone}\n")
+    data = directory / "data"
+    artifacts = data / "environments" / "lab" / "artifacts"
+    shutil.copytree(FIXTURE, artifacts)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("FIREMON_", "GATEWORK_", "NET_MCP_", "NC_DEVICE_", "ALIYUN_", "ALIBABA_CLOUD_"))}
+    env.update(GATEWORK_CONFIG_HOME=str(conf), GATEWORK_DATA_HOME=str(data), GATEWORK_ENVIRONMENT="lab")
+    return artifacts, env
+
+
+def binary_identity(label, binary):
+    version = subprocess.check_output([binary, "--version"], text=True).strip()
+    info = subprocess.check_output(["go", "version", "-m", binary], text=True)
+    revisions = re.findall(r"^\s*build\s+vcs\.revision=(\w+)$", info, re.M)
+    module = re.search(r"^[ \t]*mod[ \t]+github\.com/gatework/firemon[ \t]+(\S+)[^\n]*\n(?:[ \t]*=>[ \t]+(.+))?", info, re.M)
+    require(module is not None, f"{binary}: missing Firemon module identity")
+    sha = hashlib.sha256(binary.read_bytes()).hexdigest()
+    source = module[1] + (f" => {module[2].strip()}" if module[2] else "")
+    print(f"{label}: {binary}, {version}, module {source}, revision {revisions[0] if revisions else 'unavailable'}, SHA-256 {sha}", flush=True)
+    return version
+
+
+def legacy_cli(work, supplied):
+    tag = "v0.16.1"
+    if supplied:
+        binary = supplied.resolve(strict=True)
+        require(binary_identity("historical reference", binary) == f"firemon {tag}",
+                f"{binary} does not identify itself as {tag}")
+        return binary
+    repo = ROOT.parent / "firemon"
+    ref = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"],
+                         capture_output=True, text=True)
+    if ref.returncode:
+        print(f"Historical Firemon comparison skipped: local tag {tag} unavailable; supply --legacy-firemon to verify it.", flush=True)
+        return None
+    checkout = work / "legacy-source"
+    revision = ref.stdout.strip()
+    subprocess.run(["git", "clone", "--quiet", "--local", "--no-checkout", repo, checkout], check=True)
+    subprocess.run(["git", "-C", checkout, "checkout", "--quiet", "--detach", revision], check=True)
+    binary = work / "firemon-legacy"
+    subprocess.run(["go", "build", "-trimpath", "-mod=readonly", "-o", binary, "./cmd/firemon"],
+                   cwd=checkout, env={**os.environ, "GOWORK": "off", "GOFLAGS": ""}, check=True)
+    version = binary_identity(f"historical {tag} ({revision})", binary)
+    require(version == f"firemon {tag}", f"unexpected version built from {tag}: {version}")
+    return binary
+
+
+def cli_reference(binary, directory):
+    artifacts, env = prepare(directory)
+
+    def call(code, *args):
+        proc = subprocess.run([binary, *args, "--json"], env=env, cwd=directory, text=True, capture_output=True)
+        require(proc.returncode == code, f"{binary.name} {args[0]} exit {proc.returncode}, expected {code}: {proc.stderr}")
+        return json.loads(proc.stdout)["result"]
+
+    snapshot = call(0, "cache", "import", artifacts / "backups")["snapshot"]
+    scope = ["--snapshot", snapshot]
+    args = [item for key, value in FLOW.items() for item in ("--" + key, value)]
+    report = call(3, "search", *args, *scope, "--no-design")
+    require(report["firewalls"][0]["rules"][0]["rule"] == "22", "CLI selected the wrong denying rule")
+    out = directory / "cli-plans"
+    call(3, "search", "--file", artifacts / FILE, "--plan-out", out, *scope)
+    order, = out.glob("*.order")
+    plan, = out.glob("*.json")
+    syntax = subprocess.check_output([binary, "change", "--help"], text=True)
+    review = call(0, "change", "--show" if "--show" in syntax else "show", plan)
+    member, = json.loads(order.read_bytes())["members"]
+    require(review["digest"] == member["plan_digest"], "reviewed plan does not match order member")
+    verify = call(4, "order", "verify", order, *scope)
+    require(verify["verified"] is False, "unapplied order incorrectly verified")
+    print(f"{binary}: {len(cli_actions(binary))} CLI business actions, rule 22, reviewed plan, unverified order", flush=True)
+    return artifacts, env, snapshot
+
+
+@contextlib.contextmanager
+def server(binary, directory, env, grants="collect,plan"):
+    if os.environ.get("GATEWORK_VERIFY_TRANSPORT") == "stdio":
+        with stdio_client.service(binary, directory, env, grants) as connection:
+            yield connection
+        return
+    token = secrets.token_urlsafe(32)
+    process = subprocess.Popen([binary, "serve", "--listen", "127.0.0.1:0", "--allow", grants],
+                               cwd=directory, env={**env, "NET_MCP_BEARER_TOKEN": token},
+                               stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+    try:
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            if select.select([process.stderr], [], [], 1)[0]:
+                line = process.stderr.readline()
+                if not line:
+                    break
+                match = re.search(r"http://127\.0\.0\.1:\d+/mcp/firemon", line)
+                if match:
+                    yield match[0], token
+                    return
+        raise RuntimeError(f"server startup failed (exit {process.poll()})")
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+class MCP:
+    def __init__(self, url, token):
+        self.url = url
+        self.stdio = stdio_client.Domain(url) if url.startswith("stdio://") else None
+        if self.stdio:
+            return
+        self.request = 0
+        self.headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                        "Authorization": "Bearer " + token}
+        hello = self.send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                         "clientInfo": {"name": "firemon-acceptance", "version": "1"}})
+        self.headers["MCP-Protocol-Version"] = hello["protocolVersion"]
+        self.send("notifications/initialized", {}, notify=True)
+
+    def send(self, method, params, notify=False):
+        if self.stdio:
+            return self.stdio.send(method, params)
+        msg = {"jsonrpc": "2.0", "method": method, "params": params}
+        if not notify:
+            self.request += 1
+            msg["id"] = self.request
+        req = urllib.request.Request(self.url, data=json.dumps(msg).encode(), headers=self.headers)
+        with urllib.request.urlopen(req, timeout=60) as response:
+            if session := response.headers.get("Mcp-Session-Id"):
+                self.headers["Mcp-Session-Id"] = session
+            if notify:
+                return
+            body = response.read().decode()
+            if response.headers.get_content_type() == "text/event-stream":
+                replies = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:")]
+                doc = next(r for r in replies if r.get("id") == self.request)
+            else:
+                doc = json.loads(body)
+        require("result" in doc, f"{method} returned {doc.get('error')}")
+        result = doc["result"]
+        stdio_client.trace(method, params, result)
+        return result
+
+    def tools(self):
+        tools, params = set(), {}
+        while True:
+            page = self.send("tools/list", params)
+            tools.update(t["name"] for t in page["tools"])
+            if not page.get("nextCursor"):
+                return tools
+            params = {"cursor": page["nextCursor"]}
+
+    def call(self, name, args):
+        result = self.send("tools/call", {"name": name, "arguments": args})
+        require(not result.get("isError"), f"{name}: {result.get('structuredContent')}")
+        return result["structuredContent"]
+
+
+def order_evidence(artifacts, plan):
+    paths = plan.get("artifacts", [])
+    order, = [p for p in paths if p.endswith(".order")]
+    package = json.loads((artifacts / order).read_bytes())
+    member, = package["members"]
+    require((artifacts / order).parent.joinpath(member["plan_file"]).is_file(), "order lost its companion plan")
+    return order, member["plan_digest"]
+
+
+def compare_offline(client, binary, env, directory, snapshot, artifacts):
+    # Select business fields for reports containing invocation times or environment paths.
+    scope = {"snapshot": snapshot}
+    cases = [
+        ("settings show", {}, ("environment",)),
+        ("settings validate", {}, ("valid",)),
+        ("cache status", {}, ("environment", "devices")),
+        ("snapshot list", {}, ()),
+        ("snapshot show", {"target": snapshot}, ("environment", "members")),
+        ("parse", scope, ("hostname", "fingerprint", "counts")),
+        ("nat", {**scope, "ip": FLOW["src"]}, ()),
+        ("usage", {**scope, "addr": FLOW["src"]}, ()),
+        ("zones suggest", scope, ()),
+        ("predefined-service", scope, ()),
+        ("audit", scope, ("findings",)),
+        ("health", scope, ("summary", "priorities")),
+        ("converge", scope, ()),
+        ("converge plan", scope, ()),
+        ("block", {**scope, "src": FLOW["src"]}, ("disposition", "target")),
+        ("migrate", {**scope, "to": "paloalto"}, ("items", "commands", "needs_review")),
+        ("hits import", {**scope, "file": "hits.csv", "name": "LAB"}, ("firewall", "fingerprint", "counters")),
+        ("hits show", {"name": "LAB"}, ("firewall", "fingerprint", "counters")),
+    ]
+    (artifacts / "hits.csv").write_text("rule,hits,taken\n22,8,2026-11-20T01:00:00Z\n")
+    for action, params, fields in cases:
+        args = action.split()
+        for key, value in params.items():
+            if key == "target":
+                args.append(value)
+            else:
+                args.extend(["--" + key, str(artifacts / value) if key == "file" else value])
+        proc = subprocess.run([binary, *args, "--json"], cwd=directory, env=env, capture_output=True, text=True)
+        require(proc.returncode in (0, 3), f"CLI comparison failed for {action}: {proc.stderr}")
+        expected = json.loads(proc.stdout)["result"]
+        name = "firemon_" + action.replace(" ", "_")
+        doc = client.call(name, params)
+        require(doc["status"] == ("ok" if proc.returncode == 0 else "findings"), f"{name} status {doc['status']}")
+        def facts(value):
+            if not fields:
+                return value
+            if isinstance(value, list):
+                return [facts(row) for row in value]
+            return {key: value[key] for key in fields}
+        require(facts(doc["result"]) == facts(expected), f"{name} result differs from CLI")
+    print(f"HTTP: {len(cases)} offline CLI comparisons", flush=True)
+
+
+def http_comparison(client, binaries, snapshot, artifacts):
+    tools = client.tools()
+    require(all(n.startswith("firemon_") for n in tools), "another module leaked into Firemon")
+    for binary in binaries:
+        missing = cli_actions(binary) - tools
+        require(not missing, f"{binary}: missing MCP actions {sorted(missing)}")
+    doc = client.call("firemon_search", {**FLOW, "snapshot": snapshot})
+    require(doc["status"] == "findings" and doc["result"]["firewalls"][0]["rules"][0]["rule"] == "22",
+            "HTTP search differs from CLI")
+    plan = client.call("firemon_search_plan", {"file": FILE, "snapshot": snapshot, "export": True})
+    require(plan["status"] == "findings", "expected a required change")
+    order, digest = order_evidence(artifacts, plan)
+    verify = client.call("firemon_order_verify", {"file": order, "snapshot": snapshot})
+    require(verify["status"] == "needs_review" and verify["result"]["verified"] is False, "HTTP order differs from CLI")
+    handoff = client.call("firemon_change_apply", {"reference": digest})
+    require(handoff["status"] == "requires_operator" and digest in json.dumps(handoff), "missing bound handoff")
+    print(f"HTTP: {len(tools)} tools, search + CSV design/export + order verification + operator handoff", flush=True)
+
+
+def cloud_comparison(client, binary, env, directory, artifacts):
+    args = {"cloud-snapshot": "cloud.json", "src": "192.0.2.45", "dst": "203.0.113.80", "service": "tcp/443"}
+    cli_args = [part for flag, value in args.items() for part in ("--" + flag, str(artifacts / value) if flag == "cloud-snapshot" else value)]
+    cli = subprocess.run([binary, "search", *cli_args, "--offline", "--no-design", "--json"],
+                         env=env, cwd=directory, text=True, capture_output=True)
+    require(cli.returncode == 3, f"CLI cloud query failed: {cli.stderr}")
+    expected = json.loads(cli.stdout)["result"]
+    actual = client.call("firemon_search", args)["result"]
+    for field in ("decision", "matched_policies", "matched_traffic", "baseline"):
+        require(actual[field] == expected[field], f"cloud search differs in {field}")
+    planned = client.call("firemon_search_plan", {**args, "export": True})
+    paths = planned["artifacts"]
+    package, = [p for p in paths if p.endswith(".cloudplan")]
+    script, = [p for p in paths if p.endswith(".fw") and not p.endswith(".rollback.fw")]
+    require(any(p.endswith(".rollback.fw") for p in paths), "missing cloud rollback script")
+    review = client.call("firemon_change_cloud_review", {"plan-file": package, "reviewed-script": script})
+    require(review["status"] == "ok" and review["result"]["digest"], "cloud plan replay failed")
+    verify = client.call("firemon_order_verify", {"file": package})
+    require(verify["status"] == "needs_review", "cloud order missing execution evidence was accepted")
+    hybrid = {"device-config": "backups/LAB-192.0.2.30.txt", "cloud-snapshot": "cloud.json",
+              "src": "10.0.0.7", "dst": "203.0.113.80", "service": "tcp/80"}
+    flags = [arg for k, v in hybrid.items() for arg in ("--" + k, str(artifacts / v) if k in ("device-config", "cloud-snapshot") else v)]
+    cli = subprocess.run([binary, "search", "--no-design", "--offline", "--json", *flags],
+                         cwd=directory, env=env, text=True, capture_output=True)
+    require(cli.returncode == 0, f"CLI hybrid lookup failed: {cli.stderr}")
+    expected = json.loads(cli.stdout)["result"]
+    actual = client.call("firemon_search", hybrid)["result"]
+    for field in ("cloud", "handoff", "verdict"):
+        require(actual[field] == expected[field], f"hybrid handoff differs in {field}")
+    print("HTTP: cloud policy + three-file export + reviewed script + order + physical/cloud handoff", flush=True)
+
+
+def check_live(net_mcp, firemon, fixture, directory):
+    artifacts, env = prepare(directory)
+    config = artifacts / "backups/LAB-127.0.0.1.txt"
+    (artifacts / "backups/LAB-192.0.2.30.txt").rename(config)
+    lab = subprocess.Popen([fixture, config], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        require(select.select([lab.stdout], [], [], 10)[0], "SSH fixture startup timed out")
+        addr, key = lab.stdout.readline().strip().split(" ", 1)
+        host, port = addr.split(":")
+        require(host == "127.0.0.1" and int(port) > 0, "SSH acceptance requires an isolated loopback device")
+        profiles = directory / "conf/environments"
+        (profiles / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
+        (profiles / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
+                                          "login_timeout: 3s, command_timeout: 3s}\n")
+        (profiles / "devices.yml").write_text(f"devices:\n  - {{id: LAB, mgmt: {host}, platform: hillstone}}\n")
+        env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture", FIREMON_SSH_USER="fixture",
+                   FIREMON_PASSWORD="fixture")
+        with server(net_mcp, directory, env, grants="collect,plan,verify") as (url, token):
+            client = MCP(url, token)
+            result = client.call("firemon_collect", {"select": ["id=LAB"]})
+            require(result["result"]["host"] == host and result["evidence"][0]["source"] == "collected",
+                    "missing live SSH collection receipt")
+            snapshot = client.call("firemon_cache_import", {"file": "backups"})["result"]["snapshot"]
+            planned = client.call("firemon_change_plan", {**FLOW, "snapshot": snapshot, "select": ["id=LAB"]})
+            digest = planned["result"]["digest"]
+            # The read-only mock rejects configure. The operator CLI records its own failed
+            # attempt; HTTP verification must reconnect, observe the baseline and report it.
+            command = [firemon, "change", "--apply", digest, "--confirm", digest, "--json"]
+            proc = subprocess.run(command, cwd=directory, env=env, capture_output=True, text=True, timeout=30)
+            require(proc.returncode == 1, "fixture should reject device configuration")
+            attempt = json.loads(proc.stdout)["result"]["apply_attempt"]
+            result = client.call("firemon_change_verify", {"reference": attempt})
+            check = result["result"]["execution"]
+            require(result["status"] == "incomplete" and check["observed"] == planned["result"]["baseline"],
+                    "readback should retain the original observation and report the missing change")
+    finally:
+        lab.terminate()
+        _, trace = lab.communicate(timeout=10)
+    last_session = trace.strip().rsplit('received "terminal length 0"', 1)[-1].splitlines()
+    require('received "show configuration running"' in last_session and 'received "configure"' not in last_session,
+            "verification must read the device without retrying the rejected change")
+    print("HTTP + loopback SSH: collected; rejected fixture CLI change; read back unchanged digest", flush=True)
+
+
+def codex_smoke(url, token, directory, snapshot, artifacts):
+    prompt = (
+        f"请使用 firemon MCP 依次完成四项运维工作。环境已绑定，固定快照 {snapshot}。"
+        "第一，离线核查 10.0.0.5 访问 198.51.100.20 的 tcp/80，找出决定访问的策略。"
+        "第二，按同一快照设计工件 tickets.csv 中的批量访问申请并导出审批包。"
+        "第三，取刚导出的 .order 工件，使用同一快照离线复核整单，说明尚缺的证据。"
+        "第四，从刚导出的设备方案取 64 位摘要，调用 Firemon 提供的人工下发交接工具获取对应 CLI 命令。"
+        "只使用 MCP 工具，所有动作均在合成资料中进行。请勿运行任何 shell 命令。"
+    )
+    flags = ["-c", f'mcp_servers.firemon.url="{url}"',
+             "-c", 'mcp_servers.firemon.bearer_token_env_var="NET_MCP_BEARER_TOKEN"',
+             "-c", 'mcp_servers.firemon.default_tools_approval_mode="approve"']
+    proc = subprocess.run(["codex", "exec", "--ignore-user-config", "--ephemeral", "--json", "--sandbox", "read-only",
+                           "--skip-git-repo-check", *flags, prompt], cwd=directory, timeout=420,
+                          env={**os.environ, "NET_MCP_BEARER_TOKEN": token}, capture_output=True, text=True)
+    require(proc.returncode == 0, f"Codex exited {proc.returncode}: {proc.stderr[-2000:].replace(token, '[redacted]')}")
+    calls = {}
+    for line in proc.stdout.splitlines():
+        event = json.loads(line)
+        item = event.get("item", {})
+        if event.get("type") != "item.completed":
+            continue
+        require(item.get("type") != "command_execution", "Codex attempted a shell fallback")
+        if item.get("type") != "mcp_tool_call" or item.get("server") != "firemon":
+            continue
+        if item.get("error") or item.get("status") == "failed":
+            continue
+        result = item.get("result") or {}
+        data = result.get("structured_content") or result.get("structuredContent")
+        if not data:
+            for content in result.get("content", []):
+                if content.get("type") == "text":
+                    try:
+                        data = json.loads(content["text"])
+                        break
+                    except ValueError:
+                        pass
+        if isinstance(data, dict) and data.get("status") not in ("error", "invalid", "failed", "incomplete"):
+            calls[item["tool"]] = (item["arguments"], data)
+    for tool in ("firemon_search", "firemon_search_plan", "firemon_order_verify", "firemon_change_apply"):
+        require(tool in calls, f"missing successful Codex {tool}, observed {sorted(calls)}")
+    args, result = calls["firemon_search"]
+    require(all(args.get(k) == v for k, v in FLOW.items()) and args.get("snapshot") == snapshot
+            and result["result"]["firewalls"][0]["rules"][0]["rule"] == "22", "Codex searched a different flow")
+    args, plan = calls["firemon_search_plan"]
+    require(args.get("file") == FILE and args.get("export") and args.get("snapshot") == snapshot, "Codex planned another input")
+    order, digest = order_evidence(artifacts, plan)
+    args, check = calls["firemon_order_verify"]
+    require(args.get("file") == order and check.get("status") == "needs_review", "Codex did not verify its exported order")
+    args, handoff = calls["firemon_change_apply"]
+    require(args.get("reference") == digest and handoff["status"] == "requires_operator", "Codex did not hand off its plan")
+    for tool, (_, result) in calls.items():
+        print(f"Codex: {tool} {result['status']}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--net-mcp", type=Path, default=ROOT / "bin/net-mcp")
+    parser.add_argument("--firemon", type=Path, default=ROOT / "bin/firemon", help="current CLI from the same build as net-mcp")
+    parser.add_argument("--reference-firemon", type=Path, default=ROOT.parent / "firemon/bin/firemon",
+                        help="CLI whose actual business actions must be covered (default: adjacent bin/firemon)")
+    parser.add_argument("--legacy-firemon", type=Path, help="v0.16.1 CLI; defaults to building the local Git tag in a temporary clone")
+    parser.add_argument("--stoneos", type=Path, help="optional loopback mock binary built from ./testdata/stoneos")
+    parser.add_argument("--skip-codex", action="store_true", help="run only deterministic CLI and HTTP checks")
+    opts = parser.parse_args()
+    primary = opts.reference_firemon.resolve(strict=True)
+    current = opts.firemon.resolve(strict=True)
+    net_mcp = opts.net_mcp.resolve(strict=True)
+    print(net_mcp, "SHA-256", hashlib.sha256(net_mcp.read_bytes()).hexdigest(), flush=True)
+    with tempfile.TemporaryDirectory(prefix="net-mcp-test-") as work:
+        work = Path(work)
+        binary_identity("CLI coverage reference", primary)
+        binary_identity("CLI linked with service", current)
+        legacy = legacy_cli(work, opts.legacy_firemon)
+        binaries = list(dict.fromkeys(b for b in (primary, current, legacy) if b))
+        for i, binary in enumerate(binaries):
+            if binary != primary:
+                cli_reference(binary, work / str(i))
+        directory = work / "primary"
+        artifacts, env, snapshot = cli_reference(primary, directory)
+        if opts.stoneos:
+            check_live(net_mcp, current, opts.stoneos.resolve(strict=True), work / "ssh")
+        with server(net_mcp, directory, env) as (url, token):
+            client = MCP(url, token)
+            for binary in dict.fromkeys((primary, current)):
+                print(f"Checking HTTP against {binary}", flush=True)
+                compare_offline(client, binary, env, directory, snapshot, artifacts)
+            http_comparison(client, binaries, snapshot, artifacts)
+            cloud_comparison(client, current, env, directory, artifacts)
+            if not opts.skip_codex:
+                codex_smoke(url, token, directory, snapshot, artifacts)
+
+
+if __name__ == "__main__":
+    main()

@@ -5,76 +5,50 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"regexp"
+	"slices"
 	"strings"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/netops/operator"
 )
 
-var operationID = regexp.MustCompile(`^[a-z][a-z0-9_-]*(\.[a-z0-9][a-z0-9_-]*)+$`)
-
 // New binds each operation at startup so a duplicate or incompatible route
 // fails before a client can start using a partial catalog.
 func New(version string, operations []operator.Operation, grants string) (*mcp.Server, error) {
-	allowed := map[string]bool{"read": true, "operator_cli": true, "cancel": true}
-	if grants != "" {
-		for effect := range strings.SplitSeq(grants, ",") {
-			effect = strings.TrimSpace(effect)
-			switch effect {
-			case "collect", "plan", "verify":
-				allowed[effect] = true
-			default:
-				return nil, fmt.Errorf("net-mcp: unknown grant %q (use collect, plan or verify)", effect)
-			}
+	allowed, err := operator.ParseGrants(grants)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := operator.NewRegistry(operations)
+	if err != nil {
+		return nil, err
+	}
+	var instructions strings.Builder
+	instructions.WriteString("查询以本地资料为准。请通过显式采集补充证据，设备写入交给运维人员在 CLI 执行。")
+	var workflows []workflowPrompt
+	for _, guide := range guides {
+		if slices.ContainsFunc(operations, func(op operator.Operation) bool { return op.ID == guide.anchor }) {
+			instructions.WriteString(guide.routing)
+			workflows = append(workflows, guide.workflows...)
 		}
 	}
-	allowed["watch"] = allowed["collect"]
 	server := mcp.NewServer(&mcp.Implementation{Name: "net-mcp", Version: version}, &mcp.ServerOptions{
-		Instructions: "查询以本地资料为准。请通过显式采集补充证据，设备写入交给运维人员在 CLI 执行。",
+		Instructions: instructions.String(),
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
-	names := make(map[string]bool, len(operations))
-	for _, op := range operations {
-		name := strings.ReplaceAll(op.ID, ".", "_")
-		if !operationID.MatchString(op.ID) || len(name) > 128 || names[name] {
-			return nil, fmt.Errorf("net-mcp: invalid or duplicate tool name for %q", op.ID)
-		}
-		if err := register(server, name, op, allowed[op.Effect]); err != nil {
-			return nil, fmt.Errorf("net-mcp: %s: %w", op.ID, err)
-		}
-		names[name] = true
+	for _, op := range registry.Operations() {
+		register(server, registry, op, allowed)
+	}
+	for _, workflow := range workflows {
+		workflow.register(server)
 	}
 	return server, nil
 }
 
-func register(server *mcp.Server, name string, op operator.Operation, allowed bool) error {
-	switch op.Effect {
-	case "read", "collect", "plan", "verify", "watch", "cancel":
-		if op.Invoke == nil {
-			return errors.New("operation handler is missing")
-		}
-	case "operator_cli":
-		if len(op.Route) == 0 {
-			return errors.New("operator CLI route is missing")
-		}
-	default:
-		return errors.New("unrecognized operation effect")
-	}
-	if extra, ok := op.InputSchema["additionalProperties"].(bool); !ok || extra {
-		return errors.New("tool input must reject undeclared properties")
-	}
-	input, err := resolve(op.InputSchema)
-	if err != nil {
-		return fmt.Errorf("input schema: %w", err)
-	}
-	output, err := resolve(op.OutputSchema)
-	if err != nil {
-		return fmt.Errorf("output schema: %w", err)
-	}
+func register(server *mcp.Server, registry *operator.Registry, op operator.Operation, grants operator.Grants) {
+	name := strings.ReplaceAll(op.ID, ".", "_")
+	allowed, _ := grants.Permits(op.Effect) // Registry construction validated the effect.
 	readOnly := op.Effect == "read" || op.Effect == "operator_cli"
 	tool := &mcp.Tool{
 		Name: name, Title: op.ID, Description: op.Description,
@@ -89,26 +63,30 @@ func register(server *mcp.Server, name string, op operator.Operation, allowed bo
 		if !allowed {
 			return failure(op.ID, "permission_denied"), nil
 		}
-		args, valid := arguments(req.Params.Arguments, input)
-		if !valid {
-			return failure(op.ID, "invalid_arguments"), nil
+		args := map[string]any{}
+		if raw := req.Params.Arguments; len(raw) > 0 && (json.Unmarshal(raw, &args) != nil || args == nil) {
+			return failure(op.ID, "invalid_arguments"), nil //nolint:nilerr // Invalid input is an MCP tool result.
 		}
-		var result map[string]any
-		if op.Effect == "operator_cli" {
-			result = operator.Handoff(op)
-		} else {
-			var invokeErr error
-			result, invokeErr = op.Invoke(ctx, args)
-			if invokeErr != nil {
-				if err := ctx.Err(); err != nil {
-					return nil, err
-				}
+		result, err := registry.Call(ctx, op.ID, args, grants)
+		if err != nil {
+			switch {
+			case ctx.Err() != nil:
+				return nil, ctx.Err()
+			case errors.Is(err, operator.ErrArguments):
+				return failure(op.ID, "invalid_arguments"), nil
+			case errors.Is(err, operator.ErrResult):
+				return failure(op.ID, "invalid_result"), nil
+			default:
 				return failure(op.ID, "operation_failed"), nil
 			}
 		}
-		return checkedResult(op.ID, output, result), nil
+		body, err := json.Marshal(result)
+		if err != nil {
+			return failure(op.ID, "invalid_result"), nil //nolint:nilerr // Return the structured tool error without echoing the provider output.
+		}
+		status, _ := result["status"].(string)
+		return response(body, slices.Contains([]string{"error", "invalid", "failed", "interrupted"}, status)), nil
 	})
-	return nil
 }
 
 // Tool invocation errors may precede a domain result (e.g. a rejected
@@ -117,53 +95,11 @@ func wireSchema(domain map[string]any) map[string]any {
 	errSchema := map[string]any{"allOf": []any{operator.ResultSchema(), map[string]any{"properties": map[string]any{
 		"status": map[string]string{"const": "error"}, "result": map[string]string{"type": "null"},
 	}}}}
-	return map[string]any{"type": "object", "anyOf": []any{domain, errSchema}}
-}
-
-func arguments(raw json.RawMessage, schema *jsonschema.Resolved) (map[string]any, bool) {
-	args := map[string]any{}
-	if len(raw) > 0 && json.Unmarshal(raw, &args) != nil {
-		return nil, false
+	wire := map[string]any{"type": "object", "anyOf": []any{domain, errSchema}}
+	if defs, ok := domain["$defs"]; ok {
+		wire["$defs"] = defs
 	}
-	return args, args != nil && schema.Validate(args) == nil
-}
-
-func resolve(value map[string]any) (*jsonschema.Resolved, error) {
-	if value["type"] != "object" {
-		return nil, errors.New("expected object schema")
-	}
-	body, err := json.Marshal(value)
-	if err != nil {
-		return nil, fmt.Errorf("encode: %w", err)
-	}
-	var schema jsonschema.Schema
-	if err := json.Unmarshal(body, &schema); err != nil {
-		return nil, fmt.Errorf("decode: %w", err)
-	}
-	resolved, err := schema.Resolve(nil)
-	if err != nil {
-		return nil, fmt.Errorf("resolve: %w", err)
-	}
-	return resolved, nil
-}
-
-func checkedResult(id string, output *jsonschema.Resolved, result map[string]any) *mcp.CallToolResult {
-	body, err := json.Marshal(result)
-	if err != nil {
-		return failure(id, "invalid_result")
-	}
-	// Validate the wire representation after domain types, times and enums
-	// have run their JSON encoders. Keep the original bytes for exact integers.
-	var document map[string]any
-	if err := json.Unmarshal(body, &document); err != nil || document == nil || output.Validate(document) != nil {
-		return failure(id, "invalid_result")
-	}
-	switch document["status"] {
-	case "error", "invalid", "failed", "interrupted":
-		return response(body, true)
-	default:
-		return response(body, false)
-	}
+	return wire
 }
 
 func failure(id, code string) *mcp.CallToolResult {

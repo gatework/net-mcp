@@ -70,3 +70,52 @@ func TestOpenInputCannotRegister(t *testing.T) {
 		t.Fatal("registered open-ended argument schema")
 	}
 }
+
+func TestCompositeEffectRequiresEveryGrant(t *testing.T) {
+	t.Parallel()
+	for _, grants := range []string{"", "plan", "verify", "collect,plan", "verify,plan"} {
+		t.Run(grants, func(t *testing.T) {
+			t.Parallel()
+			var calls atomic.Int32
+			op := operator.Operation{
+				ID: "device.rollback", Effect: "verify+plan",
+				InputSchema: map[string]any{"type": "object", "additionalProperties": false}, OutputSchema: operator.ResultSchema(),
+			}
+			op.Invoke = func(context.Context, map[string]any) (map[string]any, error) {
+				calls.Add(1)
+				return map[string]any{"schema": "device.rollback.v1", "status": "ok", "result": nil, "evidence": []any{}, "issues": []any{}, "next_actions": []any{}}, nil
+			}
+			srv, err := server.New("test", []operator.Operation{op}, grants)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ct, st := mcp.NewInMemoryTransports()
+			service, err := srv.Connect(t.Context(), st, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer service.Close()
+			client, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), ct, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			tools, err := client.ListTools(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			permitted := grants == "verify,plan"
+			tool := tools.Tools[0]
+			if tool.Meta["gatework.dev/allowed"] != permitted || tool.Meta["gatework.dev/effect"] != "verify+plan" || tool.Annotations.ReadOnlyHint {
+				t.Fatal(tool)
+			}
+			got, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "device_rollback"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.IsError == permitted || (calls.Load() == 1) != permitted {
+				t.Fatalf("grants %q, isError=%v, provider calls=%d", grants, got.IsError, calls.Load())
+			}
+		})
+	}
+}

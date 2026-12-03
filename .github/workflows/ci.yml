@@ -42,3 +42,6 @@ jobs:
       - name: Run native macOS tests
         if: runner.os == 'macOS'
         run: make test
+      - name: Verify native and MCP operation coverage on loopback fixtures
+        if: runner.os == 'Linux' && matrix.go == '1.27.x'
+        run: make verify-routes

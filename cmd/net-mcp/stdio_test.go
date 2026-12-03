@@ -1,10 +1,15 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +19,9 @@ import (
 
 	"github.com/gatework/netops-cli/suite"
 )
+
+// Integration tests initialize the full suite catalog, including under the race detector.
+const transportTestTimeout = 2 * time.Minute
 
 func TestStdio(t *testing.T) {
 	if os.Getenv("GATEWORK_TEST_MCP_CHILD") == "1" {
@@ -49,13 +57,14 @@ func TestStdio(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("registered %d of %d tools", len(names), len(want))
 	}
+	checkPrompts(ctx, t, s, names, "", 30)
 	for _, tc := range []struct {
 		name    string
 		args    map[string]any
 		status  string
 		isError bool
 	}{
-		{"fabric_change_apply", map[string]any{}, "requires_operator", false},
+		{"fabric_change_apply", map[string]any{"reference": strings.Repeat("a", 64)}, "requires_operator", false},
 		{"swtele_watch", map[string]any{}, "error", true},
 		{"netops_locate", map[string]any{"target": "192.0.2.50", "environment": "test"}, "partial", false},
 		{"netops_locate", map[string]any{"target": "192.0.2.50", "script": "input"}, "error", true},
@@ -80,9 +89,166 @@ func TestStdio(t *testing.T) {
 	}
 }
 
+func checkPrompts(ctx context.Context, t *testing.T, session *mcp.ClientSession, tools []string, prefix string, count int) {
+	t.Helper()
+	checkGuideTools(t, "initialize", session.InitializeResult().Instructions, tools)
+	seen := map[string]bool{}
+	for prompt, err := range session.Prompts(ctx, nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seen[prompt.Name] || !strings.HasPrefix(prompt.Name, prefix) {
+			t.Fatalf("unexpected prompt %s", prompt.Name)
+		}
+		seen[prompt.Name] = true
+		if len(prompt.Arguments) != 1 {
+			t.Fatalf("%s: missing workflow input", prompt.Name)
+		}
+		res, err := session.GetPrompt(ctx, &mcp.GetPromptParams{
+			Name: prompt.Name, Arguments: map[string]string{prompt.Arguments[0].Name: "lab-fixture"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Messages) != 2 || !strings.Contains(res.Messages[1].Content.(*mcp.TextContent).Text, "lab-fixture") {
+			t.Fatalf("%s: missing workflow or supplied input", prompt.Name)
+		}
+		checkGuideTools(t, prompt.Name, res.Messages[0].Content.(*mcp.TextContent).Text, tools)
+	}
+	if len(seen) != count {
+		t.Fatalf("got %d prompts, want %d: %v", len(seen), count, seen)
+	}
+}
+
+var guideToolName = regexp.MustCompile(`(firemon|fabric|wireless|swtele|baseline|bam|netops)_[a-z0-9_-]+`)
+
+func checkGuideTools(t *testing.T, name, guide string, tools []string) {
+	t.Helper()
+	used := guideToolName.FindAllString(guide, -1)
+	if len(used) == 0 {
+		t.Fatalf("%s names no tools", name)
+	}
+	for _, tool := range used {
+		if !slices.Contains(tools, tool) {
+			t.Fatalf("%s refers to missing tool %s", name, tool)
+		}
+	}
+}
+
+// Read the whole subprocess stream, including output emitted during shutdown.
+// An SDK client may close its reader immediately after the last valid reply.
+func TestStdioWire(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), transportTestTimeout)
+	defer cancel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	config := filepath.Join(home, "bam.yml")
+	if err := os.WriteFile(config, []byte("bam: {url: https://bam.example.test, configuration_id: 1}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.CommandContext(ctx, exe, "-test.run=^TestStdio$")
+	child.Dir = home
+	child.Env = []string{"HOME=" + home, "BAM_CONFIG=" + config, "GATEWORK_TEST_MCP_CHILD=1"}
+	pipe, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := child.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = pipe.Close()
+		if child.ProcessState == nil {
+			cancel()
+			_ = child.Wait()
+		}
+	}()
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 4096), 1<<20)
+	request := func(id int, method, params string) map[string]any {
+		t.Helper()
+		if _, writeErr := fmt.Fprintf(pipe, "{\"jsonrpc\":\"2.0\",\"id\":%d,\"method\":%q,\"params\":%s}\n", id, method, params); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		if !scanner.Scan() {
+			t.Fatalf("missing reply %d: %v", id, scanner.Err())
+		}
+		var reply struct {
+			JSONRPC string         `json:"jsonrpc"`
+			ID      int            `json:"id"`
+			Result  map[string]any `json:"result"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &reply) != nil || reply.JSONRPC != "2.0" || reply.ID != id || reply.Result == nil {
+			t.Fatalf("expected MCP reply %d, got %.256q", id, scanner.Text())
+		}
+		return reply.Result
+	}
+	request(1, "initialize", `{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"wire-check","version":"1"}}`)
+	if _, err = io.WriteString(pipe, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"); err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range []struct{ name, args, status string }{
+		{"firemon_predefined-service", `{"vendor":"hillstone"}`, "ok"},
+		{"firemon_search", `{"unexpected":true}`, "error"},
+		{"firemon_change_apply", `{}`, "requires_operator"},
+		{"fabric_settings_show", `{}`, "ok"},
+		{"fabric_locate", `{"unexpected":true}`, "error"},
+		{"fabric_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("a", 64)), "requires_operator"},
+		{"swtele_settings_show", `{}`, "ok"},
+		{"swtele_locate", `{"unexpected":true}`, "error"},
+		{"swtele_inventory_sync", `{}`, "requires_operator"},
+		{"baseline_checks", `{"topics":true}`, "ok"},
+		{"baseline_check", `{"unexpected":true}`, "error"},
+		{"baseline_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("a", 64)), "requires_operator"},
+		{"wireless_settings_show", `{}`, "ok"},
+		{"wireless_find", `{"unexpected":true}`, "error"},
+		{"wireless_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("a", 64)), "requires_operator"},
+		{"netops_locate", `{"target":"192.0.2.71","environment":"lab"}`, "partial"},
+		{"netops_locate", `{"target":"192.0.2.71","live":true}`, "error"},
+		{"netops_collect", `{}`, "error"},
+		{"netops_change_apply", `{}`, "requires_operator"},
+		{"netops_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("b", 64)), "requires_operator"},
+		{"bam_config_check", `{}`, "ok"},
+		{"bam_ip", `{"unexpected":true}`, "error"},
+		{"bam_deploy_submit", `{}`, "requires_operator"},
+	} {
+		reply := request(i+2, "tools/call", fmt.Sprintf(`{"name":%q,"arguments":%s}`, tc.name, tc.args))
+		doc, ok := reply["structuredContent"].(map[string]any)
+		if !ok || doc["status"] != tc.status {
+			t.Fatalf("%s: %v", tc.name, doc)
+		}
+		if tc.name == "bam_ip" {
+			issues, _ := doc["issues"].([]any)
+			if len(issues) != 1 {
+				t.Fatalf("%s: expected one argument error, got %v", tc.name, issues)
+			}
+			issue, _ := issues[0].(map[string]any)
+			if issue["code"] != "invalid_arguments" || reply["isError"] != true {
+				t.Fatalf("%s: unexpected error response %v", tc.name, reply)
+			}
+		}
+	}
+	if err := pipe.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if scanner.Scan() || scanner.Err() != nil {
+		t.Fatalf("unexpected trailing stdout %q (%v)", scanner.Text(), scanner.Err())
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func dialFixture(t *testing.T, grants string) (context.Context, *mcp.ClientSession, string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), transportTestTimeout)
 	t.Cleanup(cancel)
 	home := t.TempDir()
 	exe, err := os.Executable()
@@ -116,16 +282,24 @@ func TestStdioWatchGrant(t *testing.T) {
 		}
 		return doc["result"].(map[string]any)
 	}
-	ticket := invoke("wireless_watch", map[string]any{"environment": "no-devices", "interval": "1s", "rounds": 1})
-	id, ok := ticket["id"].(string)
-	if !ok || len(id) != 32 {
-		t.Fatalf("invalid ticket %v", ticket)
-	}
-	args := map[string]any{"id": id}
-	invoke("netops_watch_cancel", args)
-	status := invoke("netops_watch_status", args)
-	if status["id"] != id {
-		t.Fatalf("unexpected status %v", status)
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"wireless_watch", map[string]any{"environment": "no-devices", "interval": "30s", "rounds": 1}},
+		{"swtele_watch", map[string]any{"every": "@every 1h"}},
+	} {
+		ticket := invoke(tc.name, tc.args)
+		id, ok := ticket["id"].(string)
+		if !ok || len(id) != 32 {
+			t.Fatalf("%s: invalid ticket %v", tc.name, ticket)
+		}
+		args := map[string]any{"id": id}
+		invoke("netops_watch_cancel", args)
+		status := invoke("netops_watch_status", args)
+		if status["id"] != id || status["operation"] != strings.ReplaceAll(tc.name, "_", ".") {
+			t.Fatalf("%s: unexpected status %v", tc.name, status)
+		}
 	}
 }
 
@@ -138,12 +312,18 @@ func checkToolContract(t *testing.T, item *mcp.Tool) {
 	}
 	properties, _ := schema["properties"].(map[string]any)
 	for _, key := range []string{"args", "argv", "raw_args", "script", "commands", "password", "token", "api-key", "env-file", "config", "hosts", "ssh-port"} {
+		if key == "script" && item.Name == "netops_change_plan_deploy" && item.Meta["gatework.dev/effect"] == "operator_cli" {
+			field, _ := properties[key].(map[string]any)
+			if field["x-gatework-cli-flag"] == "script" {
+				continue // File path rendered into the human-operated CLI command.
+			}
+		}
 		if _, ok := properties[key]; ok {
 			t.Fatalf("%s exposes transport input %s", item.Name, key)
 		}
 	}
 	switch item.Meta["gatework.dev/effect"] {
-	case "collect", "watch", "plan", "verify":
+	case "collect", "watch", "plan", "verify", "verify+plan":
 		if item.Meta["gatework.dev/allowed"] != false {
 			t.Fatalf("%s granted by default", item.Name)
 		}

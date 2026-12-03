@@ -3,7 +3,7 @@ declared:
   - ./internal/server
 
 rules:
-  - name: executable assembles registered operations and stdio transport
+  - name: executable assembles registered operations and MCP transports
     packages: [./cmd/net-mcp]
     only_local: [./internal/server]
 

@@ -1,0 +1,7 @@
+links:
+  - id: lab-node
+    server: demo-01
+    kind: port
+    mode: access
+    vlans: "100"
+    members: [{switch: DC1-LEF01, port: Ethernet1/8, nic: eth0}]

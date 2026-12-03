@@ -1,0 +1,494 @@
+#!/usr/bin/env python3
+"""Replay synthetic Fabric jobs against the native CLI, Streamable HTTP, loopback SSH and Codex."""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import select
+import shlex
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+import stdio_client
+
+ROOT = Path(__file__).resolve().parents[1]
+common = runpy.run_path(str(ROOT / "scripts/verify-firemon.py"))
+MCP, server, require = (common[key] for key in ("MCP", "server", "require"))
+SOURCES = {
+    "show running-config": "leaf.cfg", "show cdp neighbors detail": "cdp.txt",
+    "show nve peers": "nve_peers.txt", "show nve vni": "nve_vni.txt",
+    "show bgp l2vpn evpn summary": "bgp.txt", "show ip ospf neighbors": "ospf.txt",
+    "show vpc brief": "vpc.txt", "show interface brief": "interfaces.txt",
+    "show port-channel summary": "port_channels.txt", "show mac address-table": "macs.txt",
+    "show l2route evpn mac all": "l2routes.txt", "show l2route evpn mac-ip all": "macip_new.txt",
+}
+HOSTS = ("198.51.100.11", "198.51.100.12")
+IP = "10.10.100.22"
+SWITCH = "DC1-LEF01"
+
+
+def env_for(directory):
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("FABRIC_", "GATEWORK_", "NET_MCP_", "NC_"))}
+    env.update(GATEWORK_CONFIG_HOME=str(directory / "conf"), GATEWORK_DATA_HOME=str(directory / "data"),
+               GATEWORK_ENVIRONMENT="lab")
+    return env
+
+
+def artifact_dir(directory):
+    return directory / "data/environments/lab/artifacts"
+
+
+def settings(directory, snapshot=None):
+    content = "environment: lab\nintent: intent.yaml\n"
+    if snapshot:
+        content += f"snapshot: {snapshot}\nbackup_snapshot: {snapshot}\n"
+    (directory / "conf/fabric.yml").write_text(content)
+
+
+def setup(directory, source, live=False):
+    directory.mkdir(parents=True, exist_ok=False)
+    conf = directory / "conf"
+    profiles = conf / "environments"
+    profiles.mkdir(parents=True)
+    (conf / "netops.yml").write_text("environment: lab\n")
+    (profiles / "lab.yml").write_text("inventory: devices.yml\n")
+    hosts = ("127.0.0.1",) if live else HOSTS
+    rows = [f"  - {{id: DC1-LEF0{i}, mgmt: {h}, platform: cisco_nxos, role: leaf}}"
+            for i, h in enumerate(hosts, 1)]
+    (profiles / "devices.yml").write_text("devices:\n" + "\n".join(rows) + "\n")
+    intent = (source / "testdata/intent.yaml").read_text()
+    if live:
+        intent = intent.replace(HOSTS[0], hosts[0])
+    (conf / "intent.yaml").write_text(intent)
+    settings(directory)
+    artifacts = artifact_dir(directory)
+    for i, host in enumerate(hosts, 1):
+        capture = artifacts / "captures" / host
+        capture.mkdir(parents=True)
+        for j, (cmd, filename) in enumerate(SOURCES.items(), 1):
+            body = (source / "vendors/nxos/testdata" / filename).read_text()
+            if cmd == "show running-config":
+                body += "\ninterface Ethernet1/8\n  shutdown\n"
+            if cmd == "show interface brief":
+                body = body.replace("Eth1/1 ", "Eth1/8 1 eth access down Link not connected auto --\nEth1/1 ", 1)
+            if i == 2:
+                body = re.sub(r"(198\.51\.100\.|10\.0\.[01]\.)(11|12)\b",
+                              lambda m: m[1] + ("12" if m[2] == "11" else "11"), body)
+                body = body.replace("DC1-LEF01", "DC1-LEF02")
+            if live:
+                body = body.replace(HOSTS[0], host)
+            base = capture / (f"{j:02}-" + cmd.replace(" ", "-"))
+            base.with_suffix(".json").write_text(json.dumps({"command": cmd, "recorded_at": "2026-01-01T00:00:00Z"}))
+            base.with_suffix(".txt").write_text(body)
+    for file in ("wiring.yaml", "wiring.xlsx"):
+        shutil.copyfile(ROOT / "testdata/fabric" / file, artifacts / file)
+    env = env_for(directory)
+    (directory / "env.sh").write_text("".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()
+                                             if k.startswith("GATEWORK_")))
+    return env
+
+
+def native(binary, directory, *args, codes=(0,)):
+    proc = subprocess.run([binary, *args, "--json"], env=env_for(directory), cwd=directory,
+                          text=True, capture_output=True, timeout=60)
+    require(proc.returncode in codes, f"CLI {args}: exit {proc.returncode} {proc.stderr[:1000]} {proc.stdout[:1000]}")
+    return json.loads(proc.stdout)["result"]
+
+
+@contextlib.contextmanager
+def fabric_server(net_mcp, directory, env, grants="collect,plan,verify"):
+    with server(net_mcp, directory, env, grants) as (url, token):
+        yield url.removesuffix("firemon") + "fabric", token
+
+def action_catalog(binary):
+    def walk(path):
+        text = subprocess.check_output([binary, *path, "--help"], text=True).partition("操作选项：")[0]
+        names = re.findall(r"^  ([a-z][a-z0-9-]*) {2,}\S", text, re.M)
+        if not names:
+            return {"fabric_" + "_".join(path)}
+        return set().union(*(walk([*path, n]) for n in names if n not in ("completion", "help")))
+    actions = walk([])
+    actions.remove("fabric_change")
+    return actions | {"fabric_change_" + mode for mode in ("plan", "show", "apply", "verify", "rollback_plan")}
+
+
+def route_checks(client, binary):
+    catalog = client.tools()
+    require(all(name.startswith("fabric_") for name in catalog), "non-Fabric tool in Fabric catalog")
+    expected = action_catalog(binary)
+    extra = {"fabric_" + op + "_save" for op in ("assign", "network_add", "network_remove", "port_assign",
+             "port_release", "switch_add", "switch_remove", "tenant_add")}
+    extra.update(("fabric_collect_preview", "fabric_cache_import_preview", "fabric_template_list", "fabric_settings_import_preview"))
+    require(expected | extra == catalog, f"CLI/MCP catalogs differ: {sorted((expected | extra) ^ catalog)}")
+    prompts = {p["name"] for p in client.send("prompts/list", {})["prompts"]}
+    required = {"fabric_" + suffix for suffix in ("inspect", "endpoint", "maintenance", "allocation", "change_review")}
+    require(required <= prompts, f"missing prompts {sorted(required - prompts)}")
+    for name in sorted(required):
+        require(client.send("prompts/get", {"name": name})["messages"], f"empty prompt {name}")
+    print(f"MCP: {len(catalog)} Fabric tools, {len(expected)} native CLI actions/modes, five prompts", flush=True)
+
+
+def json_result(client, name, args):
+    reply = client.send("tools/call", {"name": "fabric_" + name, "arguments": args})
+    data = reply.get("structuredContent") or {}
+    require("result" in data, f"{name} missing CLI result: {str(reply)[:600]}")
+    return data["result"]
+
+
+def compare_offline(client, binary, directory, snapshot):
+    # Findings and incomplete evidence are business results and retain the native JSON schema.
+    for name, positional, args in [
+        ("locate", [IP], {"target": IP}), ("path", [IP, "10.10.100.21"], {"source": IP, "destination": "10.10.100.21"}),
+        ("impact", [SWITCH], {"target": SWITCH}), ("switch_show", [SWITCH], {"target": SWITCH}),
+        ("backup", [], {}), ("capacity", [], {}), ("check", [], {}), ("topology", [], {}),
+        ("status", [], {}), ("port_free", ["--switch", SWITCH], {"switch": SWITCH}),
+        ("diff", ["--from", snapshot], {"from": snapshot}), ("template_list", ["--list"], {}),
+    ]:
+        command = name.split("_") if name != "template_list" else ["template"]
+        expected = native(binary, directory, *command, *positional, "--snapshot", snapshot, codes=(0, 1, 3, 4))
+        actual = json_result(client, name, {**args, "snapshot": snapshot})
+        require(actual == expected, f"CLI/HTTP disagreement for {name}: {str(actual)[:300]} / {str(expected)[:300]}")
+    for name in ("cache_status", "snapshot_list", "settings_show", "settings_validate"):
+        actual = json_result(client, name, {})
+        require(actual == native(binary, directory, *name.split("_"), "--environment", "lab"), f"CLI/HTTP disagreement for {name}")
+    config = directory / "conf/fabric.yml"
+    old = config.read_bytes()
+    candidate = "candidate-settings.yml"
+    (artifact_dir(directory) / candidate).write_text("environment: lab\nparallel: 2\n")
+    settings_preview = client.call("fabric_settings_import_preview", {"file": candidate, "replace": True})
+    require(settings_preview["status"] == "ok" and config.read_bytes() == old and not config.is_symlink(),
+            "settings import preview changed the installed file or failed")
+    handoff = client.call("fabric_settings_import", {"file":candidate,"replace":True})
+    require(handoff["status"] == "requires_operator" and stdio_client.cli_environment(handoff["result"]["cli"]) == ["fabric","settings","import","--environment","lab","--replace=true","--",candidate], "settings import handoff changed its file or environment")
+    snapshot_show = client.call("fabric_snapshot_show", {"target": snapshot})["result"]
+    require(snapshot_show == native(binary, directory, "snapshot", "show", snapshot), "snapshot integrity differs")
+    preview = client.call("fabric_cache_import_preview", {"file": "captures"})["result"]
+    require(preview["dry_run"] and preview["devices"] == 2, "incorrect import preview")
+    imported = client.call("fabric_cache_import", {"file": "captures"})["result"]
+    require(imported["snapshot"] == snapshot, "CLI and MCP imported different content")
+    report = client.call("fabric_assign", {"file": "wiring.yaml", "snapshot": snapshot})["result"]
+    require(report == native(binary, directory, "assign", "--file", str(artifact_dir(directory) / "wiring.yaml"),
+                             "--snapshot", snapshot) and not report["saved"], "assignment preview mismatch")
+    xlsx = client.call("fabric_assign", {"file": "wiring.xlsx", "snapshot": snapshot})["result"]
+    require(xlsx == report, "XLSX and YAML produced different ports or commands")
+    incomplete = artifact_dir(directory) / "missing-mac"
+    shutil.copytree(artifact_dir(directory) / "captures", incomplete)
+    for record in incomplete.glob("*/*mac-address-table.*"):
+        record.unlink()
+    partial = client.call("fabric_cache_import", {"file": "missing-mac"})["result"]["snapshot"]
+    result = json_result(client, "impact", {"target": SWITCH, "snapshot": partial})
+    require(result["verdict"] == "无法判断" and "MAC 表" in result["missing"], "missing MAC evidence was treated as safe")
+    changed = artifact_dir(directory) / "changed"
+    shutil.copytree(artifact_dir(directory) / "captures", changed)
+    record = changed / HOSTS[0] / "01-show-running-config.txt"
+    with record.open("a") as stream:
+        stream.write("\nvlan 403\n  name fixture-diff\n")
+    updated = client.call("fabric_cache_import", {"file": "changed"})["result"]["snapshot"]
+    diff = json_result(client, "diff", {"from": snapshot, "snapshot": updated})
+    require(diff == native(binary, directory, "diff", "--from", snapshot, "--snapshot", updated, codes=(3,))
+            and diff["from"] != diff["to"] and any(s["added"] for s in diff["switches"]), "missing VLAN change")
+    file = "captures/" + HOSTS[0] + "/01-show-running-config.txt"
+    require(json_result(client, "parse", {"file": file}) == native(binary, directory, "parse", "--file",
+            str(artifact_dir(directory) / file)), "parse differs from CLI")
+    for tool, flags, arguments, filename in [
+        ("baseline_derive", ["baseline", "derive"], {"snapshot": snapshot}, "baseline.yaml"),
+        ("switch_day0", ["switch", "day0", "--name", SWITCH], {"name": SWITCH}, "day0.cfg"),
+        ("adopt", ["adopt"], {"snapshot": snapshot}, "intent.yaml"),
+    ]:
+        response = client.call("fabric_" + tool, arguments)
+        ref, = response["artifacts"]
+        reference_file = directory / filename
+        native(binary, directory, *flags, "--output", str(reference_file))
+        require((artifact_dir(directory) / ref).read_bytes() == reference_file.read_bytes(),
+                f"{tool} output differs from native CLI")
+    for ext in ("xlsx", "yaml"):
+        result = client.call("fabric_template", {"snapshot": snapshot, "format": ext, "reference": [SWITCH + ":Eth1/2"]})
+        filename, = result["artifacts"]
+        path = (artifact_dir(directory) / filename).resolve()
+        require(path.is_relative_to(artifact_dir(directory)) and path.suffix == "." + ext, "invalid template reference")
+        if ext == "xlsx":
+            require(zipfile.is_zipfile(path), "expected a workbook")
+        else:
+            expected = directory / "template-reference.yaml"
+            native(binary, directory, "template", "--reference", SWITCH + ":Eth1/2", "--output", str(expected))
+            require(expected.read_bytes() == path.read_bytes(), "exported YAML differs")
+    print("MCP = native CLI: fixed snapshot and imports, 12 read operations, identical YAML/XLSX wiring, both templates, unknown maintenance impact without MACs", flush=True)
+
+
+def resource_parity(net_mcp, binary, directory, source, netops=None):
+    env = setup(directory, source)
+    artifacts = artifact_dir(directory)
+    snapshot = native(binary, directory, "cache", "import", str(artifacts / "captures"))["snapshot"]
+    settings(directory, snapshot)
+    intent = directory / "conf/intent.yaml"
+    operations = [
+        ("network_add", {"region": "dc1", "name": "lab404", "vlan": 404, "switch": [SWITCH]}),
+        ("network_remove", {"region": "dc1", "vlan": 404}),
+        ("tenant_add", {"region": "dc1", "name": "DMZ", "vlan": 998, "l3vni": 50998}),
+        ("switch_add", {"region": "dc1", "name": "LAB-OOB", "mgmt": "192.0.2.200", "role": "oob"}),
+        ("switch_remove", {"name": "LAB-OOB"}),
+        ("port_assign", {"switch": SWITCH, "port": "Ethernet1/8", "vlans": "100"}),
+        ("port_release", {"switch": SWITCH, "port": "Ethernet1/8"}),
+        ("assign", {"file": "wiring.yaml"}),
+    ]
+    with fabric_server(net_mcp, directory, env) as (url, token):
+        client = MCP(url, token)
+        for name, args in operations:
+            before = intent.read_bytes()
+            request = {**args, "snapshot": snapshot}
+            preview = client.call("fabric_" + name, request)["result"]
+            argv = name.split("_")
+            for key, value in request.items():
+                for item in value if isinstance(value, list) else [value]:
+                    argv.extend(["--" + key, str(artifacts / item) if key == "file" else str(item)])
+            if name != "assign":
+                argv.append("--dry-run")
+            native_preview = native(binary, directory, *argv)
+            for key in (("commands", "wiring") if name == "assign" else ("changes",)):
+                require(preview[key] == native_preview[key], f"{name} preview differs from CLI")
+            revision = hashlib.sha256(before).hexdigest()
+            require(preview["revision"] == revision and intent.read_bytes() == before, f"{name} preview changed intent")
+            saved = client.call("fabric_" + name + "_save", {**request, "revision": revision})["result"]
+            require(saved["saved"] and intent.read_bytes() != before and
+                    intent.with_suffix(".yaml.bak").read_bytes() == before, f"{name} save lost its preimage")
+            if digest := saved.get("plan_id"):
+                require(client.call("fabric_change_show", {"reference": digest})["result"] ==
+                        native(binary, directory, "change", "--show", digest), f"{name} saved plan differs from CLI")
+        args = {"snapshot": snapshot, "switch": [SWITCH]}
+        planned = client.call("fabric_change_plan", args)["result"]["plan"]
+        digest = planned["id"]
+        require(planned["snapshot"] == snapshot and re.fullmatch("[0-9a-f]{64}", digest), "unbound Fabric plan")
+        reviewed = client.call("fabric_change_show", {"reference": digest})["result"]
+        require(reviewed == native(binary, directory, "change", "--show", digest), "plan does not survive native replay")
+        handoff = client.call("fabric_change_apply", {"reference": digest})
+        require(handoff["status"] == "requires_operator" and stdio_client.cli_environment(handoff["result"]["cli"]) ==
+                ["fabric", "change", "--apply", digest, "--confirm", digest, "--environment", "lab"],
+                "unexpected CLI handoff for the reviewed plan")
+        if netops:
+            digest = saved["plan_id"]
+            reviewed = client.call("fabric_change_show", {"reference": digest})["result"]
+            require(reviewed == native(binary, directory, "change", "--show", digest),
+                    "Fabric saved resource plan differs from its own CLI")
+            umbrella = MCP(url.removesuffix("fabric") + "netops", token)
+            clean = env_for(directory)
+            clean.pop("GATEWORK_ENVIRONMENT")
+            proc = subprocess.run([netops, "change", "--show", digest, "--json"], env=clean, cwd=directory,
+                                  text=True, capture_output=True, check=True)
+            routed = umbrella.call("netops_change_show", {"reference": digest})
+            require(routed["result"] == reviewed == json.loads(proc.stdout)["result"],
+                    "a Fabric-owned plan failed NetOps native/MCP routing")
+            print(f"Fabric plan {digest} reviewed identically by native Fabric, NetOps from lab settings, and both MCP tools", flush=True)
+    print("MCP = native CLI: seven resource mutations and assignment, previews, eight saved revisions and backups", flush=True)
+
+
+def live_ssh(net_mcp, binary, fixture, directory, source):
+    env = setup(directory, source, live=True)
+    artifacts = artifact_dir(directory)
+    capture = artifacts / "captures/127.0.0.1"
+    snapshot = native(binary, directory, "cache", "import", str(artifacts / "captures"))["snapshot"]
+    settings(directory, snapshot)
+    plan = native(binary, directory, "assign", "--save", "--file", str(artifacts / "wiring.yaml"))["plan_id"]
+    reviewed = native(binary, directory, "change", "--show", plan)
+    require([item["mgmt"] for item in reviewed["items"]] == ["127.0.0.1"], "fixture plan targets another host")
+    for i, (command, output) in enumerate((
+        ("show bgp ipv4 unicast summary vrf all", "BGP summary information for VRF PROD"),
+        ("show ip route summary vrf all", "IP Route Table for VRF PROD")), 20):
+        (capture / f"{i}.json").write_text(json.dumps({"command": command}))
+        (capture / f"{i}.txt").write_text(output)
+    with (directory / "ssh-commands.log").open("w+") as trace:
+        lab = subprocess.Popen([fixture, "--nxos-wiring", capture], stdout=subprocess.PIPE, stderr=trace, text=True)
+        try:
+            require(select.select([lab.stdout], [], [], 10)[0], "SSH startup timed out")
+            addr, key = lab.stdout.readline().strip().split(" ", 1)
+            host, port = addr.split(":")
+            require(host == "127.0.0.1" and 0 < int(port) < 65536, "unexpected fixture listener")
+            profiles = directory / "conf/environments"
+            (profiles / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
+            (profiles / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
+                                              "login_timeout: 3s, command_timeout: 3s}\n")
+            env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture")
+            with fabric_server(net_mcp, directory, env) as (url, token):
+                client = MCP(url, token)
+                args = {"select": ["id=" + SWITCH]}
+                targets = client.call("fabric_collect_preview", args)["result"]["targets"]
+                require([r["mgmt"] for r in targets] == [host] and trace.tell() == 0, "preview contacted a device")
+                report = client.call("fabric_collect", args)["result"]
+                row, = report["devices"]
+                require(row["mgmt"] == host and row["succeeded"] == 14 and report["failed"] == 0, "collection incomplete")
+                require(report["receipts"][0]["source"] == "collected", "missing live evidence receipt")
+                trace.seek(0)
+                collected = [json.loads(line.removeprefix("received ")) for line in trace]
+                require(set(SOURCES) <= set(collected) and all(c.startswith(("show ", "terminal ")) or c == "exit"
+                        for c in collected), "collection issued a write command")
+                # Only the native CLI sends the exact previously reviewed one-port fixture change.
+                apply = subprocess.run([binary, "change", "--apply", plan, "--confirm", plan, "--port", port,
+                                        "--known-hosts", str(profiles / "known_hosts"), "--command-timeout", "3s",
+                                        "--login-timeout", "3s", "--json"], env=env, cwd=directory,
+                                       capture_output=True, text=True, timeout=45)
+                require(apply.returncode == 0, f"one-port fixture apply: {apply.stderr} {apply.stdout[-800:]}")
+                result = json.loads(apply.stdout)["result"]
+                execution = result["execution_id"]
+                outcome, = result["report"]["results"]
+                require(outcome["outcome"] == "verified" and outcome["checkpoint"], "missing native checkpoint")
+                review = json_result(client, "change_show", {"reference": execution, "format": "markdown"})
+                cli_markdown = subprocess.check_output([binary, "change", "--show", execution, "--format", "markdown"],
+                                                       cwd=directory, env=env, text=True)
+                require(review["execution_id"] == execution and review["markdown"] == cli_markdown,
+                        "execution review differs from native Markdown")
+                trace.seek(0, os.SEEK_END)
+                start = trace.tell()
+                proof = json_result(client, "change_verify", {"reference": execution})
+                require(proof["plan_id"] == plan and proof["switches"][0]["status"] == "verified",
+                        f"online switch verification failed: {proof}")
+                restore = json_result(client, "change_rollback_plan", {"rollback-from": execution, "switch": [host]})
+                require(restore["id"] != plan and restore["items"][0]["summary"] == {"restore checkpoint": 1},
+                        "missing independent recovery plan")
+                trace.seek(start)
+                reads = [json.loads(line.removeprefix("received ")) for line in trace]
+                require(reads.count("show running-config") >= 2 and
+                        all(c.startswith(("show ", "terminal ")) or c == "exit" for c in reads),
+                        "verify and recovery planning must only read the switch")
+                lab.terminate()
+                lab.wait(timeout=10)
+                missing = json_result(client, "change_verify", {"reference": execution})
+                require(missing["switches"][0]["status"] == "unconfirmed", "unreachable device reported verified")
+        finally:
+            lab.terminate()
+            lab.wait(timeout=10)
+    print("HTTP → loopback NX-OS SSH: preview silent, 14/14 collected, CLI applied fixture port, verified execution "
+          "and checkpoint recovery plan read back, offline retry unconfirmed", flush=True)
+
+
+def codex_job(url, token, directory, prompt, expected):
+    flags = ["-c", f'mcp_servers.fabric.url="{url}"',
+             "-c", 'mcp_servers.fabric.bearer_token_env_var="NET_MCP_BEARER_TOKEN"',
+             "-c", 'mcp_servers.fabric.default_tools_approval_mode="approve"']
+    proc = subprocess.run(["codex", "exec", "--ignore-user-config", "--ephemeral", "--json", "--sandbox", "read-only",
+                           "--skip-git-repo-check", *flags, "仅使用 fabric MCP 完成本次合成 lab 验收，不运行 shell。"
+                           + prompt], cwd=directory, timeout=420, env={**os.environ, "NET_MCP_BEARER_TOKEN": token},
+                          capture_output=True, text=True)
+    require(proc.returncode == 0, f"Codex exit {proc.returncode}: {proc.stderr[-1300:].replace(token, '[redacted]')}")
+    calls = {}
+    for line in proc.stdout.splitlines():
+        event = json.loads(line)
+        item = event.get("item", {})
+        if event.get("type") != "item.completed":
+            continue
+        require(item.get("type") != "command_execution", "Codex invoked the shell")
+        if item.get("type") != "mcp_tool_call":
+            continue
+        require(item.get("server") == "fabric", f"unexpected Codex MCP server {item.get('server')}")
+        reply = item.get("result") or {}
+        doc = reply.get("structured_content") or reply.get("structuredContent")
+        if not doc:
+            for part in reply.get("content", []):
+                if part.get("type") == "text":
+                    try:
+                        doc = json.loads(part["text"])
+                        break
+                    except ValueError:
+                        pass
+        if isinstance(doc, dict) and not reply.get("isError") and (doc.get("status") in
+                ("ok", "findings", "incomplete", "requires_operator", "needs_review")):
+            calls[item["tool"]] = (item["arguments"], doc)
+    require(set(expected) <= calls.keys(), f"Codex missing {set(expected) - calls.keys()}; observed {list(calls)}")
+    print("Codex:", ", ".join(f"{k}={v[1]['status']}" for k, v in calls.items()), flush=True)
+    return calls
+
+
+def codex_jobs(url, token, directory, snapshot, binary):
+    scope = f"固定快照 {snapshot}。"
+    calls = codex_job(url, token, directory, scope + f"先查看这版快照的成员与完整性，然后定位终端 {IP} 的 MAC、"
+                      "交换机和本地端口。", ["fabric_snapshot_show", "fabric_locate"])
+    args, result = calls["fabric_locate"]
+    require(calls["fabric_snapshot_show"][0].get("target") == snapshot and args.get("target") == IP
+            and args.get("snapshot") == snapshot and result["result"]["attached"][0]["port"] == "port-channel10",
+            "Codex used different endpoint evidence")
+    request = scope + "工单要求在 dc1 为 DC1-LEF01 新增名称 review402 的纯二层 VLAN 402。"
+    intent = directory / "conf/intent.yaml"
+    backup = intent.with_suffix(".yaml.bak")
+    before = intent.read_bytes()
+    calls = codex_job(url, token, directory, request + "本次只预览资源分配，确认 L2VNI；待正式登记。",
+                      ["fabric_network_add"])
+    preview = calls["fabric_network_add"][1]["result"]
+    require(preview["dry_run"] and preview["changes"]["allocated"][0]["value"] == "10402"
+            and intent.read_bytes() == before and not backup.exists(), "Codex preview changed intent")
+    revision = preview.get("revision")
+    require(revision == hashlib.sha256(before).hexdigest(), "preview revision does not bind the actual intent")
+    calls = codex_job(url, token, directory, request + f"我已核对预览，正式意图 revision 为 {revision}。"
+                      "现明确批准使用此修订号保存并生成本地方案。"
+                      "请实际登记，报告本地结果，不下发设备。", ["fabric_network_add_save"])
+    saved_args, receipt = calls["fabric_network_add_save"]
+    saved = receipt["result"]
+    require(saved_args.get("revision") == revision, "Codex saved a different reviewed intent")
+    require(not saved["dry_run"] and saved["changes"] == preview["changes"] and backup.read_bytes() == before
+            and "review402" in intent.read_text(), "formal save or byte-exact backup missing")
+    client = MCP(url, token)
+    current = intent.read_bytes()
+    replay = client.send("tools/call", {"name": "fabric_network_add_save", "arguments": saved_args})
+    require(any(issue.get("code") == "intent_changed" for issue in replay["structuredContent"]["issues"]) and
+            current == intent.read_bytes() and before == backup.read_bytes(), "stale save changed intent or backup")
+    calls = codex_job(url, token, directory, scope + "请按已登记的正式意图，仅为 DC1-LEF01 生成一份新的完整变更计划。"
+                      "取本次返回的摘要审阅计划，并使用同一摘要获取人工 CLI 下发交接命令；止于交接。请实际调用三种工具。",
+                      ["fabric_change_plan", "fabric_change_show", "fabric_change_apply"])
+    plan = calls["fabric_change_plan"][1]["result"]["plan"]
+    digest = plan["id"]
+    require(plan["snapshot"] == snapshot and re.fullmatch("[0-9a-f]{64}", digest), "invalid plan digest")
+    for name in ("fabric_change_show", "fabric_change_apply"):
+        require(calls[name][0].get("reference") == digest, "Codex did not reuse the same reviewed plan")
+    handoff = calls["fabric_change_apply"][1]
+    require(handoff["status"] == "requires_operator" and stdio_client.cli_environment(handoff["result"]["cli"]) ==
+            ["fabric", "change", "--apply", digest, "--confirm", digest, "--environment", "lab"],
+            "missing reviewed operator command")
+    require(calls["fabric_change_show"][1]["result"] == native(binary, directory, "change", "--show", digest),
+            "Codex plan review disagrees with native CLI")
+    print(f"Codex: snapshot {snapshot}, .bak checked byte-for-byte, stale revision rejected, reviewed plan {digest}", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--net-mcp", type=Path, default=ROOT / "bin/net-mcp")
+    parser.add_argument("--fabric", type=Path, default=ROOT / "bin/fabric")
+    parser.add_argument("--netops", type=Path, help="verify the same Fabric-owned change through the unified native CLI")
+    parser.add_argument("--fabric-source", type=Path, default=ROOT.parent / "fabric")
+    parser.add_argument("--ssh-fixture", type=Path, help="use a prebuilt SSH simulator (default: build from testdata)")
+    parser.add_argument("--lab", type=Path, help="retain all fixtures/evidence in this new directory")
+    parser.add_argument("--skip-codex", action="store_true", help="run deterministic checks only")
+    args = parser.parse_args()
+    server_bin, fabric, source = (p.resolve(strict=True) for p in (args.net_mcp, args.fabric, args.fabric_source))
+    for binary in (server_bin, fabric):
+        print(binary, "SHA-256", hashlib.sha256(binary.read_bytes()).hexdigest(), flush=True)
+    with contextlib.ExitStack() as stack:
+        if args.lab:
+            lab = args.lab.resolve()
+            lab.mkdir(parents=True, exist_ok=False)
+        else:
+            lab = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="net-mcp-fabric-"))).resolve()
+        fixture = args.ssh_fixture.resolve(strict=True) if args.ssh_fixture else lab / "fixture-ssh"
+        if not args.ssh_fixture:
+            subprocess.run(["go", "build", "-o", fixture, "./testdata/stoneos"], cwd=ROOT, check=True)
+        directory = lab / "offline"
+        env = setup(directory, source)
+        imported = native(fabric, directory, "cache", "import", str(artifact_dir(directory) / "captures"))
+        snapshot = imported["snapshot"]
+        settings(directory, snapshot)
+        print(f"lab {lab}, snapshot {snapshot}", flush=True)
+        live_ssh(server_bin, fabric, fixture, lab / "ssh", source)
+        resource_parity(server_bin, fabric, lab / "resources", source, args.netops.resolve(strict=True) if args.netops else None)
+        with fabric_server(server_bin, directory, env) as (url, token):
+            client = MCP(url, token)
+            route_checks(client, fabric)
+            compare_offline(client, fabric, directory, snapshot)
+            if not args.skip_codex:
+                codex_jobs(url, token, directory, snapshot, fabric)
+        print("Fabric acceptance passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()
