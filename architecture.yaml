@@ -1,0 +1,12 @@
+declared:
+  - ./cmd/net-mcp
+  - ./internal/server
+
+rules:
+  - name: executable assembles registered operations and stdio transport
+    packages: [./cmd/net-mcp]
+    only_local: [./internal/server]
+
+  - name: MCP transport depends on operation contracts
+    packages: [./internal/server]
+    deny: [github.com/gatework/net-connector/..., github.com/gatework/expect/..., github.com/gatework/netops-cli/...]

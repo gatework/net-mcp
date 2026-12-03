@@ -1,0 +1,72 @@
+package server_test
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/gatework/net-mcp/internal/server"
+	"github.com/gatework/netops/operator"
+)
+
+func TestDeniedOperationCannotDispatch(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	var ops []operator.Operation
+	for _, effect := range []string{"collect", "watch", "plan", "verify", "operator_cli"} {
+		op := operator.Operation{
+			ID: "device." + effect, Effect: effect, Route: []string{"device", effect},
+			InputSchema:  map[string]any{"type": "object", "additionalProperties": false},
+			OutputSchema: operator.ResultSchema(),
+			Invoke: func(context.Context, map[string]any) (map[string]any, error) {
+				calls.Add(1)
+				return nil, nil
+			},
+		}
+		ops = append(ops, op)
+	}
+	srv, err := server.New("test", ops, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientTransport, serverTransport := mcp.NewInMemoryTransports()
+	session, err := srv.Connect(t.Context(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	cs, err := client.Connect(t.Context(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	for _, op := range ops {
+		r, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "device_" + op.Effect, Arguments: map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := r.StructuredContent.(map[string]any)
+		if op.Effect == "operator_cli" {
+			if r.IsError || doc["status"] != "requires_operator" {
+				t.Fatal(doc)
+			}
+		} else if !r.IsError || doc["issues"].([]any)[0].(map[string]any)["code"] != "permission_denied" {
+			t.Fatal(doc)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("%d calls reached provider", calls.Load())
+	}
+}
+
+func TestOpenInputCannotRegister(t *testing.T) {
+	t.Parallel()
+	op := operator.Operation{ID: "device.inspect", Effect: "operator_cli", Route: []string{"device", "inspect"},
+		InputSchema: map[string]any{"type": "object"}, OutputSchema: operator.ResultSchema()}
+	if _, err := server.New("test", []operator.Operation{op}, ""); err == nil {
+		t.Fatal("registered open-ended argument schema")
+	}
+}
