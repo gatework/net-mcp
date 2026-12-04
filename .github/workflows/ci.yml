@@ -45,3 +45,9 @@ jobs:
       - name: Verify native and MCP operation coverage on loopback fixtures
         if: runner.os == 'Linux' && matrix.go == '1.27.x'
         run: make verify-routes
+      - name: Verify compact stdio and the offline Chinese routing corpus
+        if: runner.os == 'Linux' && matrix.go == '1.27.x'
+        run: make verify-routing
+      - name: Verify approved device changes, retries and readback on loopback fixtures
+        if: runner.os == 'Linux' && matrix.go == '1.27.x'
+        run: make verify-managed

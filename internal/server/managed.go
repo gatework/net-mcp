@@ -1,0 +1,369 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/gatework/net-mcp/internal/security"
+	"github.com/gatework/netops/device"
+	"github.com/gatework/netops/operator"
+)
+
+// Identity is established by the HTTP listener for one authenticated request.
+type Identity struct {
+	Token             security.Token
+	Policy            *security.Policy
+	RequestID         string
+	changeID, receipt string
+}
+
+type identityKey struct{}
+
+// WithIdentity supplies the transport-authenticated principal.
+func WithIdentity(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(security.WithRequestID(ctx, id.RequestID), identityKey{}, id)
+}
+
+func caller(ctx context.Context) (Identity, bool) {
+	id, ok := ctx.Value(identityKey{}).(Identity)
+	return id, ok && id.Policy != nil
+}
+
+type access struct{ Permission, Scope string }
+
+// Managed is the compiled catalog for a single module in one environment.
+type Managed struct {
+	limits                     *Limits
+	middleware                 []mcp.Middleware
+	module, version, inventory string
+	ceiling                    map[string]bool
+	registry                   *catalogRegistry
+	access                     map[string]access
+	store                      *security.Store
+	logger                     *slog.Logger
+	mu                         sync.RWMutex
+	views                      map[security.CatalogAccess]*projection
+	slots                      [64]security.CatalogAccess
+	next                       int
+	native                     map[string]operator.Operation
+	environment                string
+	endpoints                  map[string]*Managed
+}
+
+// NewManaged compiles every schema before admitting any requests.
+func NewManaged(module, version, inventory, policy string, ops []operator.Operation, ceiling map[string]bool, store *security.Store, logger *slog.Logger, limits *Limits, middleware ...mcp.Middleware) (*Managed, error) {
+	rules := accessDeclarations(module, ops)
+	ops = addManagedChanges(ops, store, policy, ceiling, limits)
+	for _, op := range ops {
+		if src, ok := any(op).(interface{ ManagedAccess() (string, string) }); ok {
+			p, s := src.ManagedAccess()
+			if p == "" {
+				delete(rules, op.ID)
+			}
+			if p != "" && s != "" {
+				rules[op.ID] = access{p, s}
+			}
+		}
+	}
+	r, err := newCatalogRegistry(ops)
+	if err != nil {
+		return nil, fmt.Errorf("managed catalog: %w", err)
+	}
+	return &Managed{limits: limits, middleware: middleware, module: module, version: version, inventory: inventory, registry: r, access: rules, ceiling: maps.Clone(ceiling), store: store, logger: logger, views: map[security.CatalogAccess]*projection{}}, nil
+}
+
+// SupportsChanges reports whether the linked provider has a reviewed execution path.
+func (m *Managed) SupportsChanges() bool {
+	_, available := m.registry.Lookup(m.module + ".change.execute")
+	return available
+}
+
+var promptTool = regexp.MustCompile(`(?:netops|fabric|baseline|firemon|wireless|swtele|bam)_[a-z0-9_-]+`)
+
+func (m *Managed) view(p *projection) *mcp.Server {
+	visible, available := p.visible, p.available
+	v := mcp.NewServer(&mcp.Implementation{Name: "net-mcp", Version: m.version}, &mcp.ServerOptions{
+		Instructions: "使用当前目录中的工具。查询结果须注明证据范围。配置下发须在管理主机确认具体计划。" + routingGuidance(available),
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
+	for _, op := range visible {
+		a := m.access[op.ID]
+		tool := toolDefinition(op, true)
+		tool.Meta["gatework.dev/permission"] = a.Permission
+		v.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return m.call(ctx, op, req, visible, available)
+		})
+	}
+	for _, g := range guides {
+		if !strings.HasPrefix(g.anchor, m.module+".") {
+			continue
+		}
+		for _, p := range g.workflows {
+			if slices.ContainsFunc(promptTool.FindAllString(p.workflow, -1), func(n string) bool { return !available[n] }) {
+				continue
+			}
+			p.register(v)
+		}
+	}
+	v.AddReceivingMiddleware(m.middleware...)
+	v.AddReceivingMiddleware(m.auditUnknown(available))
+	return v
+}
+
+func (m *Managed) auditUnknown(available map[string]bool) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && !available[call.Params.Name] {
+				id, _ := caller(ctx)
+				op := "unknown"
+				for _, d := range m.registry.Operations() {
+					if strings.ReplaceAll(d.ID, ".", "_") == call.Params.Name {
+						op = d.ID
+						break
+					}
+				}
+				if err := m.record(ctx, id, op, "denied", "permission_denied", 0); err != nil {
+					return nil, errors.New("audit unavailable")
+				}
+				return nil, errors.New("tool unavailable")
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
+func (m *Managed) record(ctx context.Context, id Identity, op, decision, code string, took time.Duration, stages ...slog.Attr) error {
+	e := security.Event{RequestID: id.RequestID, ChangeID: id.changeID, Receipt: id.receipt, Actor: id.Token.Actor, TokenID: id.Token.ID, Module: m.module, Operation: op, Decision: decision, Code: code, DurationMS: took.Milliseconds()}
+	start := time.Now()
+	timing, err := m.store.RecordTimed(ctx, e)
+	attrs := []slog.Attr{
+		slog.String("request_id", id.RequestID), slog.String("actor", e.Actor), slog.String("token_id", e.TokenID),
+		slog.String("module", m.module), slog.String("operation", op), slog.String("decision", decision), slog.String("code", code),
+		slog.Int64("duration_ms", e.DurationMS), slog.Int64("audit_us", time.Since(start).Microseconds()),
+		slog.Int64("audit_wait_us", timing.Wait.Microseconds()), slog.Int64("audit_commit_us", timing.Commit.Microseconds()),
+		slog.Bool("audit_recorded", err == nil),
+	}
+	m.logger.LogAttrs(ctx, slog.LevelInfo, "tool", append(attrs, stages...)...)
+
+	return err
+}
+
+func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.CallToolRequest, visible []operator.Operation, available map[string]bool) (*mcp.CallToolResult, error) {
+	start := time.Now()
+	id, ok := caller(ctx)
+	if !ok {
+		return failure(op.ID, "permission_denied"), nil
+	}
+	args := map[string]any{}
+	var code string
+	switch {
+	case !m.visible(id, op) || m.store.Active(ctx, id.Token) != nil:
+		code = "permission_denied"
+	case len(req.Params.Arguments) > 0 && (json.Unmarshal(req.Params.Arguments, &args) != nil || args == nil):
+		code = "invalid_arguments"
+	default:
+		ctx, code = m.authorizeArgs(ctx, id, op, args)
+	}
+	if code == "" {
+		release, err := m.admit(ctx, op, args)
+		if err != nil {
+			code = "rate_limited"
+		} else if release != nil {
+			defer release()
+		}
+	}
+	if code != "" {
+		logCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer stop()
+		if ctx.Err() != nil {
+			code = "interrupted"
+		}
+		if err := m.record(logCtx, id, op.ID, "denied", code, time.Since(start)); err != nil {
+			return failure(op.ID, "audit_unavailable"), nil
+		}
+		if code == "invalid_arguments" {
+			return validationFailure(op, m.registry.ValidateArguments(op.ID, args), args), nil
+		}
+		return operationFailure(op, code), nil
+	}
+	if m.access[op.ID].Scope == "receipt" {
+		ref, _ := args["reference"].(string)
+		if c, err := m.store.Receipt(ctx, m.module, ref); err == nil {
+			id.changeID, id.receipt = c.ID, c.Receipt
+		}
+	}
+	if err := m.record(ctx, id, op.ID, "started", "", 0); err != nil {
+		return failure(op.ID, "audit_unavailable"), nil
+	}
+	ctx, progress := observeWork(ctx, req, op, true)
+	nativeStart := time.Now()
+	doc, err := m.invoke(ctx, op, args, visible)
+	resultStart := time.Now()
+	reply, status := managedResult(ctx, op, args, doc, err, m.registry, func(row map[string]any) bool { return m.projectSuggestion(ctx, id, row) })
+	if status == "interrupted" && err != nil {
+		reply = progress.interrupted(op.ID)
+	}
+	resultTime := time.Since(resultStart)
+	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err = m.record(logCtx, id, op.ID, "finished", status, time.Since(start), slog.Int64("native_us", resultStart.Sub(nativeStart).Microseconds()), slog.Int64("result_us", resultTime.Microseconds())); err != nil {
+		return failure(op.ID, "audit_unavailable"), nil
+	}
+	return reply, nil
+}
+
+func managedResult(ctx context.Context, op operator.Operation, args, doc map[string]any, err error, registry *catalogRegistry, allow func(map[string]any) bool) (*mcp.CallToolResult, string) {
+	if err != nil {
+		code := "operation_failed"
+		switch {
+		case invalidArguments(err):
+			code = "invalid_arguments"
+		case errors.Is(err, operator.ErrResult):
+			code = "invalid_result"
+		case errors.Is(err, errRateLimited):
+			code = "rate_limited"
+		case errors.Is(err, security.ErrDenied), errors.Is(err, operator.ErrDenied):
+			code = "permission_denied"
+		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+			code = "interrupted"
+		}
+		if invalidArguments(err) {
+			return validationFailure(op, err, args), code
+		}
+		if errors.Is(err, operator.ErrNotFound) {
+			return operationFailure(op, "unknown_operation"), "unknown_operation"
+		}
+		return operationFailure(op, code), code
+	}
+	body, err := json.Marshal(doc)
+	if err != nil {
+		return failure(op.ID, "invalid_result"), "invalid_result"
+	}
+	var clean map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err = decoder.Decode(&clean); err != nil {
+		return failure(op.ID, "invalid_result"), "invalid_result"
+	}
+	// Call already validated the native result. A scope projection can
+	// remove required fields or rewrite arguments, so recheck those results.
+	if op.Effect != "operator_cli" && cleanSuggestions(clean, allow) {
+		if err := registry.ValidateResult(op.ID, clean); err != nil {
+			return failure(op.ID, "invalid_result"), "invalid_result"
+		}
+	}
+	// Always publish normalized JSON. Reusing a native RawMessage can expose
+	// overwritten fields that disappeared when decoding duplicate keys.
+	body, err = json.Marshal(clean)
+	if err != nil {
+		return failure(op.ID, "invalid_result"), "invalid_result"
+	}
+	status, _ := doc["status"].(string)
+	reply := response(body, slices.Contains([]string{"error", "invalid", "failed", "interrupted"}, status))
+	addCatalogActions(ctx, reply, clean, args)
+	return reply, status
+}
+
+// Suggestions also occur inside native evidence (including raw JSON). Process
+// their structured representation after normalization into ordinary JSON values.
+func cleanSuggestions(value any, allow func(map[string]any) bool) (projected bool) {
+	switch node := value.(type) {
+	case []any:
+		for _, v := range node {
+			if cleanSuggestions(v, allow) {
+				projected = true
+			}
+		}
+	case map[string]any:
+		for k, v := range node {
+			switch k {
+			case "next_actions":
+				a, ok := v.([]any)
+				if ok && len(a) != 0 {
+					// The projector may also rewrite rows that it allows.
+					projected = true
+					v = slices.DeleteFunc(a, func(x any) bool { return !allowedSuggestion(x, allow) })
+					node[k] = v
+				}
+			case "next_action":
+				projected = true
+				if !allowedSuggestion(v, allow) {
+					delete(node, k)
+					continue
+				}
+			}
+			if cleanSuggestions(v, allow) {
+				projected = true
+			}
+		}
+	}
+	return projected
+}
+
+func allowedSuggestion(v any, allow func(map[string]any) bool) bool {
+	row, ok := v.(map[string]any)
+	return ok && allow(row)
+}
+
+type deviceFilter interface {
+	WithDeviceAuthorization(ctx context.Context, allow func(string, device.Device) bool) context.Context
+}
+
+func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[string]any, visible []operator.Operation) (map[string]any, error) {
+	if op.ID == "netops.describe" {
+		var scoped bool
+		ctx, scoped = projectCatalog(ctx, op, visible)
+		if !scoped {
+			doc, err := describeVisible(visible, args)
+			if err != nil {
+				return nil, err
+			}
+			// The legacy discovery adapter produces its own result outside Call.
+			return doc, m.registry.ValidateResult(op.ID, doc)
+		}
+	}
+	return m.registry.Call(ctx, op.ID, args, operator.Grants{"collect": true, "plan": true, "verify": true, "deploy": true})
+}
+
+func describeVisible(visible []operator.Operation, args map[string]any) (map[string]any, error) {
+	// Validate against the native schema, then describe the request-specific catalog.
+	if len(args) > 1 {
+		return nil, operator.ErrArguments
+	}
+	var result any = visible
+	if len(args) == 1 {
+		name, ok := args["operation"].(string)
+		if !ok {
+			return nil, operator.ErrArguments
+		}
+		index := slices.IndexFunc(visible, func(v operator.Operation) bool { return v.ID == name })
+		if index < 0 {
+			return nil, security.ErrDenied
+		}
+		result = visible[index]
+	}
+	return map[string]any{"schema": "netops.describe.v1", "status": "ok", "generated": time.Now().UTC(), "result": result, "issues": []any{}, "next_actions": []any{}, "evidence": []any{}}, nil
+}
+
+// Older suites have the v1 exact-or-full contract. Newer declarations opt in
+// to scoped native discovery so their pagination and filters remain intact.
+func projectCatalog(ctx context.Context, op operator.Operation, visible []operator.Operation) (context.Context, bool) {
+	if native, ok := any(op).(interface {
+		ProjectCatalog(ctx context.Context, visible []operator.Operation) (context.Context, bool)
+	}); ok {
+		return native.ProjectCatalog(ctx, visible)
+	}
+	return ctx, false
+}

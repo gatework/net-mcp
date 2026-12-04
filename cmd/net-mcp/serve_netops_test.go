@@ -123,7 +123,12 @@ func checkNetopsCatalog(t *testing.T, session *mcp.ClientSession) {
 		}
 		tools[tool.Name] = tool
 	}
-	described := callNetops(t.Context(), t, session, "netops_describe", nil, "ok")["result"].([]any)
+	var args map[string]any
+	fields := tools["netops_describe"].InputSchema.(map[string]any)["properties"].(map[string]any)
+	if _, ok := fields["full"]; ok {
+		args = map[string]any{"full": true}
+	}
+	described := callNetops(t.Context(), t, session, "netops_describe", args, "ok")["result"].([]any)
 	if len(tools) != len(source) || len(described) != len(tools) {
 		t.Fatalf("advertised %d tools, described %d, suite declares %d", len(tools), len(described), len(source))
 	}

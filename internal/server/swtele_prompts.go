@@ -1,6 +1,6 @@
 package server
 
-const swteleRouting = " 查询交换遥测先用 swtele_ledger_list 确认已发布台账。询问最新时读取 latest 标记，报告批次 ID、来源快照和可用的观测时间；将同一 batch 用于后续查询。定位终端用 swtele_locate，查到核心的接入链用 swtele_path_access，查两个端点之间的路径用 swtele_path。部分证据只能定位到远端 VTEP、上联或多个候选时，列出缺测的设备、表项和链路。比较批次用 swtele_ledger_diff。清单维护通过工具获取人工 CLI 命令。"
+const swteleRouting = " 列举台账或核对哪个批次最新时用 swtele_ledger_list，读取 latest 标记。已有 batch 直接传给业务操作；未指定批次的指标查询可直接读取当前已发布台账。接口 CRC 和丢包用 swtele_errors，端口反复上下线用 swtele_flap，光模块功率用 swtele_optics。报告实际读取的批次、设备和接口，后续沿用同一 batch。定位终端用 swtele_locate，查到核心的接入链用 swtele_path_access，查两个端点之间的路径用 swtele_path。部分证据只能定位到远端 VTEP、上联或多个候选时，列出缺测的设备、表项和链路。比较批次用 swtele_ledger_diff。清单维护通过工具获取人工 CLI 命令。"
 
 var swteleWorkflows = []workflowPrompt{
 	{"swtele_evidence", "选择台账和准备证据", "scope", "环境、范围或批次", "用 swtele_ledger_list 取已发布批次及 latest 标记，记录来源快照和观测时间。需要核对快照时用 swtele_snapshot_list 和 swtele_snapshot_show。使用已有运行快照生成台账时用 swtele_ledger_build，记录返回的批次。用户要求采集时先用 swtele_collect_preview 确认范围，再用 swtele_collect。"},

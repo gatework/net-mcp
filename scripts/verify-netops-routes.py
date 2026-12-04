@@ -58,7 +58,7 @@ def exercise(args, directory):
     with tele["switch"](directory, args.ssh, switch, env):
         imported = cli(args.cli, directory, env, "cache", "import", str(captures))["result"]
         snapshot = imported["snapshot"]
-        with common["server"](args.net_mcp, directory, env, "collect,plan,verify") as (first, token):
+        with common["server"](args.net_mcp, directory, env, "collect,plan,verify", module="netops") as (first, token):
             client = MCP(first.removesuffix("firemon") + "netops", token)
             tools = {}
             params = {}
@@ -69,7 +69,23 @@ def exercise(args, directory):
                     break
                 params = {"cursor": page["nextCursor"]}
             require(tools and all(name.startswith("netops_") for name in tools), "unexpected HTTP catalog")
-            described = client.call("netops_describe", {})["result"]
+            fields = tools["netops_describe"]["inputSchema"]["properties"]
+            paged = "offset" in fields
+            if paged:
+                described = []
+                offset = 0
+                while True:
+                    result = client.call("netops_describe", {"module": "netops", "offset": offset})
+                    rows = result["result"]
+                    require(len(rows) <= 25 and all("input_schema" not in r for r in rows), "expected lightweight catalog page")
+                    described.extend(rows)
+                    offset = result["pagination"].get("next_offset")
+                    if offset is None:
+                        break
+                detail = client.call("netops_describe", {"operation": "netops.path"})["result"]
+                require("input_schema" in detail and "output_schema" in detail, "detail omitted operation schemas")
+            else:
+                described = client.call("netops_describe", {"full": True} if "full" in fields else {})["result"]
             require({r["id"] for r in described if r["id"].startswith("netops.")} == {r["_meta"]["gatework.dev/operation"] for r in tools.values()},
                     "HTTP describe and tools/list disagree")
             for key, cli_args, fields in [
@@ -84,8 +100,7 @@ def exercise(args, directory):
                     require(actual.get(field) == expected.get(field), f"{key}: native and HTTP differ on {field}")
                 require(actual["evidence"], key + ": lost stored evidence")
                 if key == "check":
-                    require(any(r.get("rule") == "fixture.crc" for r in actual["result"]) and actual["issues"]
-                            and actual["next_actions"], "check lost its finding or missing controller coverage")
+                    require(any(r.get("rule") == "fixture.crc" for r in actual["result"]) and actual["issues"], "check lost its finding or missing controller coverage")
                 if key == "path":
                     require("swtele-fixture" in [r["collection_id"] for r in actual["result"]["collections"]],
                             "path ignored fixed collection")

@@ -1,12 +1,17 @@
 declared:
   - ./cmd/net-mcp
   - ./internal/server
+  - ./internal/security
 
 rules:
   - name: executable assembles registered operations and MCP transports
     packages: [./cmd/net-mcp]
-    only_local: [./internal/server]
+    only_local: [./internal/server, ./internal/security]
 
   - name: MCP transport depends on operation contracts
     packages: [./internal/server]
     deny: [github.com/gatework/net-connector/..., github.com/gatework/expect/..., github.com/gatework/netops-cli/...]
+
+  - name: security storage is independent of transports and device adapters
+    packages: [./internal/security]
+    deny: [./internal/server, github.com/modelcontextprotocol/go-sdk/..., github.com/gatework/net-connector/...]

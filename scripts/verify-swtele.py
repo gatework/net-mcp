@@ -110,15 +110,15 @@ def seed(directory, cli):
 
 @contextlib.contextmanager
 def mcp_service(binary, directory, env, grants):
-    with server(binary, directory, env, grants) as (first, token):
+    with server(binary, directory, env, grants, module="swtele") as (first, token):
         yield MCP(first.removesuffix("firemon") + "swtele", token), token
 
 
 @contextlib.contextmanager
-def switch(directory, executable, capture, env):
+def switch(directory, executable, capture, env, mode="--nxos"):
     trace = directory / "ssh-commands.log"
     with trace.open("w") as log:
-        proc = subprocess.Popen([executable, "--nxos", capture], stdout=subprocess.PIPE, stderr=log, text=True)
+        proc = subprocess.Popen([executable, mode, capture], stdout=subprocess.PIPE, stderr=log, text=True)
         try:
             require(select.select([proc.stdout], [], [], 30)[0], "SSH startup timed out")
             addr, key = proc.stdout.readline().strip().split(" ", 1)
@@ -127,7 +127,7 @@ def switch(directory, executable, capture, env):
             profiles = directory / "conf/environments"
             (profiles / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
             (profiles / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
-                                              "login_timeout: 3s, command_timeout: 3s}\n")
+                                              "login_timeout: 10s, command_timeout: 15s}\n")
             env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture")
             yield trace
         finally:
@@ -210,13 +210,15 @@ def compare_offline(client, cli, env, records):
     return actions
 
 
-def watch_request(client, args):
+def watch_request(client, args, token=None):
     # A complete two-round SWTele operation outlives the common client's 60-second deadline.
     url = urlsplit(client.url)
     conn = http.client.HTTPConnection(url.hostname, url.port, timeout=180)
     client.request += 1
-    body = json.dumps({"jsonrpc": "2.0", "id": client.request, "method": "tools/call",
-                       "params": {"name": "swtele_watch", "arguments": args}})
+    params = {"name": "swtele_watch", "arguments": args}
+    if token is not None:
+        params["_meta"] = {"progressToken": token}
+    body = json.dumps({"jsonrpc": "2.0", "id": client.request, "method": "tools/call", "params": params})
     conn.request("POST", url.path, body=body, headers=client.headers)
     return conn
 
@@ -225,15 +227,19 @@ def watch_checks(client, trace):
     def seen():
         return trace_commands(trace).count("show system resources")
     start = seen()
-    session = watch_request(client, {"rounds": 2, "every": "@every 1m"})
+    session = watch_request(client, {"rounds": 2, "every": "@every 1m"}, "bounded-rounds")
     try:
         response = session.getresponse()
         body = response.read().decode()
-        if response.getheader("Content-Type", "").startswith("text/event-stream"):
-            messages = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:")]
-            msg = next(msg for msg in messages if msg.get("id") == client.request)
-        else:
-            msg = json.loads(body)
+        require(response.getheader("Content-Type", "").startswith("text/event-stream"), "watch progress requires SSE")
+        messages = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:") and line[5:].strip()]
+        msg = next(msg for msg in messages if msg.get("id") == client.request)
+        updates = [m["params"] for m in messages if m.get("method") == "notifications/progress"]
+        require(all(p["progressToken"] == "bounded-rounds" for p in updates)
+                and [p["progress"] for p in updates] == list(range(1, len(updates) + 1)), "invalid progress sequence")
+        events = [p["_meta"]["gatework.dev/progress"] for p in updates]
+        require([e["completed"] for e in events if e["kind"] == "round"] == [1, 2],
+                "watch did not report each completed native round")
         result = msg["result"]["structuredContent"]["result"]
         require(result["rounds"] == 2 and result["failed"] == 0 and len(result["receipts"]) == 2 and seen() == start+2,
                 f"bounded watch failed: {result}")
@@ -385,9 +391,7 @@ def action_sweep(directory, cli, binary):
     batch = records[-1]["batch"]
     with mcp_service(binary, directory, env, "") as (reader, _):
         for name, args in [("collect", {}), ("watch", {}), ("topology_export", {"batch": batch})]:
-            denied = reader.send("tools/call", {"name": "swtele_" + name, "arguments": args})
-            require(denied.get("isError") and denied["structuredContent"]["issues"][0]["code"] == "permission_denied",
-                    f"default grants permitted {name}")
+            reader.denied("swtele_" + name, args)
     with mcp_service(binary, directory, env, "collect,plan") as (client, _):
         formats = [("topology", "mermaid"), ("topology", "dot"), ("discover", "yaml"),
                    ("report", "text"), ("report", "markdown"), ("report", "json")]

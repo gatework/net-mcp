@@ -37,14 +37,15 @@ def native(cli, lab, tool):
 
 
 def registered_codex(url, token, expected):
-    config = json.loads(subprocess.check_output(["codex", "mcp", "list", "--json"], text=True))
+    codex = ["codex", "--disable", "plugins"]
+    config = json.loads(subprocess.check_output([*codex, "mcp", "list", "--json"], text=True))
     entries = {entry["name"]: entry for entry in config if entry["enabled"]}
     require("netops" in entries and entries["netops"]["transport"].get("url") == url,
             f"Codex needs an enabled netops registration for {url}")
     env = os.environ.copy()
     if token_var := entries["netops"]["transport"].get("bearer_token_env_var"):
         env[token_var] = token
-    cmd = ["codex", "exec", "--ephemeral", "--json", "--sandbox", "read-only", "--disable", "shell_tool",
+    cmd = [*codex, "exec", "--ephemeral", "--json", "--sandbox", "read-only", "--disable", "shell_tool",
            "-c", 'web_search="disabled"', "-c", 'mcp_servers.netops.default_tools_approval_mode="approve"',
            "-c", "mcp_servers.netops.enabled_tools=" + json.dumps(list(QUERIES))]
     for name in sorted(entries.keys() - {"netops"}):
@@ -82,15 +83,14 @@ def main():
                         help="existing lab directory containing conf/ and data/")
     parser.add_argument("--cli", type=Path, default=ROOT / "bin/netops", help="netops binary built with net-mcp")
     parser.add_argument("--port", type=int, default=18081, help="local lab listener")
-    parser.add_argument("--token-env", help="read the lab bearer token from this environment variable")
+    parser.add_argument("--token-env", default="NET_MCP_BEARER_TOKEN", help="read the lab bearer token from this environment variable")
     parser.add_argument("--skip-codex", action="store_true", help="only compare direct HTTP with CLI")
     args = parser.parse_args()
     lab = args.lab.resolve()
     require((lab / "conf/netops.yml").is_file() and (lab / "data").is_dir(), f"Missing lab at {lab}")
     require(args.cli.is_file(), f"Missing CLI at {args.cli}. Run make build-local first.")
-    token = (os.environ[args.token_env] if args.token_env else
-             (lab / "data/environments/lab/tools/net-mcp/bearer-token").read_text()).strip()
-    require(token, "Empty lab credential")
+    token = os.environ.get(args.token_env, "").strip()
+    require(token, f"Set {args.token_env} to a named lab token for netops and swtele")
     base = f"http://127.0.0.1:{args.port}/mcp/"
     netops = MCP(base + "netops", token)
     expected = {}

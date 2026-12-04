@@ -9,9 +9,34 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/gatework/net-mcp/internal/server"
 	"github.com/gatework/netops-cli/suite"
 	"github.com/gatework/netops/operator"
 )
+
+// Published providers rely on the reviewed fingerprints; newer providers supply
+// their own managed access declaration. Check every reviewed published binding.
+func TestPublishedAccessBindings(t *testing.T) {
+	t.Parallel()
+	if _, native := any(operator.Operation{}).(interface{ ManagedAccess() (string, string) }); native {
+		t.Skip("linked suite declares managed access")
+	}
+	data, err := os.ReadFile("../../internal/server/reviewed_access.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules map[string][]string
+	if err := json.Unmarshal(data, &rules); err != nil {
+		t.Fatal(err)
+	}
+	for _, module := range httpModules {
+		for _, op := range module.operations("fixture", "artifacts") {
+			if rule, reviewed := rules[op.ID]; reviewed && (len(rule) != 3 || server.AccessFingerprint(op) != rule[0]) {
+				t.Errorf("published %s no longer matches its reviewed access declaration", op.ID)
+			}
+		}
+	}
+}
 
 // Exercise every projection on a real stdio process. The loopback fixtures in
 // verify-routes cover the corresponding provider business results over HTTP.

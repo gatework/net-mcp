@@ -1,0 +1,201 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"net/netip"
+	"strings"
+
+	"github.com/gatework/net-mcp/internal/security"
+	"github.com/gatework/netops/device"
+	"github.com/gatework/netops/inventory"
+	"github.com/gatework/netops/operator"
+)
+
+func (m *Managed) authorizeArgs(ctx context.Context, id Identity, op operator.Operation, args map[string]any) (context.Context, string) {
+	rule := m.access[op.ID]
+	if v, ok := args["operation"]; rule.Scope == "catalog" && ok && !m.visibleReference(id, v) {
+		return ctx, "permission_denied"
+	}
+	// Artifact imports/exports and raw evidence can refer to a shared
+	// environment directory. Treat file arguments as a separate disclosure.
+	grants := m.argumentGrants(id)
+	for key := range args {
+		if !grants.allows(op, key) {
+			return ctx, "permission_denied"
+		}
+	}
+	if v, ok := wireNumber(args["rounds"]); ok && v > 10 {
+		return ctx, "invalid_arguments"
+	}
+	if v, ok := wireNumber(args["parallel"]); ok && (v < 1 || v > 8) {
+		return ctx, "invalid_arguments"
+	}
+	return m.authorizeScope(ctx, id, op, rule, args)
+}
+
+// The RPC decoder uses float64, while persisted evidence preserves json.Number.
+func wireNumber(value any) (float64, bool) {
+	switch n := value.(type) {
+	case float64:
+		return n, true
+	case json.Number:
+		f, err := n.Float64()
+		if err != nil {
+			return math.Inf(1), true
+		}
+		return f, true
+	default:
+		return 0, false
+	}
+}
+
+func (m *Managed) visibleReference(id Identity, value any) bool {
+	name, ok := value.(string)
+	item, found := m.registry.Lookup(name)
+	if !ok || !found || !m.visible(id, item) {
+		return false
+	}
+	_, ok = m.argumentGrants(id).project(item)
+	return ok
+}
+
+func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.Operation, rule access, args map[string]any) (context.Context, string) {
+	switch rule.Scope {
+	case "environment":
+		ctx = freezeAddressSelection(ctx, op, args)
+	case "inventory":
+		if err := m.selectTargets(ctx, id, rule.Permission, args); err != nil {
+			if errors.Is(err, operator.ErrArguments) {
+				return ctx, "invalid_arguments"
+			}
+			return ctx, "permission_denied"
+		}
+		ctx = m.withDeviceFilter(ctx, id, op, rule.Permission)
+	case "receipt":
+		if !id.Policy.Permits(id.Token, m.module, "verify", nil) || m.module == "netops" && !m.crossModule(id, "verify") {
+			ref, _ := args["reference"].(string)
+			return m.scopedReceipt(ctx, id, op, ref)
+		}
+	case "device_filter":
+		ctx = m.withDeviceFilter(ctx, id, op, rule.Permission)
+	}
+	return ctx, ""
+}
+
+func (m *Managed) scopedReceipt(ctx context.Context, id Identity, op operator.Operation, ref string) (context.Context, string) {
+	change, err := m.store.Receipt(ctx, m.module, ref)
+	if err != nil || change.Actor != id.Token.Actor || len(change.Plan.Devices) == 0 ||
+		!id.Policy.Permits(id.Token, m.module, "verify", change.Plan.Devices) {
+		return ctx, "permission_denied"
+	}
+	inv, err := inventory.ReadFile(ctx, m.inventory)
+	if err != nil {
+		return ctx, "permission_denied"
+	}
+	targets := make(map[string]netip.Addr, len(change.Plan.Devices))
+	for _, pinned := range change.Plan.Devices {
+		current, ok := inv.ByAddr(pinned.Mgmt)
+		if !ok || current.ID != pinned.ID || current.Platform != pinned.Platform ||
+			!id.Policy.Permits(id.Token, m.module, "verify", []device.Device{current}) {
+			return ctx, "permission_denied"
+		}
+		targets[pinned.ID] = current.Mgmt.Unmap()
+	}
+	if m.module == "netops" {
+		// The native report can also contain inventory rows excluded from delivery.
+		filter, ok := any(op).(deviceFilter)
+		if !ok {
+			return ctx, "permission_denied"
+		}
+		ctx = filter.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
+			address, ok := targets[d.ID]
+			return module == m.module && ok && address == d.Mgmt.Unmap()
+		})
+	}
+	return ctx, ""
+}
+
+func (m *Managed) withDeviceFilter(ctx context.Context, id Identity, op operator.Operation, permission string) context.Context {
+	if filter, ok := any(op).(deviceFilter); ok {
+		return filter.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
+			var ds []device.Device
+			if d.ID != "" {
+				ds = []device.Device{d}
+			}
+			return id.Policy.Permits(id.Token, m.module, permission, ds) && id.Policy.Permits(id.Token, module, permission, ds)
+		})
+	}
+	return ctx
+}
+
+// These are registered file inputs in the seven provider schemas. A handoff
+// formats argv only and does not dereference an artifact.
+func artifactInput(op operator.Operation, key string) bool {
+	if op.Effect == "operator_cli" {
+		return false
+	}
+	switch key {
+	case "baseline", "cloud-snapshot", "configs", "device-config", "file", "forwarding", "hits", "hits-dir", "intent", "mapping", "plan-file", "policy", "predefined-service", "report", "reviewed-script", "topology":
+		return true
+	case "targets":
+		return strings.HasPrefix(op.ID, "baseline.")
+	}
+	return false
+}
+
+func selectors(args map[string]any, key string) ([]string, error) {
+	v, ok := args[key]
+	if !ok {
+		return nil, nil
+	}
+	rows, ok := v.([]any)
+	if !ok || len(rows) == 0 || len(rows) > 256 {
+		return nil, operator.ErrArguments
+	}
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		var good bool
+		out[i], good = row.(string)
+		if !good {
+			return nil, operator.ErrArguments
+		}
+	}
+	return out, nil
+}
+
+// Only providers declaring exact-address selection on their live read path use
+// this scope. Endpoints, clients and artifact names are not device identities.
+func (m *Managed) selectTargets(ctx context.Context, id Identity, permission string, args map[string]any) error {
+	include, err := selectors(args, "select")
+	if err != nil {
+		return err
+	}
+	exclude, err := selectors(args, "exclude")
+	if err != nil {
+		return err
+	}
+	sel, err := device.ParseSelection(include, exclude)
+	if err != nil {
+		return operator.ErrArguments
+	}
+	inv, err := inventory.ReadFile(ctx, m.inventory)
+	if err != nil {
+		return security.ErrDenied
+	}
+	var targets []string
+	for _, d := range inv.Select(sel) {
+		if !id.Policy.Permits(id.Token, m.module, permission, []device.Device{d}) {
+			continue
+		}
+		targets = append(targets, "ip="+d.Mgmt.String())
+	}
+	if len(targets) == 0 || len(targets) > 64 {
+		return security.ErrDenied
+	}
+	args["select"] = targets
+	delete(args, "exclude")
+	return nil
+}

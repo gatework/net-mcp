@@ -1,0 +1,55 @@
+package server
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/gatework/net-mcp/internal/security"
+	"github.com/gatework/netops/operator"
+)
+
+func TestProjectionLookupPrecedesRegistrationAndSeparatesAuthority(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "policy.yml")
+	contents := "environment: lab\nactors:\n  admin: [{role: admin, modules: [fabric]}]\n  west: [{role: admin, modules: [fabric], scope: [site=west]}]\n  east: [{role: admin, modules: [fabric], scope: [site=east]}]\n"
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := security.LoadPolicy(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := operator.Operation{ID: "fabric.change.apply", Effect: "operator_cli", Route: []string{"fabric", "change"}, InputSchema: map[string]any{"type": "object", "additionalProperties": false}, OutputSchema: map[string]any{"type": "object"}}
+	reg, err := newCatalogRegistry([]operator.Operation{op})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Managed{module: "fabric", registry: reg, access: map[string]access{op.ID: {Permission: "operator_cli", Scope: "environment"}}, ceiling: map[string]bool{"operator_cli": true}, views: make(map[security.CatalogAccess]*projection)}
+	principal := func(actor string) Identity {
+		return Identity{Policy: policy, Token: security.Token{Actor: actor, Environment: "lab", ExpiresAt: time.Now().Add(time.Hour)}}
+	}
+	admin := principal("admin")
+	view := m.projection(admin)
+	if view == nil || view.full != nil || view != m.projection(admin) || !view.available["fabric_change_apply"] {
+		t.Fatal("projection did not reuse unregistered descriptors")
+	}
+	if m.projection(principal("west")) != nil || m.projection(principal("east")) != nil {
+		t.Fatal("site token inherited environment-wide handoff")
+	}
+	scoped := admin
+	scoped.Token.Limits.Scope = []string{"id=edge"}
+	if m.projection(scoped) != nil {
+		t.Fatal("token target restriction ignored")
+	}
+	readOnly := admin
+	readOnly.Token.Limits.Permissions = []string{"read"}
+	if m.projection(readOnly) != nil {
+		t.Fatal("token permission restriction ignored")
+	}
+	expired := admin
+	expired.Token.ExpiresAt = time.Now().Add(-time.Minute)
+	if m.projection(expired) != nil {
+		t.Fatal("expired token reused catalog")
+	}
+}

@@ -1,0 +1,57 @@
+id	split	class	request	acceptable
+D01	development	read	昨晚的工单说 192.0.2.71 掉线了。把有线和无线两边现有的位置证据合起来看一下。	netops.locate
+D02	development	read	请用已有记录给 campus 做一次综合巡检，把覆盖不到的设备也说清楚。	netops.check
+D03	development	read	查 192.0.2.71 到 192.0.2.72 的端到端路径，要同时考虑无线与有线资料。	netops.path
+D04	development	read	资产登记里，管理地址为 127.0.0.1 的设备是什么型号？	netops.inventory.list|swtele.inventory.show
+D05	development	read	请列出交换遥测最近发布过的台账批次。	swtele.ledger.list
+D06	development	read	校园网交换机上曾经出现过哪些端口反复上下线？先看历史巡检结果。	swtele.flap
+D07	development	read	统计交换网里快要用满的接口容量。	swtele.capacity
+D08	development	read	看看光模块接收功率有哪些异常。	swtele.optics
+D09	development	read	查一下无线控制器记录的 192.0.2.71 漫游经历。	wireless.roam
+D10	development	read	无线用户的 802.1X 认证最近失败过吗？用已保存的控制器记录。	wireless.auth
+D11	development	read	无线覆盖区里哪些 AP 有射频干扰？	wireless.rf
+D12	development	read	看看控制器这边目前掌握的无线客户端数量和分布。	wireless.summary|wireless.client
+D13	development	read	看下数据中心交换网的租户和 VNI 资源各还剩多少。	fabric.capacity
+D14	development	read	计划维护 DC1-LEF01。先根据布线和交换拓扑估一下影响范围。	fabric.impact
+D15	development	read	列一下当前已经导入的 Fabric 配置快照。	fabric.snapshot.list
+D16	development	read	数据中心两台交换机之间的物理连接关系是什么？请先看已有网络拓扑。	fabric.topology
+D17	development	read	按现有规则，10.0.0.5 访问 198.51.100.20 的 TCP 80 会经过哪条防火墙策略？	firemon.search
+D18	development	read	我想核对防火墙本地登记的 NAT 转换关系。	firemon.nat
+D19	development	read	防火墙里哪些对象或策略长期没有被使用？先根据已有资料回答。	firemon.usage|firemon.audit
+D20	development	read	归档里有哪些防火墙配置快照？	firemon.snapshot.list
+D21	development	read	请列一份基线检查项清单，按主题分类。	baseline.checks
+D22	development	read	已有的基线巡检覆盖了多少设备？哪些设备缺证据？	baseline.coverage
+D23	development	read	帮我核查交换机配置里的 NTP 服务器是否符合公司基线。	baseline.check
+D24	development	read	看看最近两次设备配置基线偏离报告。	baseline.report|baseline.snapshot.list
+D25	development	read	想知道 192.0.2.20 在地址管理系统中分给了谁。	bam.ip
+D26	development	read	内网 DNS 视图 10 管理哪些区域？仅查登记记录。	bam.dns.zone.list
+D27	development	clarify	帮我修一下，先确认范围再动手。	设备|范围|对象|问题
+D28	development	clarify	要验证上次的修改，我还没告诉你是哪个系统或哪张工单。	系统|工单|回执|变更
+H01	heldout	read	终端 192.0.2.71 在哪里接入？我不清楚它是插网线还是连 Wi‑Fi，帮我从已有记录查。	netops.locate
+H02	heldout	read	只用已经收集的材料，给 campus 站点做一份跨系统异常摘要，标明缺项。	netops.check
+H03	heldout	read	我想还原 192.0.2.71 和 192.0.2.72 之间的通信路径，分清有线、无线和缺失的链路。	netops.path
+H04	heldout	read	维护窗口前想知道设备清单里 campus 有哪些机器。请列出管理地址。	netops.inventory.list|swtele.inventory.list
+H05	heldout	read	交换机以前发布过哪些可供复查的批次？我需要先选出一版台账。	swtele.ledger.list
+H06	heldout	read	从交换侧记录查一下，哪些端口有 CRC 或其他收发错误。	swtele.errors
+H07	heldout	read	基于已有光模块诊断记录，帮我找一找收光过弱的端口。	swtele.optics
+H08	heldout	read	交换网络里哪些端口反复掉线又恢复？看看登记过的 flap。	swtele.flap
+H09	heldout	read	笔记本 192.0.2.71 昨天在几个 AP 之间来回切换。查它的漫游轨迹。	wireless.roam
+H10	heldout	read	只核对控制器已有观察，看看 5GHz 频段的射频质量。	wireless.rf
+H11	heldout	read	无线侧有没有终端同时占用 192.0.2.71 的迹象？	wireless.conflicts
+H12	heldout	read	哪些客户端 MAC 已经进了无线控制器的静态黑名单？	wireless.block.list
+H13	heldout	read	机房交换网的 VLAN、VNI 地址池还有多少余量？	fabric.capacity
+H14	heldout	read	我们准备把 DC1-LEF01 停机检修。只做影响评估，要关注它下面的连线和业务。	fabric.impact
+H15	heldout	read	数据中心 Fabric 现在有哪些可以套用的布线模板？先列名字。	fabric.template.list
+H16	heldout	read	我想看交换架构中各 Leaf 和 Spine 的连接图。	fabric.topology
+H17	heldout	read	已有的防火墙规则下，10.0.0.5 连 198.51.100.20 的 TCP/80 是放行还是拦截？	firemon.search
+H18	heldout	read	按本地防火墙资料，看看 10.0.0.5 对外连接时有没有地址转换。	firemon.nat
+H19	heldout	read	只看备份，查一下防火墙目前有哪些可用的配置快照。	firemon.snapshot.list
+H20	heldout	read	公司的网络设备配置合规标准有哪些检查主题？不用逐台检查。	baseline.checks
+H21	heldout	read	请从基线巡检资料中指出哪些设备或检查项还缺证据。	baseline.coverage
+H22	heldout	read	现有设备配置是否符合时间同步基线？请核对 NTP 配置。	baseline.check
+H23	heldout	read	192.0.2.20 这个 IP 在地址管理系统里登记给了哪个主机？	bam.ip
+H24	heldout	read	帮我列出 DNS 的 10 号视图下有哪些已登记的区域。	bam.dns.zone.list
+H25	heldout	read	查询 IP 地址管理库里登记的 IPv4 网络清单，只参考本地资料。	bam.ipam.network.list
+H26	heldout	clarify	给我查一下那个地址。具体地址和要查登记还是实际接入，我都还没说。	地址|IP|MAC|登记|接入
+H27	heldout	clarify	我要核对一笔已经做过的改动。目前还没有告诉你系统名称，也没有给你执行回执。	系统|模块|回执|编号|变更
+H28	heldout	clarify	帮忙改一下端口配置。还没有交换机名、接口号和预期配置，先确认需要什么信息。	交换机|设备|接口|端口|期望|目标

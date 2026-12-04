@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import zipfile
 
+import stdio_client
+
 ROOT = Path(__file__).resolve().parents[1]
 common = runpy.run_path(str(ROOT / "scripts/verify-firemon.py"))
 MCP, server, require = (common[k] for k in ("MCP", "server", "require"))
@@ -110,7 +112,7 @@ def seed(binary, directory):
 
 @contextlib.contextmanager
 def service(binary, directory, env, grants="collect,plan,verify"):
-    with server(binary, directory, env, grants) as (url, token):
+    with server(binary, directory, env, grants, module="baseline") as (url, token):
         yield url.removesuffix("firemon") + "baseline", token
 
 
@@ -211,7 +213,8 @@ def catalog(client, binary):
 
 
 def stdio(binary, directory):
-    proc = subprocess.Popen([binary], cwd=directory, env=env_for(directory), stdin=subprocess.PIPE,
+    env = {**env_for(directory), "GATEWORK_DATA_HOME": str(directory / "personal-data")}
+    proc = subprocess.Popen([binary], cwd=directory, env=env, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     def request(method, params, identifier=None):
         message = {"jsonrpc":"2.0","method":method,"params":params}
@@ -315,7 +318,12 @@ def reads(client, cli, directory, ids, reference=None):
         require(call(client, name)["status"] == "ok", name)
     require(call(client, "settings_import_preview", file="candidate.yml", replace=True)["status"] == "ok" and
             previous == (directory / "conf/baseline.yml").read_bytes(), "settings preview mutated installed file")
-    require(call(client, "settings_import", file="candidate.yml", replace=True)["status"] == "requires_operator", "unexpected settings publication")
+    handoff = call(client, "settings_import", file="candidate.yml", replace=True)
+    expected = ["baseline", "settings", "import", "--environment", "lab", "--replace=true", "--", "candidate.yml"]
+    argv = handoff["result"]["cli"]
+    require(handoff["status"] == "requires_operator" and stdio_client.cli_environment(argv) == expected and
+            handoff["next_actions"][0]["route"] == argv, f"unexpected settings handoff {handoff}")
+    require(previous == (directory / "conf/baseline.yml").read_bytes(), "settings handoff changed the installed file")
     for n, a in (("snapshot_show", {"target": "../outside"}), ("cache_import_preview", {"file": "../outside"}),
                  ("check", {"environment": "other"}), ("check_trial", {**scope, "policy": "../policy.yml"}),
                  ("change_verify", {"reference": ids["before"]})):
@@ -589,8 +597,7 @@ def main():
         with service(binary,directory,env,grants="") as (url,token):
             reader = MCP(url,token)
             for name, params in (("collect",{}), ("change_plan",{}), ("change_verify",{"reference":"a"*32})):
-                denied = reader.send("tools/call", {"name":"baseline_"+name,"arguments":params})["structuredContent"]
-                require(denied["issues"][0]["code"] == "permission_denied", f"default reader granted {name}")
+                reader.denied("baseline_" + name, params)
         with service(binary,directory,env) as (url,token):
             client = MCP(url,token)
             catalog(client,cli)

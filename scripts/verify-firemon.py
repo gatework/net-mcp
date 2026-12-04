@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
+import threading
 import select
 import shutil
 import subprocess
@@ -125,34 +125,46 @@ def cli_reference(binary, directory):
 
 
 @contextlib.contextmanager
-def server(binary, directory, env, grants="collect,plan"):
+def server(binary, directory, env, grants="collect,plan", module="firemon"):
     if os.environ.get("GATEWORK_VERIFY_TRANSPORT") == "stdio":
         with stdio_client.service(binary, directory, env, grants) as connection:
             yield connection
         return
-    token = secrets.token_urlsafe(32)
-    process = subprocess.Popen([binary, "serve", "--listen", "127.0.0.1:0", "--allow", grants],
-                               cwd=directory, env={**env, "NET_MCP_BEARER_TOKEN": token},
-                               stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
-    try:
-        end = time.monotonic() + 30
-        while time.monotonic() < end:
-            if select.select([process.stderr], [], [], 1)[0]:
+    # Use an actual management peer and isolate the socket from long fixture paths.
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="mcp-ctl-") as control:
+        socket = Path(control) / "control.sock"
+        policy = Path(control) / "policy.yml"
+        domains = ["netops", "swtele", "baseline", "wireless", "fabric", "firemon", "bam"]
+        modules = domains if module == "netops" else [module]
+        roles = [{"role": "admin" if grants else "viewer", "modules": modules}]
+        if grants and module in {"firemon", "fabric", "wireless", "swtele", "baseline"}:
+            # These fixtures import from the same environment-wide artifact directory.
+            roles.append({"role": "admin", "modules": domains, "permissions": ["sensitive_read"]})
+        policy.write_text(json.dumps({"environment": env.get("GATEWORK_ENVIRONMENT") or "default",
+            "maintainers": [str(os.geteuid())],
+            "actors": {"fixture": roles}}))
+        ceiling = "collect,plan,verify,operator_cli,save,sensitive_read,watch" if grants else ""
+        argv = [binary, "serve", "--listen", "127.0.0.1:0", "--policy", policy, "--socket", socket, "--allow", ceiling]
+        with subprocess.Popen(argv, cwd=directory, env=env, stderr=subprocess.PIPE,
+                              stdout=subprocess.DEVNULL, text=True) as process:
+            try:
+                require(select.select([process.stderr], [], [], 60)[0], "managed service startup timed out")
                 line = process.stderr.readline()
-                if not line:
-                    break
                 match = re.search(r"http://127\.0\.0\.1:\d+/mcp/firemon", line)
-                if match:
-                    yield match[0], token
-                    return
-        raise RuntimeError(f"server startup failed (exit {process.poll()})")
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+                require(match, "managed service startup failed: " + line[:300])
+                # Drain runtime JSON records while the suite exercises every tool.
+                drain = threading.Thread(target=lambda: sum(1 for _ in process.stderr), daemon=True)
+                drain.start()
+                result = subprocess.run([binary, "token", "issue", "--socket", socket, "--actor", "fixture"],
+                                        cwd=directory, env=env, text=True, capture_output=True, check=True)
+                yield match[0], json.loads(result.stdout)["secret"]
+            finally:
+                process.terminate()
+                try:
+                    process.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
 
 
 class MCP:
@@ -193,14 +205,32 @@ class MCP:
         stdio_client.trace(method, params, result)
         return result
 
-    def tools(self):
-        tools, params = set(), {}
+    def tool_schemas(self):
+        tools, params = {}, {}
         while True:
             page = self.send("tools/list", params)
-            tools.update(t["name"] for t in page["tools"])
+            tools.update((t["name"], t["inputSchema"]) for t in page["tools"])
             if not page.get("nextCursor"):
                 return tools
             params = {"cursor": page["nextCursor"]}
+
+    def tools(self):
+        return set(self.tool_schemas())
+
+    def denied(self, name, args):
+        if self.stdio:
+            reply = self.send("tools/call", {"name": name, "arguments": args})
+            require(reply.get("isError") and reply["structuredContent"]["issues"][0]["code"] == "permission_denied",
+                    "expected stdio permission denial: " + name)
+            return
+        require(name not in self.tools(), "forbidden HTTP tool advertised: " + name)
+        try:
+            reply = self.send("tools/call", {"name": name, "arguments": args})
+        except RuntimeError as error:
+            require("tools/call returned" in str(error), "unexpected protocol error: " + str(error))
+            return
+        require(reply.get("isError") and reply["structuredContent"]["issues"][0]["code"] == "permission_denied",
+                "denied tool reached provider: " + name)
 
     def call(self, name, args):
         result = self.send("tools/call", {"name": name, "arguments": args})
@@ -315,11 +345,13 @@ def cloud_comparison(client, binary, env, directory, artifacts):
     print("HTTP: cloud policy + three-file export + reviewed script + order + physical/cloud handoff", flush=True)
 
 
-def check_live(net_mcp, firemon, fixture, directory):
+def check_live(net_mcp, firemon, fixture, directory, managed=None):
     artifacts, env = prepare(directory)
     config = artifacts / "backups/LAB-127.0.0.1.txt"
     (artifacts / "backups/LAB-192.0.2.30.txt").rename(config)
-    lab = subprocess.Popen([fixture, config], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    path = directory / "ssh.log"
+    with path.open("w") as log:
+        lab = subprocess.Popen([fixture, config], stdout=subprocess.PIPE, stderr=log, text=True)
     try:
         require(select.select([lab.stdout], [], [], 10)[0], "SSH fixture startup timed out")
         addr, key = lab.stdout.readline().strip().split(" ", 1)
@@ -340,23 +372,25 @@ def check_live(net_mcp, firemon, fixture, directory):
             snapshot = client.call("firemon_cache_import", {"file": "backups"})["result"]["snapshot"]
             planned = client.call("firemon_change_plan", {**FLOW, "snapshot": snapshot, "select": ["id=LAB"]})
             digest = planned["result"]["digest"]
-            # The read-only mock rejects configure. The operator CLI records its own failed
-            # attempt; HTTP verification must reconnect, observe the baseline and report it.
-            command = [firemon, "change", "--apply", digest, "--confirm", digest, "--json"]
-            proc = subprocess.run(command, cwd=directory, env=env, capture_output=True, text=True, timeout=30)
-            require(proc.returncode == 1, "fixture should reject device configuration")
-            attempt = json.loads(proc.stdout)["result"]["apply_attempt"]
-            result = client.call("firemon_change_verify", {"reference": attempt})
-            check = result["result"]["execution"]
-            require(result["status"] == "incomplete" and check["observed"] == planned["result"]["baseline"],
-                    "readback should retain the original observation and report the missing change")
+            if managed is None:
+                # This fixture rejects configure. The native CLI retains the failed attempt.
+                command = [firemon, "change", "--apply", digest, "--confirm", digest, "--json"]
+                proc = subprocess.run(command, cwd=directory, env=env, capture_output=True, text=True, timeout=30)
+                require(proc.returncode == 1, "fixture should reject device configuration")
+                attempt = json.loads(proc.stdout)["result"]["apply_attempt"]
+                proof = client.call("firemon_change_verify", {"reference": attempt})
+        if managed:
+            proof = managed(env, digest, path)
+        check = proof["result"]["execution"]
+        require(check["observed"] == planned["result"]["baseline"] and proof["status"] == "incomplete",
+                "readback should retain the original observation and report the missing change")
     finally:
         lab.terminate()
-        _, trace = lab.communicate(timeout=10)
-    last_session = trace.strip().rsplit('received "terminal length 0"', 1)[-1].splitlines()
+        lab.communicate(timeout=10)
+    last_session = path.read_text().strip().rsplit('received "terminal length 0"', 1)[-1].splitlines()
     require('received "show configuration running"' in last_session and 'received "configure"' not in last_session,
             "verification must read the device without retrying the rejected change")
-    print("HTTP + loopback SSH: collected; rejected fixture CLI change; read back unchanged digest", flush=True)
+    print("Loopback StoneOS: collected, rejected configuration, read back unchanged digest", flush=True)
 
 
 def codex_smoke(url, token, directory, snapshot, artifacts):
@@ -423,6 +457,7 @@ def main():
     parser.add_argument("--legacy-firemon", type=Path, help="v0.16.1 CLI; defaults to building the local Git tag in a temporary clone")
     parser.add_argument("--stoneos", type=Path, help="optional loopback mock binary built from ./testdata/stoneos")
     parser.add_argument("--skip-codex", action="store_true", help="run only deterministic CLI and HTTP checks")
+    parser.add_argument("--current-version-only", action="store_true", help="compare the CLI selected for this build")
     opts = parser.parse_args()
     primary = opts.reference_firemon.resolve(strict=True)
     current = opts.firemon.resolve(strict=True)
@@ -432,7 +467,7 @@ def main():
         work = Path(work)
         binary_identity("CLI coverage reference", primary)
         binary_identity("CLI linked with service", current)
-        legacy = legacy_cli(work, opts.legacy_firemon)
+        legacy = None if opts.current_version_only else legacy_cli(work, opts.legacy_firemon)
         binaries = list(dict.fromkeys(b for b in (primary, current, legacy) if b))
         for i, binary in enumerate(binaries):
             if binary != primary:

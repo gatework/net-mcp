@@ -1,6 +1,6 @@
 package server
 
-const baselineRouting = " 基线问题先明确环境、设备范围和检查项。询问最新配置时，在 baseline_snapshot_list 传入 select 和 kind=configuration，再用 baseline_snapshot_show 比较同一范围每个成员的 observed_at。若要列出整批缺档成员，对选定 ID 再查一次完整详情。时间不全、持平或交错时列出候选。报告所用快照 ID，后续检查传同一 snapshot。显式指定 runtime 时按完整配置命令回放并列出缺证。正式巡检用 baseline_check，临时策略只用 baseline_check_trial。原报告的逐项销项用 baseline_recheck，原执行的设备回读用 baseline_change_verify。"
+const baselineRouting = " 查询遵循当前环境和授权设备范围。询问最新配置时，在 baseline_snapshot_list 传入 select 和 kind=configuration，再用 baseline_snapshot_show 比较同一范围每个成员的 observed_at。若要列出整批缺档成员，对选定 ID 再查一次完整详情。时间不全、持平或交错时列出候选。报告所用快照 ID，后续检查传同一 snapshot。显式指定 runtime 时按完整配置命令回放并列出缺证。明确检查项时直接用 baseline_check，未限定单台设备时使用所选环境的授权范围。覆盖率和缺证原因用 baseline_coverage，已有检查规则清单用 baseline_checks，临时策略用 baseline_check_trial。原报告的逐项销项用 baseline_recheck，原执行的设备回读用 baseline_change_verify。"
 
 var baselineWorkflows = []workflowPrompt{
 	{"baseline_evidence", "选择基线配置证据", "scope", "设备范围、快照 ID 或备份目录", "用 baseline_snapshot_list 和 baseline_snapshot_show 确定配置快照，核对环境、设备身份、视图、观测时间和缺档成员。明确指定运行快照时核对完整配置命令及回执。需导入备份时先用 baseline_cache_import_preview 查看设备和缺项。需要新采集时再按授权调用 baseline_collect。"},

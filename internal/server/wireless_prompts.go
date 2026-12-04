@@ -1,6 +1,6 @@
 package server
 
-const wirelessRouting = " 查 lab 或其他环境的最新无线运行快照时，先用 wireless_snapshot_list 枚举，再用 wireless_snapshot_show 比较相同控制器范围的成员观测时间。报告选用的快照 ID、时间与缺测成员。列表顺序和摘要大小不能表示新旧。时间缺失、持平或交错时列出候选。将选定 ID 传给后续每个查询。定位终端用 wireless_find、wireless_client，认证用 wireless_auth。仅在用户要求实时观测且具备采集授权时联机。离线处置设计用 wireless_change_plan 和 wireless_change_show。"
+const wirelessRouting = " 查 lab 或其他环境的最新无线运行快照时，先用 wireless_snapshot_list 枚举，再用 wireless_snapshot_show 比较相同控制器范围的成员观测时间。报告选用的快照 ID、时间与缺测成员。列表顺序和摘要大小不能表示新旧。时间缺失、持平或交错时列出候选。将选定 ID 传给后续每个查询。定位终端用 wireless_find、wireless_client，认证用 wireless_auth。查重复 IP、地址冲突和多个终端争用地址时用 wireless_conflicts。仅在用户要求实时观测且具备采集授权时联机。离线处置设计用 wireless_change_plan 和 wireless_change_show。"
 
 var wirelessWorkflows = []workflowPrompt{
 	{"wireless_evidence", "选择无线运行证据", "scope", "控制器范围、快照 ID 或工件目录", "用 wireless_snapshot_list 和 wireless_snapshot_show 核对同范围的成员、观测时间和采集结果。给出快照 ID，注明超时的控制器与无法核实的维度。需要导入回显时先用 wireless_cache_import_preview 核对工件。需要新观测时先用 wireless_collect_preview 确认控制器和命令范围，再按采集授权使用 wireless_collect。"},

@@ -17,6 +17,16 @@ for module in expect netops net-connector fabric wireless baseline bam-cli firem
     "$go_cmd" mod edit "-modfile=$scratch/candidate.mod" "-replace=github.com/gatework/$module=$checkout"
 done
 
+if [ "${2-}" = verify-managed ]; then
+    "$go_cmd" mod tidy "-modfile=$scratch/candidate.mod"
+    export GOFLAGS="-mod=readonly -modfile=$scratch/candidate.mod"
+    for module in fabric wireless baseline firemon netops; do
+        python3 scripts/verify-managed-change.py --module "$module"
+    done
+    python3 scripts/verify-managed-bam.py
+    exit
+fi
+
 if [ "${2-}" = check ]; then
     "$go_cmd" mod tidy "-modfile=$scratch/candidate.mod"
     make GOWORK=off "GO=$go_cmd" "GOFLAGS=-mod=readonly -modfile=$scratch/candidate.mod" check

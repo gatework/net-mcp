@@ -57,7 +57,7 @@ func TestStdio(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("registered %d of %d tools", len(names), len(want))
 	}
-	checkPrompts(ctx, t, s, names, "", 30)
+	checkPrompts(ctx, t, s, names, "", 35)
 	for _, tc := range []struct {
 		name    string
 		args    map[string]any
@@ -217,6 +217,7 @@ func TestStdioWire(t *testing.T) {
 		{"netops_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("b", 64)), "requires_operator"},
 		{"bam_config_check", `{}`, "ok"},
 		{"bam_ip", `{"unexpected":true}`, "error"},
+		{"netops_locate", `{}`, "error"},
 		{"bam_deploy_submit", `{}`, "requires_operator"},
 	} {
 		reply := request(i+2, "tools/call", fmt.Sprintf(`{"name":%q,"arguments":%s}`, tc.name, tc.args))
@@ -224,12 +225,18 @@ func TestStdioWire(t *testing.T) {
 		if !ok || doc["status"] != tc.status {
 			t.Fatalf("%s: %v", tc.name, doc)
 		}
-		if tc.name == "bam_ip" {
+		if tc.name == "bam_ip" || tc.name == "netops_locate" && tc.args == "{}" {
 			issues, _ := doc["issues"].([]any)
 			if len(issues) != 1 {
 				t.Fatalf("%s: expected one argument error, got %v", tc.name, issues)
 			}
 			issue, _ := issues[0].(map[string]any)
+			if tc.name == "bam_ip" && (issue["reason"] != "unknown_field" || issue["field"] != nil) {
+				t.Fatalf("unknown input was disclosed: %v", issue)
+			}
+			if tc.name == "netops_locate" && (issue["reason"] != "required" || issue["field"] != "target") {
+				t.Fatalf("missing safe correction: %v", issue)
+			}
 			if issue["code"] != "invalid_arguments" || reply["isError"] != true {
 				t.Fatalf("%s: unexpected error response %v", tc.name, reply)
 			}
