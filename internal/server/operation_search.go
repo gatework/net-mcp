@@ -1,0 +1,270 @@
+package server
+
+import (
+	"cmp"
+	"math"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+// These labels expand operator vocabulary for ranking. Catalog membership,
+// effects, fields and executable routes always come from the projected entries.
+var domainTerms = map[string]string{
+	"bam":      "地址管理 地址登记 地址分配 IPAM BlueCat BAM DHCP DNS",
+	"baseline": "基线 合规 检查项 安全基线 巡检规则 加固",
+	"fabric":   "交换网络 接线 布线 机架 资源分配 维护影响",
+	"firemon":  "防火墙 访问控制 安全策略 放行 拒绝 策略命中 工单 NAT",
+	"netops":   "跨模块 跨来源 历史观测 环境清单 联合定位",
+	"swtele":   "交换遥测 台账 批次 接入交换机 转发 路由 端口统计",
+	"wireless": "无线 WLAN WiFi 控制器 射频 漫游 SSID",
+}
+
+// Domain names in an operator's question disambiguate common terms such as
+// snapshot, coverage and interface without changing the searchable scope.
+var domainNames = map[string][]string{
+	"bam":      {"bam", "bluecat", "ipam", "地址管理", "dns", "dhcp"},
+	"baseline": {"baseline", "基线", "合规", "加固", "检查项"},
+	"fabric":   {"fabric", "布线", "接线", "数据中心", "交换拓扑", "vni资源"},
+	"firemon":  {"firemon", "防火墙", "防火墙策略", "nat转换"},
+	"netops":   {"netops", "综合巡检", "跨域", "跨模块", "跨来源", "资产登记"},
+	"swtele":   {"swtele", "交换遥测", "交换台账", "台账", "光模块", "上下线", "端口抖动"},
+	"wireless": {"wireless", "无线", "wlan", "射频", "漫游", "802.1x"},
+}
+
+var actionTerms = map[string]string{
+	"snapshot.list": "配置快照 已导入快照 快照列表 快照清单 最近一次",
+	"snapshot.show": "快照详情 快照成员 观测时间",
+	"capacity":      "容量 剩余资源 剩余多少 利用率 用满",
+	"topology":      "拓扑 物理连接 连接关系",
+	"flap":          "端口抖动 端口反复 上下线 接口上下线",
+	"optics":        "收发功率 接收功率 光模块异常 光衰",
+	"summary":       "数量 分布 总览 总数 概况",
+	"nat":           "地址转换 NAT映射 转换关系",
+	"usage":         "对象使用 使用情况 未使用 长期闲置",
+	"coverage":      "巡检覆盖 覆盖多少设备 缺少证据",
+	"report":        "巡检报告 偏离报告 检查报告",
+	"dns.zone.list": "DNS区域 区域列表 DNS视图 权威区域",
+}
+
+var taskTerms = map[string]string{
+	"bam.ip":                "地址归属 地址登记 地址分配 分给了谁 分配记录 地址管理 占用 IP MAC",
+	"bam.dns.lookup":        "域名解析 正向解析 反向解析 视图 域名",
+	"baseline.check":        "正式巡检 配置合规 逐项检查 符合基线 Telnet SNMP NTP SSH",
+	"baseline.checks":       "规则清单 检查项列表 支持哪些规则",
+	"baseline.recheck":      "销项 整改复验 原报告",
+	"fabric.impact":         "维护影响 计划维护 影响范围 下线交换机 故障影响",
+	"fabric.locate":         "交换网络 端点定位 物理接入",
+	"fabric.port.free":      "空闲端口 可用端口 空口",
+	"firemon.search":        "访问排障 为什么被拒绝 是否放行 访问策略 源目的",
+	"firemon.order.verify":  "复核整单 工单复核",
+	"netops.locate":         "跨模块定位 历史观测 IP MAC 综合定位 两边位置证据",
+	"netops.path":           "跨域路径 两端路径 端到端路径 跨模块路径",
+	"netops.check":          "环境巡检 综合巡检 跨模块巡检 采集检查结果",
+	"netops.inventory.list": "环境设备清单 列出资产 设备列表",
+	"swtele.ledger.list":    "已发布批次 最新台账",
+	"swtele.ledger.diff":    "比较批次 接口变化 台账对比",
+	"swtele.errors":         "CRC FCS 丢包 丢弃 错包 接口错误 误码 输入错误 输出错误",
+	"wireless.conflicts":    "地址冲突 IP冲突 重复IP 地址争用 多个MAC使用同一IP",
+	"baseline.coverage":     "基线覆盖 设备覆盖 缺证原因 证据覆盖 覆盖率 缺档情况",
+	"swtele.ledger.fdb":     "转发表 二层转发 MAC地址表",
+	"swtele.path.access":    "接入链 上联到核心 跟踪接入口",
+	"swtele.locate":         "接入口 终端位置 MAC定位 VLAN 交换台账",
+	"swtele.route":          "路由表 下一跳 最长前缀匹配 LPM VRF",
+	"wireless.auth":         "认证失败 认证记录 准入 授权 VLAN RADIUS 802.1x",
+	"wireless.find":         "无线终端定位 上线位置 关联AP",
+	"wireless.rf":           "射频 信道 干扰 噪声",
+	"wireless.roam":         "漫游 切换 漫游经历 漫游轨迹",
+}
+
+var fullOperationName = regexp.MustCompile(`^[a-z][a-z0-9-]*(?:[._][a-z0-9_-]+)+$`)
+
+type operationIndex struct {
+	byID      map[string]catalogEntry
+	byWire    map[string]string
+	available map[string]bool
+	postings  map[string][]posting
+}
+
+type posting struct {
+	id     string
+	weight int
+}
+
+func newOperationIndex(entries []catalogEntry) *operationIndex {
+	idx := &operationIndex{byID: make(map[string]catalogEntry, len(entries)), byWire: map[string]string{}, available: map[string]bool{}, postings: map[string][]posting{}}
+	for _, e := range entries {
+		op := e.op
+		idx.byID[op.ID], idx.byWire[nativeName(op.ID)] = e, op.ID
+		idx.available[nativeName(op.ID)] = true
+		module, action, _ := strings.Cut(op.ID, ".")
+		weights := map[string]int{}
+		add := func(s string, w int) {
+			for _, t := range searchTerms(s) {
+				weights[t] = max(weights[t], w)
+			}
+		}
+		add(domainTerms[module], 2)
+		add(op.Description, 4)
+		add(strings.Join(op.Aliases, " "), 4)
+		add(op.ID, 5)
+		add(taskTerms[op.ID], 7)
+		add(actionTerms[action], 7)
+		if op.Effect == "collect" || op.Effect == "watch" {
+			add("实时 在线 刷新 采集", 3)
+		}
+		for term, weight := range weights {
+			idx.postings[term] = append(idx.postings[term], posting{op.ID, weight})
+		}
+	}
+	return idx
+}
+
+// Chinese queries rarely contain spaces. Bigrams retain short technical nouns,
+// trigrams distinguish phrases, and contiguous ASCII words preserve identifiers.
+func searchTerms(text string) []string {
+	var terms []string
+	var latin strings.Builder
+	var prev, before rune
+	flush := func() {
+		if latin.Len() != 0 {
+			terms = append(terms, latin.String())
+			latin.Reset()
+		}
+	}
+	for _, r := range strings.ToLower(text) {
+		switch {
+		case unicode.Is(unicode.Han, r):
+			flush()
+			if before != 0 {
+				terms = append(terms, string([]rune{before, prev, r}))
+			}
+			if prev != 0 {
+				terms = append(terms, string([]rune{prev, r}))
+			}
+			before, prev = prev, r
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			before, prev = 0, 0
+			latin.WriteRune(r)
+		default:
+			before, prev = 0, 0
+			flush()
+		}
+	}
+	flush()
+	slices.Sort(terms)
+	return slices.Compact(terms)
+}
+
+type searchHit struct {
+	Operation    string         `json:"operation"`
+	Tool         string         `json:"tool"`
+	Source       string         `json:"source"`
+	Description  string         `json:"description"`
+	Effect       string         `json:"effect"`
+	Permission   string         `json:"permission,omitempty"`
+	Required     any            `json:"required,omitempty"`
+	InputSchema  map[string]any `json:"input_schema"`
+	OutputSchema map[string]any `json:"output_schema,omitempty"`
+	Usage        string         `json:"usage,omitempty"`
+}
+
+func (e catalogEntry) hit() searchHit {
+	module, _, _ := strings.Cut(e.op.ID, ".")
+	// Native CLI usage can include file flags removed from the HTTP projection.
+	// Limit managed hints to the command path.
+	usage := e.op.Usage
+	if e.permission != "" {
+		usage = strings.Join(e.op.Route, " ")
+	}
+	return searchHit{Operation: e.op.ID, Tool: e.entrypoint(), Source: module, Description: e.op.Description,
+		Effect: e.op.Effect, Permission: e.permission, Required: e.op.InputSchema["required"], InputSchema: e.op.InputSchema, Usage: usage}
+}
+
+type searchResult struct {
+	Matches       []searchHit `json:"matches"`
+	Clarification string      `json:"clarification,omitempty"`
+}
+
+func (idx *operationIndex) search(query string, limit int) searchResult {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if id, ok := idx.byWire[q]; ok {
+		q = id
+	}
+	if exact, ok := idx.byID[q]; ok {
+		hit := exact.hit()
+		hit.OutputSchema = exact.op.OutputSchema
+		return searchResult{Matches: []searchHit{hit}}
+	}
+	result := searchResult{Matches: []searchHit{}}
+	module, _, _ := strings.Cut(strings.ReplaceAll(q, "_", "."), ".")
+	if _, qualified := domainNames[module]; qualified && fullOperationName.MatchString(q) {
+		return result
+	}
+	scores := map[string]float64{}
+	for _, term := range searchTerms(q) {
+		rows := idx.postings[term]
+		idf := math.Log1p(float64(len(idx.byID)) / float64(1+len(rows)))
+		for _, p := range rows {
+			scores[p.id] += float64(p.weight) * idf
+		}
+	}
+	// Concrete domain cues and the requested evidence source outweigh incidental
+	// terms in a long provider description. Ambiguous names keep competing hits.
+	domains := make(map[string]bool)
+	for module, names := range domainNames {
+		domains[module] = slices.ContainsFunc(names, func(n string) bool { return strings.Contains(q, n) })
+	}
+	mixed := strings.Contains(q, "有线") && strings.Contains(q, "无线")
+	if mixed {
+		domains = map[string]bool{"netops": true}
+	}
+	online := requestedOnline(q)
+	for id := range scores {
+		module, _, _ := strings.Cut(id, ".")
+		if domains[module] {
+			scores[id] = scores[id]*1.8 + 14
+		}
+		if !online && idx.byID[id].op.Effect != "read" {
+			scores[id] *= 0.7
+		}
+	}
+	type ranked struct {
+		id    string
+		score float64
+	}
+	ranks := make([]ranked, 0, len(scores))
+	for id, score := range scores {
+		ranks = append(ranks, ranked{id, score})
+	}
+	slices.SortFunc(ranks, func(a, b ranked) int {
+		if order := cmp.Compare(b.score, a.score); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	for _, r := range ranks[:min(limit, len(ranks))] {
+		result.Matches = append(result.Matches, idx.byID[r.id].hit())
+	}
+	if len(ranks) == 0 {
+		result.Clarification = "要查询哪个设备、数据来源或运维事项？"
+	} else if len(ranks) > 1 && ranks[0].score == ranks[1].score {
+		result.Clarification = "需要哪一种数据来源或操作？"
+	}
+	return result
+}
+
+func requestedOnline(q string) bool {
+	for _, negative := range []string{"离线", "不要刷新", "不要采集", "不要联网", "不用实时", "仅查", "只看历史"} {
+		if strings.Contains(q, negative) {
+			return false
+		}
+	}
+	for _, word := range []string{"实时", "在线", "刷新", "采集"} {
+		if strings.Contains(q, word) {
+			return true
+		}
+	}
+	return false
+}

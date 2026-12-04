@@ -21,6 +21,7 @@ var guides = []struct {
 	{"wireless.status", wirelessRouting, wirelessWorkflows},
 	{"swtele.ledger.list", swteleRouting, swteleWorkflows},
 	{"baseline.check", baselineRouting, baselineWorkflows},
+	{"bam.ip", bamRouting, bamWorkflows},
 	{"netops.locate", netopsRouting, netopsWorkflows},
 }
 

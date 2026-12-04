@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the pinned Go modules and exercise every advertised operation in five domains."""
+"""Build the pinned Go modules and exercise seven domains over stdio and named-token HTTP."""
 import argparse
 import json
 import os
@@ -9,7 +9,13 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-DOMAINS = ("netops", "fabric", "wireless", "swtele", "baseline")
+DOMAINS = ("netops", "fabric", "wireless", "swtele", "baseline", "firemon", "bam")
+# These provider fixtures validate representative end-to-end workflows; their
+# uncovered routes are enumerated in the report. Other domains cover every tool.
+SCENARIOS = {
+    "firemon": ["search", "search_plan", "collect", "change_verify", "change_apply", "order_verify", "change_cloud_review"],
+    "bam": ["ip", "ip_refresh", "dns_zone_list", "dns_zone_list_refresh", "ipam_network_list_refresh", "deploy_submit"],
+}
 
 
 def go(*args):
@@ -23,10 +29,10 @@ def verify(args, work):
     packages = ["./cmd/net-mcp", "./testdata/routecheck", "./testdata/routefixture", "./testdata/stoneos"]
     modules = {}
     for name in args.domains:
-        module = "github.com/gatework/" + ("netops-cli" if name == "netops" else name)
+        module = "github.com/gatework/" + ({"netops": "netops-cli", "bam": "bam-cli"}.get(name, name))
         packages.append(module + "/cmd/" + name)
         modules[name] = module
-    if "fabric" in args.domains and "netops" not in args.domains:
+    if {"fabric", "bam"}.intersection(args.domains) and "netops" not in args.domains:
         packages.append("github.com/gatework/netops-cli/cmd/netops")
     go("build", "-trimpath", "-o", str(binary) + os.sep, *packages)
     sources = {name: go("list", "-m", "-f", "{{.Dir}}", module) for name, module in modules.items()}
@@ -39,10 +45,14 @@ def verify(args, work):
                 command = [f"scripts/verify-{name}.py", "--" + name, binary / name, "--skip-codex"]
                 if name in ("fabric", "wireless", "baseline"):
                     command += ["--" + name + "-source", sources[name]]
-                command += ["--ssh-fixture", binary / "stoneos"]
-                if name == "fabric":
+                if name == "firemon":
+                    command += ["--stoneos", binary / "stoneos", "--reference-firemon", binary / name,
+                                "--current-version-only"]
+                elif name != "bam":
+                    command += ["--ssh-fixture", binary / "stoneos"]
+                if name in ("bam", "fabric"):
                     command += ["--netops", binary / "netops"]
-            coverage = {}
+            coverage, catalogs = {}, {}
             for transport in ("http", "stdio"):
                 trace = work / f"{name}.{transport}.jsonl"
                 trace.write_text("")  # A previous invocation cannot satisfy this run.
@@ -51,9 +61,13 @@ def verify(args, work):
                        "EXPECT_RECORD_DIR": recording, "PYTHONDONTWRITEBYTECODE": "1"}
                 print(f"Verifying {name} over {transport}", flush=True)
                 subprocess.run([sys.executable, *command, "--net-mcp", binary / "net-mcp"], check=True, cwd=ROOT, env=env)
-                subprocess.run([binary / "routecheck", name, trace], check=True)
+                required = [name + "_" + suffix for suffix in SCENARIOS.get(name, [])]
+                subprocess.run([binary / "routecheck", name, trace, *required], check=True)
+                catalogs[transport] = {row["tool"] for line in trace.read_text().splitlines()
+                                       if (row := json.loads(line)).get("schema") and row["tool"].startswith(name + "_")}
                 coverage[transport] = outcomes(name, trace)
-            report = compare(name, coverage)
+            report = compare(name, catalogs, coverage)
+            report["unexercised"] = {t: sorted(catalogs[t] - set(coverage[t])) for t in catalogs}
             (work / (name + ".routes.json")).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
 
 
@@ -72,11 +86,13 @@ def outcomes(name, trace):
     return results
 
 
-def compare(name, by_transport):
+def compare(name, catalogs, by_transport):
     http, stdio = by_transport["http"], by_transport["stdio"]
     scoped = {"netops_watch_status", "netops_watch_cancel"} if name == "netops" else set()
-    if (set(stdio) - set(http)) != scoped or set(http) - set(stdio):
-        raise RuntimeError(f"{name}: transport catalogs differ: {sorted(set(http) ^ set(stdio))}")
+    for label, left, right in (("catalogs", catalogs["http"], catalogs["stdio"]),
+                               ("successful operations", set(http), set(stdio))):
+        if right - left != scoped or left - right:
+            raise RuntimeError(f"{name}: transport {label} differ: {sorted(left ^ right)}")
     for tool in http:
         http_shapes = {(doc["schema"], doc["status"]) for doc in http[tool]}
         stdio_shapes = {(doc["schema"], doc["status"]) for doc in stdio[tool]}
@@ -87,7 +103,8 @@ def compare(name, by_transport):
                 raise RuntimeError(f"{tool}: incompatible watch results: {http_shapes} vs {stdio_shapes}")
         elif http_shapes != stdio_shapes:
             raise RuntimeError(f"{tool}: response schema or status differs: {http_shapes} vs {stdio_shapes}")
-    return {"schema": "gatework.route-verification.v1", "domain": name, "routes": [
+    return {"schema": "gatework.route-verification.v1", "domain": name,
+            "advertised": {t: len(tools) for t, tools in catalogs.items()}, "routes": [
         {"tool": tool, "http": http.get(tool, []), "stdio": stdio[tool]} for tool in sorted(stdio)]}
 
 

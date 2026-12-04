@@ -1,0 +1,41 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/gatework/netops/device"
+	"github.com/gatework/swtele"
+	"github.com/gatework/swtele/adapter/store"
+)
+
+// Two different batches distinguish a pinned read from a silent fallback to latest.
+func routingLedger(ctx context.Context, root string) error {
+	s, err := store.Open(filepath.Join(root, "environments", "lab", "tools", "swtele"))
+	if err != nil {
+		return err
+	}
+	var batches []string
+	for i, crc := range []uint64{7, 33} {
+		at := time.Date(2026, 1, 15, 10+i, 0, 0, 0, time.UTC)
+		d := swtele.New(device.Device{ID: "LAB-EDGE", Name: "LAB-EDGE", Mgmt: netip.MustParseAddr("127.0.0.1"), Site: "campus"}, at)
+		p := d.Interfaces.Ensure("Ethernet1/7")
+		p.Kind, p.Admin, p.Oper = swtele.KindPhysical, swtele.StateUp, swtele.StateUp
+		p.Counters.CRC = swtele.Some(crc)
+		p.Optics = &swtele.Transceiver{Present: true, Lanes: []swtele.Lane{{Index: 1,
+			RxPower: swtele.Reading{Value: swtele.Some(-12.5 + float64(i))}}}}
+		d.Collect(swtele.DimInterfaces, at)
+		d.Collect(swtele.DimCounters, at)
+		d.Collect(swtele.DimOptics, at)
+		m, err := s.Save(ctx, at, "routing", []*swtele.Device{d}, nil)
+		if err != nil {
+			return err
+		}
+		batches = append(batches, m.Batch)
+	}
+	return json.NewEncoder(os.Stdout).Encode(batches)
+}

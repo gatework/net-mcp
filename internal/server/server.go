@@ -20,7 +20,7 @@ func New(version string, operations []operator.Operation, grants string) (*mcp.S
 	if err != nil {
 		return nil, err
 	}
-	registry, err := operator.NewRegistry(operations)
+	registry, err := newCatalogRegistry(operations)
 	if err != nil {
 		return nil, err
 	}
@@ -46,17 +46,15 @@ func New(version string, operations []operator.Operation, grants string) (*mcp.S
 	return server, nil
 }
 
-func register(server *mcp.Server, registry *operator.Registry, op operator.Operation, grants operator.Grants) {
-	name := strings.ReplaceAll(op.ID, ".", "_")
-	allowed, _ := grants.Permits(op.Effect) // Registry construction validated the effect.
-	readOnly := op.Effect == "read" || op.Effect == "operator_cli"
-	tool := &mcp.Tool{
-		Name: name, Title: op.ID, Description: op.Description,
-		InputSchema: op.InputSchema, OutputSchema: wireSchema(op.OutputSchema),
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
-		Meta:        mcp.Meta{"gatework.dev/operation": op.ID, "gatework.dev/effect": op.Effect, "gatework.dev/allowed": allowed},
-	}
-	server.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func register(server *mcp.Server, registry *catalogRegistry, op operator.Operation, grants operator.Grants) {
+	allowed, _ := grants.Permits(op.Effect)
+	tool := toolDefinition(op, allowed)
+	server.AddTool(tool, stdioHandler(registry, op, grants))
+}
+
+func stdioHandler(registry *catalogRegistry, op operator.Operation, grants operator.Grants) mcp.ToolHandler {
+	allowed, _ := grants.Permits(op.Effect)
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -65,20 +63,30 @@ func register(server *mcp.Server, registry *operator.Registry, op operator.Opera
 		}
 		args := map[string]any{}
 		if raw := req.Params.Arguments; len(raw) > 0 && (json.Unmarshal(raw, &args) != nil || args == nil) {
-			return failure(op.ID, "invalid_arguments"), nil //nolint:nilerr // Invalid input is an MCP tool result.
+			return validationFailure(op, operator.ErrArguments), nil //nolint:nilerr // Invalid input is an MCP tool result.
 		}
+		ctx, progress := observeWork(ctx, req, op, false)
 		result, err := registry.Call(ctx, op.ID, args, grants)
 		if err != nil {
 			switch {
-			case ctx.Err() != nil:
-				return nil, ctx.Err()
-			case errors.Is(err, operator.ErrArguments):
-				return failure(op.ID, "invalid_arguments"), nil
+			case ctx.Err() != nil, errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+				return progress.interrupted(op.ID), nil //nolint:nilerr // Deliver the durable evidence observed before interruption.
+			case invalidArguments(err):
+				return validationFailure(op, err, args), nil
+			case errors.Is(err, operator.ErrNotFound):
+				return failure(op.ID, "unknown_operation"), nil
 			case errors.Is(err, operator.ErrResult):
 				return failure(op.ID, "invalid_result"), nil
 			default:
 				return failure(op.ID, "operation_failed"), nil
 			}
+		}
+		if idx, ok := ctx.Value(catalogKey{}).(*operationIndex); ok {
+			reply, _ := managedResult(ctx, op, args, result, nil, registry, func(row map[string]any) bool {
+				operation, _ := row["operation"].(string)
+				return idx.available[strings.ReplaceAll(operation, ".", "_")]
+			})
+			return reply, nil
 		}
 		body, err := json.Marshal(result)
 		if err != nil {
@@ -86,7 +94,18 @@ func register(server *mcp.Server, registry *operator.Registry, op operator.Opera
 		}
 		status, _ := result["status"].(string)
 		return response(body, slices.Contains([]string{"error", "invalid", "failed", "interrupted"}, status)), nil
-	})
+	}
+}
+
+func toolDefinition(op operator.Operation, allowed bool) *mcp.Tool {
+	name := strings.ReplaceAll(op.ID, ".", "_")
+	readOnly := op.Effect == "read" || op.Effect == "operator_cli"
+	return &mcp.Tool{
+		Name: name, Title: op.ID, Description: op.Description,
+		InputSchema: op.InputSchema, OutputSchema: wireSchema(op.OutputSchema),
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
+		Meta:        mcp.Meta{"gatework.dev/operation": op.ID, "gatework.dev/effect": op.Effect, "gatework.dev/allowed": allowed},
+	}
 }
 
 // Tool invocation errors may precede a domain result (e.g. a rejected
@@ -103,10 +122,17 @@ func wireSchema(domain map[string]any) map[string]any {
 }
 
 func failure(id, code string) *mcp.CallToolResult {
+	return failureWithEvidence(id, code, nil)
+}
+
+func failureWithEvidence(id, code string, evidence []any) *mcp.CallToolResult {
+	if evidence == nil {
+		evidence = []any{}
+	}
 	// Raw schema and provider error messages can contain the rejected input.
 	body, _ := json.Marshal(map[string]any{
 		"schema": id + ".error.v1", "status": "error", "result": nil,
-		"evidence": []any{}, "issues": []any{map[string]string{"code": code}},
+		"evidence": evidence, "issues": []any{map[string]string{"code": code}},
 		"next_actions": []any{},
 	})
 	return response(body, true)

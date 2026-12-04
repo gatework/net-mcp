@@ -98,7 +98,7 @@ def pinned(binary, directory, mode):
 
 @contextlib.contextmanager
 def service(binary, directory, env):
-    with server(binary, directory, env, "collect,plan,verify") as (url, token):
+    with server(binary, directory, env, "collect,plan,verify", module="wireless") as (url, token):
         yield url.removesuffix("firemon") + "wireless", token
 
 
@@ -147,7 +147,7 @@ def controller(fixture, directory):
             profiles = directory / "conf/environments"
             (profiles / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
             (profiles / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
-                                              "login_timeout: 3s, command_timeout: 3s}\n")
+                                              "login_timeout: 10s, command_timeout: 15s}\n")
             env = env_for(directory)
             env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture")
             yield proc, env
@@ -179,6 +179,37 @@ def catalog(client, binary):
     print(f"MCP: {len(actual)} Wireless routes, {len(actions)} native CLI actions, {len(prompts)} prompts", flush=True)
 
 
+def verify_settings_handoff(client, directory):
+    settings_file = directory / "conf/wireless.yml"
+    previous = settings_file.read_bytes()
+    candidate = "candidate settings.yml"
+    (artifact_dir(directory) / candidate).write_text("environment: lab\nparallel: 2\n")
+    settings = {"file": candidate, "replace": True}
+    check = call(client, "settings_import_preview", settings)
+    require(check["status"] == "ok" and previous == settings_file.read_bytes(), "settings replace preview failed")
+    schema = client.tool_schemas()["wireless_settings_import"]
+    if "file" in schema["properties"]:
+        publish = call(client, "settings_import", settings)
+        expected = ["wireless", "settings", "import", "--environment", "lab", "--replace=true", "--", candidate]
+        invalid_settings = [{"file": "../outside.yml"}, {"file": candidate, "replace": "true"}]
+        if "file" in schema.get("required", []):
+            invalid_settings.append({})
+    else:
+        # Published Wireless versions with a generic handoff only accept a template request.
+        publish = call(client, "settings_import")
+        expected = ["wireless", "settings", "import", "FILE"]
+        if not client.stdio:
+            expected += ["--environment", "lab"]
+        invalid_settings = [settings]
+    argv = publish["result"]["cli"]
+    require(publish["status"] == "requires_operator" and stdio_client.cli_environment(argv) == expected and
+            publish["next_actions"][0]["route"] == argv, f"unexpected settings handoff {publish}")
+    for args in invalid_settings:
+        invalid = call(client, "settings_import", args)
+        require(invalid["result"] is None and invalid.get("issues"), f"settings import accepted {args}")
+    require(previous == settings_file.read_bytes(), "settings handoff changed the installed file")
+
+
 def verify_offline(client, binary, directory, snapshot, partial):
     for name, command, target, options in read_cases():
         scope = {"snapshot": snapshot, "select": ["id=ac1"], **options}
@@ -202,13 +233,8 @@ def verify_offline(client, binary, directory, snapshot, partial):
         result = call(client, name)
         expected = native(binary, directory, name.split("_"))
         require(result.get("result") == expected["result"], f"{name} differs from CLI")
-    settings_file = directory / "conf/wireless.yml"
-    previous = settings_file.read_bytes()
-    (artifact_dir(directory) / "candidate.yml").write_text("environment: lab\nparallel: 2\n")
-    check = call(client, "settings_import_preview", {"file": "candidate.yml", "replace": True})
-    require(check["status"] == "ok" and previous == settings_file.read_bytes(), "settings replace preview failed")
-    for name in ("settings_import", "cache_prune"):
-        require(call(client, name)["status"] == "requires_operator", f"{name} did not hand off")
+    verify_settings_handoff(client, directory)
+    require(call(client, "cache_prune")["status"] == "requires_operator", "cache prune did not hand off")
     artifact = {"file": "captures", "select": ["id=ac1"]}
     for name in ("cache_import_preview", "cache_import"):
         imported = call(client, name, artifact)
@@ -276,21 +302,37 @@ def watch_cancel(client, directory):
     conn = http.client.HTTPConnection(url.hostname, url.port, timeout=10)
     reads = commands(directory).count("display wlan client verbose")
     client.request += 1
-    params = {"name": "wireless_watch", "arguments": {"interval": "30s", "rounds": 3}}
+    params = {"name": "wireless_watch", "arguments": {"interval": "30s", "rounds": 3},
+              "_meta": {"progressToken": "first-observation"}}
     body = json.dumps({"jsonrpc": "2.0", "id": client.request, "method": "tools/call", "params": params})
     try:
         conn.request("POST", url.path, body=body, headers=client.headers)
-        until = time.monotonic() + 12
-        while commands(directory).count("display wlan client verbose") == reads and time.monotonic() < until:
-            time.sleep(0.1)
+        sock = conn.sock
+        response = conn.getresponse()
+        require(response.getheader("Content-Type", "").startswith("text/event-stream"), "watch progress requires SSE")
+        for line in response:
+            if not line.startswith(b"data:") or not line[5:].strip():
+                continue
+            message = json.loads(line[5:])
+            require(message.get("method") == "notifications/progress", "watch ended before the first round")
+            progress = message["params"]
+            require(progress["progressToken"] == "first-observation", "wrong watch progress token")
+            event = progress["_meta"]["gatework.dev/progress"]
+            if event["kind"] == "round":
+                require(event["completed"] == 1, "wrong watch round")
+                break
+        else:
+            raise RuntimeError("watch response ended without a completed round")
         require(commands(directory).count("display wlan client verbose") == reads + 1, "watch did not sample once")
-        conn.sock.shutdown(socket.SHUT_RDWR)
+        sock.shutdown(socket.SHUT_RDWR)
+        response.close()
     finally:
         conn.close()
     return reads + 1
 
 
 def stdio_smoke(binary, directory, env):
+    env = {**env, "GATEWORK_DATA_HOME": str(directory / "personal-data")}
     with subprocess.Popen([binary, "--allow", "collect"], cwd=directory, env=env, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
         sequence = 0

@@ -1,5 +1,5 @@
 // Command routecheck verifies captured MCP responses against the advertised
-// public JSON Schemas, and requires a business result for every listed tool.
+// public JSON Schemas. By default every advertised tool must have a business result.
 package main
 
 import (
@@ -21,17 +21,17 @@ type entry struct {
 }
 
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: routecheck DOMAIN TRACE.jsonl")
+	if len(os.Args) < 3 {
+		fmt.Fprintln(os.Stderr, "usage: routecheck DOMAIN TRACE.jsonl [REQUIRED_TOOL ...]")
 		os.Exit(2)
 	}
-	if err := check(os.Args[1], os.Args[2]); err != nil {
+	if err := check(os.Args[1], os.Args[2], os.Args[3:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func check(domain, path string) error {
+func check(domain, path string, required []string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
@@ -87,7 +87,12 @@ func check(domain, path string) error {
 		}
 	}
 	var missing []string
-	for name := range schemas {
+	if len(required) == 0 {
+		for name := range schemas {
+			required = append(required, name)
+		}
+	}
+	for _, name := range required {
 		if !success[name] {
 			missing = append(missing, name)
 		}

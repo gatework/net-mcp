@@ -37,7 +37,7 @@ python3 scripts/verify-fabric.py --lab bin/fabric-lab
 source bin/fabric-lab/offline/env.sh
 bin/fabric snapshot list --json
 bin/fabric locate 10.10.100.22 --json
-bin/net-mcp serve --listen 127.0.0.1:0 --allow plan
+bin/net-mcp serve --policy /etc/net-mcp/access.yml --listen 127.0.0.1:0 --allow plan
 ```
 
 `offline/conf` 包含正式意图、设备清单与固定快照设置。相对工件 `wiring.yaml` 和 `wiring.xlsx` 描述同一条合成接线。完成 Codex 验收后，正式意图包含新增 VLAN，原始文件在 `intent.yaml.bak`。在线模拟器只监听 `127.0.0.1` 的临时端口，验收结束后退出；设备会话轨迹保留在 `ssh/ssh-commands.log`。硬件和生产环境未参与这组验收。

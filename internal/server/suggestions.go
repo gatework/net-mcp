@@ -1,0 +1,125 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"maps"
+	"reflect"
+	"strings"
+
+	"github.com/gatework/netops/operator"
+)
+
+// BindCatalogs gives the endpoints built for one listener access to each
+// other's advertised operations. No identity or grants are shared across calls.
+func BindCatalogs(endpoints map[string]*Managed, environment string, native []operator.Operation) {
+	byID := make(map[string]operator.Operation, len(native))
+	for _, op := range native {
+		byID[op.ID] = op
+	}
+	for _, endpoint := range endpoints {
+		endpoint.native = byID
+		endpoint.environment = cmp.Or(environment, "default")
+		endpoint.endpoints = endpoints
+	}
+}
+
+// projectSuggestion checks the same declarations and request-specific argument
+// scope as invocation, without acquiring a job slot or running the provider.
+func (m *Managed) projectSuggestion(ctx context.Context, id Identity, row map[string]any) bool {
+	operation, _ := row["operation"].(string)
+	module, _, found := strings.Cut(operation, ".")
+	if !found {
+		return false
+	}
+	path := "/mcp/" + module
+	target := m.endpoints[path]
+	if target == nil || target.environment != m.environment || id.Policy.Environment() != m.environment || id.Token.Environment != m.environment {
+		return false
+	}
+	op, ok := target.registry.Lookup(operation)
+	if !ok || !target.visible(id, op) {
+		return false
+	}
+	op, ok = target.argumentGrants(id).project(op)
+	if !ok {
+		return false
+	}
+	if target.access[operation].Scope == "change" {
+		return false
+	}
+	bound, args, hasHTTP, ok := suggestionArgs(row, m.environment, operation, path)
+	if !ok {
+		return false
+	}
+	name := strings.ReplaceAll(operation, ".", "_")
+	if err := target.registry.ValidateArguments(operation, bound); err != nil {
+		return false
+	}
+	_, code := target.authorizeArgs(ctx, id, op, bound)
+	if code != "" {
+		return false
+	}
+	if err := target.registry.ValidateArguments(operation, bound); err != nil {
+		return false
+	}
+	nativeArgs := maps.Clone(bound)
+	if _, explicit := args["environment"]; explicit {
+		nativeArgs["environment"] = m.environment
+	}
+	if _, hasCLI := row["cli"]; hasCLI {
+		source, ok := m.native[operation]
+		if !ok {
+			return false
+		}
+		cliArgs := maps.Clone(nativeArgs)
+		cliArgs["environment"] = m.environment
+		if renderer, ok := any(source).(interface {
+			CommandLine(args map[string]any) ([]string, error)
+		}); ok {
+			argv, err := renderer.CommandLine(cliArgs)
+			if err != nil {
+				return false
+			}
+			row["cli"] = argv
+		} else {
+			// Older declarations cannot re-render an argv after device scoping.
+			// Preserve the authorized structured action and omit that argv.
+			delete(row, "cli")
+		}
+	}
+	if hasHTTP {
+		row["http"] = map[string]any{"endpoint": path, "tool": name, "arguments": maps.Clone(bound)}
+	}
+	if len(nativeArgs) > 0 || args != nil {
+		row["arguments"] = nativeArgs
+	}
+	return true
+}
+
+func suggestionArgs(row map[string]any, environment, operation, path string) (bound, args map[string]any, hasHTTP, ok bool) {
+	args, ok = row["arguments"].(map[string]any)
+	if !ok && row["arguments"] != nil {
+		return nil, nil, false, false
+	}
+	bound = maps.Clone(args)
+	if bound == nil {
+		bound = map[string]any{}
+	}
+	if env, exists := bound["environment"]; exists {
+		if env != environment {
+			return nil, nil, false, false
+		}
+		delete(bound, "environment")
+	}
+	name := strings.ReplaceAll(operation, ".", "_")
+	var h any
+	h, hasHTTP = row["http"]
+	if hasHTTP {
+		wire, ok := h.(map[string]any)
+		if !ok || wire["endpoint"] != path || wire["tool"] != name || !reflect.DeepEqual(wire["arguments"], bound) {
+			return nil, nil, false, false
+		}
+	}
+	return bound, args, hasHTTP, true
+}

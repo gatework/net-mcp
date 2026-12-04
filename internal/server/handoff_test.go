@@ -2,6 +2,7 @@ package server
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gatework/netops/operator"
@@ -21,7 +22,10 @@ func TestHandoffArguments(t *testing.T) {
 	args := map[string]any{"target": "O'Brien", "label": []any{"a=1", "b=two words"}, "active": false, "vni": float64(12000001)}
 	got := operator.HandoffWithArguments(op, args)["result"].(map[string]any)
 	want := []string{"device", "update", "--environment", "TARGET", "--active=false", "--label=a=1", "--label=b=two words", "--vni=12000001", "--", "O'Brien"}
-	if !reflect.DeepEqual(got["cli"], want) || got["usage"] != "device update --environment TARGET --active=false --label=a=1 '--label=b=two words' --vni=12000001 -- 'O'\\''Brien'" {
+	// The two suite versions use equivalent POSIX spellings for a literal apostrophe.
+	usage, _ := got["usage"].(string)
+	usage = strings.ReplaceAll(usage, `'\''`, `'"'"'`)
+	if !reflect.DeepEqual(got["cli"], want) || usage != `device update --environment TARGET --active=false --label=a=1 '--label=b=two words' --vni=12000001 -- 'O'"'"'Brien'` {
 		t.Fatalf("unexpected handoff: %v", got)
 	}
 	if op.Route[5] != "TARGET" {

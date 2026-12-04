@@ -1,31 +1,104 @@
 # net-mcp
 
-`net-mcp` 通过 Streamable HTTP 或 stdio 提供 Gatework 网络运维工具。每个工具对应套件中一个已登记的操作。用 `tools/list` 获取本次连接的工具、输入输出结构和权限。
+`net-mcp` 通过 Streamable HTTP 或 stdio 提供 Gatework 网络运维工具。业务工具对应套件已登记的操作。`tools/list` 展示当前目录，统一入口还支持按中文意图检索已授权操作。
 
-## 启动服务
+## 生产 HTTP 服务
 
-```sh
-net-mcp serve
+服务绑定一个 Gatework 环境。客户端连接 `/mcp` 即可查询七个模块。各模块的完整目录位于 `/mcp/firemon`、`/mcp/fabric`、`/mcp/wireless`、`/mcp/swtele`、`/mcp/baseline`、`/mcp/bam` 和 `/mcp/netops`。每次请求都验证具名 Bearer Token。用户可发现的工具、提示词和操作说明随 Token 权限变化。
+
+每个环境运行一个服务。正式版使用已发布的原生执行器。打开设备下发时，在服务端授予 `deploy`，为管理员限定模块和设备范围，并配置独立的部署凭据。客户端使用具名执行工具提交已在管理主机确认的计划。
+
+在可信配置目录创建 `access.yml`，文件及其父目录由部署人员管理。以下为 `lab` 环境的例子。将系统 UID 替换为管理主机上相应人员的实际 UID。维护人员负责 Token 和审计，`users` 将独立登录管理主机的人映射到其变更发起身份。
+
+```yaml
+environment: lab
+maintainers: ["1000"]
+users: {"1001": alice}
+actors:
+  alice:
+    - role: admin
+      modules: [fabric, wireless]
+  noc:
+    - role: viewer
+      modules: [netops, wireless]
+      scope: ["site=dc1"]
+  dns-reader:
+    - role: viewer
+      modules: [bam]
 ```
 
-同一个进程在 `http://127.0.0.1:8080` 提供各模块的独立端点，`/mcp/firemon` 用于防火墙，`/mcp/fabric` 用于交换网络，`/mcp/wireless` 用于无线控制器，`/mcp/swtele` 用于交换机遥测、台账和接入定位，`/mcp/baseline` 用于设备配置基线巡检与整改复验，`/mcp/netops` 用于跨模块查询。服务沿用 `GATEWORK_ENVIRONMENT`、共享 `netops.yml` 中的 `environment`、`default` 的选择顺序，启动时绑定一个环境。首次使用无需创建环境或清单即可发现工具、解析配置工件。环境清单提供在线操作的目标范围。
+```sh
+export GATEWORK_ENVIRONMENT=lab
+net-mcp serve --policy /etc/net-mcp/access.yml --listen 127.0.0.1:8080 \
+  --origin https://mcp.example.org --socket /run/net-mcp/control.sock \
+  --allow plan,collect,verify,deploy
+```
 
-启动信息在 stderr 显示端点、环境、工件目录和凭据来源。服务优先使用部署环境中的 `NET_MCP_BEARER_TOKEN`。未设置时，它在当前环境的 `tools/net-mcp/bearer-token` 生成私有凭据并在下次启动时复用。企业部署由网关提供 HTTPS；网关转发到回环监听地址时使用上游的 Host。监听地址可用 `--listen` 覆盖。
+HTTPS 网关转发到回环监听地址，保留与 `--origin` 匹配的外部 Host。原生客户端可以省略 Origin。服务在每个 HTTP 请求中检查策略文件的所有者、权限和内容摘要。内容相同的请求复用编译结果。策略更新时应原子替换；文件损坏或权限不安全时请求会失败。生产客户端预先配置本机签发的 Token。需要 OAuth 发现和浏览器登录的客户端应按 MCP 的 HTTP 授权规范另行集成。HTTP Bearer 属于本环境，服务使用单独的只读设备凭据。启用设备写入的服务另行配置受保护的部署凭据文件 `GATEWORK_DEPLOY_ENV_FILE`。部署凭据文件使用绝对路径及 0600 权限。给 MCP 客户端或模型代理分配独立的操作系统账号，仅向它提供 HTTP Token。管理 socket 位于可信、管理员可遍历的目录，服务用内核提供的对端 UID 核实来访者。数据库目录仅供服务账号访问。[MCP HTTP 授权规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)与[官方安全指南](https://modelcontextprotocol.io/docs/2025-11-25/tutorials/security/security_best_practices)说明了凭据隔离和最小授权原则。
 
-### 连接 Codex
+### 签发和使用 Token
 
-在启动 Codex 的终端中设置 Bearer 凭据。以下示例适用于默认环境和默认数据目录，已有环境请使用服务启动时显示的凭据文件路径。
+在管理主机用已登记的维护账号执行以下命令。保存首次签发结果中的 `secret` 到客户端的密钥管理器；日常查询和吊销使用公开的 Token ID。
 
 ```sh
-export NET_MCP_BEARER_TOKEN="$(cat ~/.local/share/gatework/environments/default/tools/net-mcp/bearer-token)"
-codex mcp add firemon --url http://127.0.0.1:8080/mcp/firemon --bearer-token-env-var NET_MCP_BEARER_TOKEN
-codex mcp add fabric --url http://127.0.0.1:8080/mcp/fabric --bearer-token-env-var NET_MCP_BEARER_TOKEN
-codex mcp add wireless --url http://127.0.0.1:8080/mcp/wireless --bearer-token-env-var NET_MCP_BEARER_TOKEN
-codex mcp add swtele --url http://127.0.0.1:8080/mcp/swtele --bearer-token-env-var NET_MCP_BEARER_TOKEN
-codex mcp add baseline --url http://127.0.0.1:8080/mcp/baseline --bearer-token-env-var NET_MCP_BEARER_TOKEN
-codex mcp add netops --url http://127.0.0.1:8080/mcp/netops --bearer-token-env-var NET_MCP_BEARER_TOKEN
-codex
+export NET_MCP_CONTROL_SOCKET=/run/net-mcp/control.sock
+net-mcp token issue --actor noc --module wireless --scope 'site=dc1' --ttl 720h
+net-mcp token list
+net-mcp token revoke --id TOKEN_ID
 ```
+
+客户端将具名 Token 注入自己的 `NET_MCP_BEARER_TOKEN` 环境变量。迁移时逐客户端换发；原服务的共享 Token 文件不能用于生产鉴权。
+
+```sh
+codex mcp add network --url https://mcp.example.org/mcp --bearer-token-env-var NET_MCP_BEARER_TOKEN
+```
+
+### 统一入口的工具选择
+
+例如，询问某个 IP 的地址登记时，直接调用 `bam_ip`；需要综合本地各模块的历史观测定位终端时，调用 `netops_locate`。统一目录最多展示 14 个常用业务工具，具体数量取决于授权。获准执行设备变更的身份还可看到对应模块的准备与执行工具。
+
+查询较少使用的功能时，先调用 `netops_operation_search`。例如传入 `{"query":"比较两个交换台账批次"}`，默认返回三个候选。已知操作时，也可以查询 `{"query":"swtele.ledger.diff"}`，核对投影后的 `input_schema`，然后按候选的 `tool` 调用。在同一地址，长尾离线查询使用 `netops_operation_read`；实时查询、采集、计划、回读和人工交接使用 `netops_operation_run`。两者的参数均为 `{"operation":"原生操作 ID","arguments":{...}}`。变更准备与执行须使用具名工具，并遵循下方的本机确认流程。
+
+缺证时，业务响应保留原生 `issues` 与证据引用。存在适用的后续操作时，紧凑目录还会在结果的 `_meta["gatework.dev/next_actions"]` 给出当前入口可用的调用参数。客户端应在用户明确要求实时取证后才执行采集。支持请求进度的客户端可以传入 `_meta.progressToken`，在采集或观测进行中接收 `notifications/progress`。已提交的证据可按采集 ID 复查。[MCP 进度通知规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/progress)
+
+默认开放 `read` 与 `online_read`。例如 `bam_ip_refresh` 查询地址登记，`wireless_health_live` 运行固定的健康检查。只读指设备侧无配置写入，查询可以更新本地观测证据。批量采集、敏感读取、人工交接、意图保存、下发和回退分别受 `collect`、`sensitive_read`、`operator_cli`、`save`、`deploy`、`rollback` 等权限控制。viewer 只允许前两种读取权限；admin 可以执行所授模块内的操作。策略的可选 `permissions` 进一步收窄角色。用户、Token 和服务上限须同时允许操作。设备范围受限时，目录只展示能确定目标的操作；跨来源巡检在统计前检查证据归属。共享工件的文件参数需要覆盖其来源范围的敏感读取授权。
+
+同一个 `scope` 字符串中的不同字段须同时匹配。例如 `scope: ["site=dc1,id=sw1"]` 只允许 dc1 的 sw1。列表中的多个字符串是可选范围，`scope: ["site=dc1", "site=dc2"]` 允许两个站点。Token 的范围再与用户当前授权取交集。历史巡检按采集时的设备归属筛选，设备回读还要核对当前清单。
+
+### 下发与审计
+
+已接入原生执行器的模块提供 `*_change_prepare`、`*_change_execute`。准备时传入原生计划引用；在管理主机上执行 `net-mcp change approve --id CHANGE_ID`，核对目标及完整差异后按终端提示确认；最后在同一身份、同一 Token 下调用执行工具。使用返回的原生回执调用 `*_change_verify`。重复执行同一请求会返回已有状态。结果不确定时先复核原执行。现有 `*_change_apply` 继续提供人工 CLI 命令。
+
+| 模块 | 管理员可以确认执行的内容 |
+|---|---|
+| Fabric、Wireless、Baseline、Firemon | 各模块已登记且能按回执复核的原生设备变更计划 |
+| NetOps | 由原生 CLI 登记脚本、固定目标并绑定配置快照的计划；执行前再次比较设备配置 |
+| BAM | 修改指定 DNS TXT 记录的 TTL、DHCP 地址池名称或 IPv4 网络名称。服务要求强 ETag，以 If-Match 条件写入并回读对象；向 BDDS 部署仍由人工执行 |
+| SWTele | 只读遥测、授权采集与维护命令交接 |
+
+例如，先通过原生 CLI 登记设备脚本。备份必须与目标设备的完整配置对应。第二条命令的 `result.digest` 可作为 `netops_change_prepare` 的 `reference`。
+
+```sh
+netops --environment lab cache import ./backups --json
+netops --environment lab change --plan --kind deploy --snapshot SNAPSHOT_ID \
+  --select id=sw1 --script ./commands.txt --json
+```
+
+BAM 可以按对象登记待确认的修改。以下命令读取并登记旧值，返回的 `result.reference` 用于 `bam_change_prepare`。
+
+```sh
+bam --environment lab change --plan --object dns-txt-ttl --object-id 82 \
+  --view 10 --scope example.test --value 120 --no-deploy --json
+```
+
+审阅和执行按环境、模块、发起人、Token、目标和摘要绑定。确认来自映射到发起人的本机系统账号，属于同一人通过独立渠道确认。服务在设备写入前持久化原生回执。重启后对可能已发出的变更标记为待核对。
+
+```sh
+net-mcp audit list --actor alice
+net-mcp audit export --change CHANGE_ID
+```
+
+请求日志以 JSON 写入 stderr。每个环境在私有的 `tools/net-mcp/security.sqlite` 中存储凭据摘要、待确认的审阅内容、执行状态及操作审计。日志仅记录请求 ID、身份、公开 Token ID、操作、处理结果和耗时等元数据。数据库含待审脚本，应与设备备份采用同等级访问控制；备份使用 SQLite 在线备份机制。确认有效期默认 10 分钟，审计保留期默认 180 天，分别用 `--confirmation-ttl` 和 `--audit-retention` 调整。生产客户端使用 HTTP。为个人 stdio 客户端配置独立的系统账号、数据目录和设备凭据。stdio 启动时发现部署凭据或同一数据根目录下有生产安全库会退出。
 
 配置备份、CSV 工单和云观测文件放在所选环境的 `artifacts/` 目录下。默认位置为 `~/.local/share/gatework/environments/<环境>/artifacts/`，同套件一起受 `GATEWORK_DATA_HOME` 控制。向工具传入相对于该目录的引用，例如 `backups/edge.conf` 或 `tickets.csv`。导出返回新工件的相对路径，复核整单时保留同目录的设备方案。
 
@@ -48,47 +121,60 @@ codex
 | “上次发现的时区问题解决了吗” | 用 `baseline_report_export` 保留原生 JSON，向 `baseline_recheck` 传原报告和新快照，逐项查看复验状态 |
 | “这个 IP 有分配记录吗，证据是哪次采的” | `bam_ip` 查本地登记；需要取证时用获准的 `bam_ip_refresh`，再用相同参数离线复查 |
 
-服务默认允许离线查询和人工交接。需采集、设计或回读时按需启动，例如 `net-mcp serve --allow plan`。工具结果保留快照、判定前提、问题和下一步操作。客户端可通过 `prompts/list` 和 `prompts/get` 使用证据准备、访问排障、变更、整单复核、审计和迁移六组 Firemon 中文模板。Fabric 端点提供快照巡检、终端与路径、维护影响、资源申请与接线、变更审阅与恢复五组中文模板。组合效果 `verify+plan` 需要两项授权，如 `net-mcp serve --allow verify,plan`。
+服务按当前身份展示得到授权的查询和操作。需采集、设计或回读时在部署上限和用户策略中授权。工具结果保留快照、判定前提、问题和下一步操作。客户端可通过 `prompts/list` 和 `prompts/get` 使用证据准备、访问排障、变更、整单复核、审计和迁移六组 Firemon 中文模板。Fabric 端点提供快照巡检、终端与路径、维护影响、资源申请与接线、变更审阅与恢复五组中文模板。组合效果 `verify+plan` 需要两项授权，如 `--allow verify,plan`。
 
 保存 Fabric 资源或接线时，传入对应预览返回的 `result.revision`，服务会核对正式意图的 SHA-256。收到 `intent_changed` 时先核对当前意图和上次保存结果，由操作者决定如何处理，以免重复分配资源。
 
-Wireless 提供证据、终端与认证、AP 与漫游、巡检与采样、处置与复核五组中文提示词。HTTP 的 `wireless_watch` 使用 `collect` 授权，默认立即采一轮；需要多轮时指定正整数 `rounds`，自定义 `interval` 至少为 30 秒。取消请求会停止采样。
+Wireless 提供证据、终端与认证、AP 与漫游、巡检与采样、处置与复核五组中文提示词。HTTP 的 `wireless_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；需要多轮时指定正整数 `rounds`，自定义 `interval` 至少为 30 秒。取消请求会停止采样。
 
-SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、清单维护五组中文提示词。HTTP 的 `swtele_watch` 使用 `collect` 授权，默认立即采一轮；多轮使用正整数 `rounds` 和原生 `every` 计划。采集目标来自当前有效清单。需要更新 Netdisco 来源时，`swtele_inventory_sync` 返回人工同步命令。
+SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、清单维护五组中文提示词。HTTP 的 `swtele_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；多轮使用正整数 `rounds` 和原生 `every` 计划。采集目标来自当前有效清单。需要更新 Netdisco 来源时，`swtele_inventory_sync` 返回人工同步命令。
 
 Baseline 的五组中文提示词覆盖证据选择、日常巡检、偏离定位、策略试算和整改复验。正式巡检使用环境策略，候选策略 YAML 通过 `baseline_check_trial` 离线试算。生成整改计划需要 `plan`，`baseline_change_apply` 返回附确认摘要的人工 CLI 命令。
 
+BAM 默认读取所选环境的登记和查询快照。服务进程通过 `BAM_CONFIG` 或默认的 `bam.yml` 选择 BAM 服务与配置 ID，已登记的只读刷新使用 `online_read`。受管对象变更按上表进入确认流程，其他写操作提供人工 CLI 入口。查询示例和证据字段见 [BAM 接入与验收](docs/bam-coverage.md)。
 
 ### 验证发布版本
 
-运行 `make verify-routes` 按 `go.mod` 构建五个模块的 CLI 和 MCP 服务。每项业务在独立环境中分别通过真实 stdio 与 HTTP 执行，返回文档按各自公布的 JSON Schema 校验。需要保留逐操作的参数、状态和证据时运行 `python3 scripts/verify-routes.py --output DIR`。目录中每个模块的 `*.routes.json` 列出双传输对照，`*.jsonl` 保存完整回包。stdio 监听返回任务 ID，可查询和取消；HTTP 监听在原请求中返回指定轮数的结果。
+运行 `make GOWORK=off check` 和 `make GOWORK=off verify-routing` 检查锁定版本的代码、授权目录和 stdio 协议。旧版套件的受管 HTTP 操作按已审阅的操作 ID、效果、CLI 路由、输入和输出 Schema 匹配指纹。升级依赖时应核对契约差异；新指纹通过审阅后才能沿用原权限。提供原生授权声明的套件直接使用各操作的声明。
+
+运行 `make GOWORK=off verify-routes` 按 `go.mod` 构建七个模块的 CLI 和 MCP 服务。验收用例在独立环境中分别通过真实 stdio 与 HTTP 执行，返回文档按各自公布的 JSON Schema 校验。需要保留逐操作的参数、状态和证据时运行 `python3 scripts/verify-routes.py --output DIR`。目录中每个模块的 `*.routes.json` 列出双传输对照，`*.jsonl` 保存完整回包。stdio 监听返回任务 ID，可查询和取消；HTTP 监听在原请求中返回指定轮数的结果。
+
+运行 `make GOWORK=off verify-managed`，可用正式依赖在本机回环设备上核对六个模块的人工确认、受管写入、重试和回读。验收下载的可执行文件时，使用 `make GOWORK=off verify-managed MCP_BINARY=/absolute/path/to/net-mcp`。
 
 ### 本地候选构建与验收
 
-`/mcp/netops` 从套件读取 `netops.*` 操作声明。`netops_describe` 可查端点的工具目录与参数。工具使用服务绑定的环境。已有记录不足时，定位和巡检返回 `issues`；保留该缺口即可完成离线查询。使用已注册的 lab 端点和同次构建的 CLI 执行 `python3 scripts/verify-netops.py`，可核对真实 Codex 调用与两种入口的查询结果。
+`/mcp/netops` 使用服务绑定的环境。`netops_describe` 默认展示 25 条摘要，可按 `module`、`task` 和 `offset` 翻页；`operation` 查询单项完整契约，`full: true` 兼容完整 v1 目录。定位和巡检缺少记录时，`issues` 给出原因。在已注册的 lab 上运行 `python3 scripts/verify-netops.py`，可将真实 Codex 调用与同次构建的 CLI 查询结果逐项对照。
 
-`make build` 和 `make check` 使用 `go.mod` 锁定的版本。`make check-local` 验证相邻工作区的模块。
+已有本地 `go.work` 时，`make build` 和 `make check` 使用该工作区。检查 `go.mod` 锁定的发布版本可运行 `make GOWORK=off check`。
 
 在同一父目录下开发 Gatework 套件时，运行下列命令即可从当前源码构建服务和用于比对的 CLI。构建只在临时模块文件中引用相邻仓库，输出位于本仓库的 `bin/`。
 
 ```sh
 make build-local
 make check-local
+make verify-managed
 python3 scripts/verify-firemon.py --firemon ./bin/firemon
 python3 scripts/verify-fabric.py
 python3 scripts/verify-wireless.py
 python3 scripts/verify-swtele.py --lab bin/swtele-delivery
 python3 scripts/verify-baseline.py --reference-baseline ../baseline/bin/baseline
+python3 scripts/verify-bam.py
 ```
 
 各脚本分别建立隔离环境，使用真实 Codex 调用服务。Firemon 以相邻仓库的 `bin/firemon` 为覆盖基准，记录实际版本和 SHA-256，并在本地具有 `v0.16.1` 标签时另行构建历史 CLI 核对兼容性。Fabric 和 Wireless 对照同次构建的 CLI，使用回环 SSH 模拟交换机和无线控制器。各项操作和验证范围见 [Firemon 验收](docs/firemon-coverage.md)、[Fabric 验收](docs/fabric-coverage.md)、[Wireless 验收](docs/wireless-coverage.md)、[SWTele 验收](docs/swtele-coverage.md) 和 [Baseline 验收](docs/baseline-coverage.md)。
+
+## 路由与性能验收
+
+`make verify-routing` 用 56 个中文问题检查授权目录和本地搜索，另以真实 stdio 客户端核对业务结果、无效参数、人工交接和 stdout。`make verify-routes` 对照七个模块的原生 CLI；`make verify-managed` 在本机设备仿真中验证人工确认、下发、去重、回读与审计。需要比较真实模型时，使用 `make verify-routing-codex ROUTING_BASELINE=/path/to/previous/net-mcp ROUTING_REPORT=/path/to/report.json`。它会用已登录的 Codex 账号分别运行两组相同工单，仅向模型提供隔离实验环境的合成资料。
+
+启动、响应延迟和定向采集的测量条件、分位数及复跑命令见[性能与路由验收](docs/performance.md)和[受管 HTTP 并发测量](docs/managed-http-performance.md)。
 
 ## stdio 客户端
 
 从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，或运行以下命令安装。随后在支持 stdio 的 MCP 客户端中填写可执行文件的绝对路径。
 
 ```sh
-go install github.com/gatework/net-mcp/cmd/net-mcp@v0.2.0
+go install github.com/gatework/net-mcp/cmd/net-mcp@latest
 net-mcp --version
 ```
 
@@ -103,7 +189,7 @@ net-mcp --version
 }
 ```
 
-缺省允许本地查询、查看所有工具和获取人工执行命令。需要在线采集或生成计划时，由启动进程的运维人员在客户端配置中添加 `"args": ["--allow", "collect,plan"]`。可以独立授予 `collect`、`plan`、`verify`。监听任务使用 `collect` 授权。客户端可在工具的 `_meta["gatework.dev/allowed"]` 查看当前授权，调用未获授权的工具会收到 `permission_denied`。
+在支持 stdio 的客户端配置 `"args": ["--catalog", "compact"]` 可启用同一个紧凑目录和检索接口。默认 `--catalog full` 展示完整目录，允许本地查询和人工执行交接。需要在线采集或生成计划时，由启动进程的运维人员在客户端配置中添加 `"args": ["--allow", "collect,plan"]`。可以独立授予 `collect`、`plan`、`verify`。监听任务使用 `collect` 授权。客户端可在工具的 `_meta["gatework.dev/allowed"]` 查看当前授权，调用未获授权的工具会收到 `permission_denied`。
 
 通过 `netops_describe` 查看某个操作的契约。定位与巡检可传 `limit` 和 `offset`，响应的 `pagination.next_offset` 指向下一页。监听任务可通过 `netops_watch_status` 查询、`netops_watch_cancel` 取消。
 

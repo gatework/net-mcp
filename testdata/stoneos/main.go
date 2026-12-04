@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,7 +37,14 @@ func main() {
 		return nil, nil
 	}}
 	config.AddHostKey(signer)
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	address := netip.MustParseAddrPort("127.0.0.1:0")
+	if configured := os.Getenv("NET_MCP_FIXTURE_LISTEN"); configured != "" {
+		address, err = netip.ParseAddrPort(configured)
+		if err != nil || !address.Addr().IsLoopback() {
+			panic("fixture listener requires a loopback address")
+		}
+	}
+	listener, err := net.Listen("tcp", address.String())
 	if err != nil {
 		panic(err)
 	}

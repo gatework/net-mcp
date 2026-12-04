@@ -3,14 +3,20 @@ module github.com/gatework/net-mcp
 go 1.26.0
 
 require (
-	github.com/gatework/baseline v0.14.0
-	github.com/gatework/fabric v0.20.0
-	github.com/gatework/firemon v0.21.0
-	github.com/gatework/netops v0.22.1
-	github.com/gatework/netops-cli v0.5.0
-	github.com/gatework/swtele v0.17.0
-	github.com/gatework/wireless v0.15.0
+	github.com/gatework/bam-cli v0.3.1
+	github.com/gatework/baseline v0.15.0
+	github.com/gatework/fabric v0.21.0
+	github.com/gatework/firemon v0.22.0
+	github.com/gatework/netops v0.24.0
+	github.com/gatework/netops-cli v0.5.1-0.20261204001144-2d32dce9d479
+	github.com/gatework/swtele v0.18.0
+	github.com/gatework/wireless v0.16.1
+	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.8.0
+	go.yaml.in/yaml/v3 v3.0.6
+	golang.org/x/sys v0.50.0
+	golang.org/x/time v0.15.0
+	modernc.org/sqlite v1.62.0
 )
 
 require (
@@ -38,12 +44,10 @@ require (
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/gatework/bam v0.4.2 // indirect
-	github.com/gatework/bam-cli v0.2.0 // indirect
 	github.com/gatework/expect v0.7.0 // indirect
 	github.com/gatework/net-connector v0.21.0 // indirect
 	github.com/gobwas/glob v1.1.0 // indirect
 	github.com/gofrs/flock v0.13.2 // indirect
-	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/renameio/v2 v2.0.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // indirect
@@ -79,19 +83,15 @@ require (
 	github.com/xuri/excelize/v2 v2.11.1 // indirect
 	github.com/xuri/nfp v0.0.2-0.20250530014748-2ddeb826f9a9 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
-	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	golang.org/x/time v0.15.0 // indirect
 	gopkg.in/ini.v1 v1.67.0 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	modernc.org/sqlite v1.62.0 // indirect
 )

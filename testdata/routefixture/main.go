@@ -21,7 +21,11 @@ func main() {
 	var err error
 	switch {
 	case len(os.Args) == 3 && os.Args[1] == "evidence":
-		err = evidence(ctx, os.Args[2])
+		err = evidence(ctx, os.Args[2], time.Now().UTC().Truncate(time.Second))
+	case len(os.Args) == 3 && os.Args[1] == "routing":
+		err = evidence(ctx, os.Args[2], time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC))
+	case len(os.Args) == 3 && os.Args[1] == "routing-ledger":
+		err = routingLedger(ctx, os.Args[2])
 	case len(os.Args) == 4 && os.Args[1] == "attempt":
 		var a *journal.Attempt
 		a, err = journal.StartAttempt(ctx, os.Args[2], os.Args[3])
@@ -29,7 +33,7 @@ func main() {
 			fmt.Println(a.ID)
 		}
 	default:
-		err = fmt.Errorf("usage: routefixture evidence ROOT | attempt ROOT PLAN")
+		err = fmt.Errorf("usage: routefixture evidence ROOT | routing ROOT | routing-ledger ROOT | attempt ROOT PLAN")
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -37,8 +41,7 @@ func main() {
 	}
 }
 
-func evidence(ctx context.Context, root string) error {
-	now := time.Now().UTC().Truncate(time.Second)
+func evidence(ctx context.Context, root string, now time.Time) error {
 	sw := device.Device{ID: "LAB-EDGE", Name: "LAB-EDGE", Site: "campus", Platform: "cisco_nxos", Mgmt: netip.MustParseAddr("127.0.0.1")}
 	key := cache.DeviceKey(sw, "")
 	out := capture.Output{Command: "show version", RecordedAt: now, Raw: "Cisco Nexus Operating System (NX-OS) Software\n  Device name: LAB-EDGE\n"}

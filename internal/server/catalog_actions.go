@@ -1,0 +1,155 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/gatework/netops/cli"
+	"github.com/gatework/netops/operator"
+)
+
+type catalogKey struct{}
+
+func (idx *operationIndex) handler(e catalogEntry) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return e.call(context.WithValue(ctx, catalogKey{}, idx), req)
+	}
+}
+
+// Native suite queries use cli.ErrUsage for semantic validation after JSON schema checks.
+func invalidArguments(err error) bool {
+	return errors.Is(err, operator.ErrArguments) || errors.Is(err, cli.ErrUsage)
+}
+
+// Validation feedback comes from the projected declaration. Provider errors
+// and user-supplied values can include credentials and must never be echoed.
+func operationFailure(op operator.Operation, code string) *mcp.CallToolResult {
+	if code != "invalid_arguments" {
+		return failure(op.ID, code)
+	}
+	return validationFailure(op, operator.ErrArguments)
+}
+
+func validationFailure(op operator.Operation, err error, inputs ...map[string]any) *mcp.CallToolResult {
+	properties, _ := op.InputSchema["properties"].(map[string]any)
+	field, reason := "", "constraint"
+	var native interface{ ArgumentIssue() (string, string) }
+	if errors.As(err, &native) {
+		field, reason = native.ArgumentIssue()
+		if _, declared := properties[field]; !declared {
+			field = ""
+		}
+		if !slices.Contains([]string{"unknown_field", "required", "invalid_value", "constraint"}, reason) {
+			reason = "constraint"
+		}
+	} else if len(inputs) != 0 {
+		for key := range inputs[0] {
+			if _, ok := properties[key]; !ok {
+				reason = "unknown_field"
+				break
+			}
+		}
+		required, _ := op.InputSchema["required"].([]string)
+		if reason != "unknown_field" {
+			for _, key := range required {
+				if _, found := inputs[0][key]; !found {
+					field, reason = key, "required"
+					break
+				}
+			}
+		}
+	}
+	issue := map[string]any{"code": "invalid_arguments", "reason": reason, "allowed_fields": slices.Sorted(maps.Keys(properties))}
+	if _, ok := properties["select"]; ok {
+		issue["select_example"] = []string{"site=campus"}
+	}
+	if op.ID == "netops.operation.search" {
+		issue["limit_range"] = []int{1, 10}
+	}
+	if field != "" {
+		issue["field"] = field
+	}
+	if required := op.InputSchema["required"]; required != nil {
+		issue["required"] = required
+	}
+	body, _ := json.Marshal(map[string]any{
+		"schema": op.ID + ".error.v1", "status": "error", "result": nil,
+		"evidence": []any{}, "issues": []any{issue}, "next_actions": []any{},
+	})
+	return response(body, true)
+}
+
+type catalogAction struct {
+	Tool      string         `json:"tool"`
+	Arguments map[string]any `json:"arguments"`
+	Effect    string         `json:"effect"`
+}
+
+// addCatalogActions translates existing native follow-ups into this endpoint's
+// tool names. The domain document keeps its schema and original evidence.
+func addCatalogActions(ctx context.Context, reply *mcp.CallToolResult, doc, original map[string]any) {
+	idx, ok := ctx.Value(catalogKey{}).(*operationIndex)
+	if !ok {
+		return
+	}
+	var rows []map[string]any
+	switch next := doc["next_actions"].(type) {
+	case []map[string]any:
+		rows = next
+	case []any:
+		for _, v := range next {
+			if row, ok := v.(map[string]any); ok {
+				rows = append(rows, row)
+			}
+		}
+	}
+	var actions []catalogAction
+	for _, row := range rows {
+		id, _ := row["operation"].(string)
+		e, ok := idx.byID[id]
+		if !ok || e.op.Effect == "deploy" {
+			continue
+		}
+		action, ok := e.followup(row, original)
+		if !ok {
+			continue
+		}
+		actions = append(actions, action)
+		if len(actions) == 16 {
+			break
+		}
+	}
+	if len(actions) > 0 {
+		reply.Meta = mcp.Meta{"gatework.dev/next_actions": actions}
+	}
+}
+
+func (e catalogEntry) followup(row, original map[string]any) (catalogAction, bool) {
+	props, _ := e.op.InputSchema["properties"].(map[string]any)
+	input, _ := row["arguments"].(map[string]any)
+	if http, ok := row["http"].(map[string]any); ok && e.permission != "" {
+		input, _ = http["arguments"].(map[string]any)
+	}
+	args := make(map[string]any, len(input))
+	for k, v := range input {
+		if _, ok := props[k]; !ok {
+			return catalogAction{}, false
+		}
+		args[k] = v
+	}
+	for _, k := range []string{"environment", "snapshot", "batch", "collection", "reference", "select", "exclude"} {
+		if value, ok := original[k]; ok && props[k] != nil && args[k] == nil {
+			args[k] = value
+		}
+	}
+	tool := e.entrypoint()
+	if tool == runTool || tool == readTool {
+		args = map[string]any{"operation": e.op.ID, "arguments": args}
+	}
+	return catalogAction{Tool: tool, Arguments: args, Effect: e.op.Effect}, true
+}

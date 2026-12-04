@@ -103,7 +103,7 @@ def native(binary, directory, *args, codes=(0,)):
 
 @contextlib.contextmanager
 def fabric_server(net_mcp, directory, env, grants="collect,plan,verify"):
-    with server(net_mcp, directory, env, grants) as (url, token):
+    with server(net_mcp, directory, env, grants, module="fabric") as (url, token):
         yield url.removesuffix("firemon") + "fabric", token
 
 def action_catalog(binary):
@@ -164,8 +164,12 @@ def compare_offline(client, binary, directory, snapshot):
     settings_preview = client.call("fabric_settings_import_preview", {"file": candidate, "replace": True})
     require(settings_preview["status"] == "ok" and config.read_bytes() == old and not config.is_symlink(),
             "settings import preview changed the installed file or failed")
-    handoff = client.call("fabric_settings_import", {"file":candidate,"replace":True})
-    require(handoff["status"] == "requires_operator" and stdio_client.cli_environment(handoff["result"]["cli"]) == ["fabric","settings","import","--environment","lab","--replace=true","--",candidate], "settings import handoff changed its file or environment")
+    handoff = client.call("fabric_settings_import", {"file": candidate, "replace": True})
+    argv = handoff["result"]["cli"]
+    expected = ["fabric", "settings", "import", "--environment", "lab", "--replace=true", "--", candidate]
+    require(handoff["status"] == "requires_operator" and stdio_client.cli_environment(argv) == expected and
+            handoff["next_actions"][0]["route"] == argv, f"unexpected settings handoff {handoff}")
+    require(config.read_bytes() == old and not config.is_symlink(), "settings handoff changed the installed file")
     snapshot_show = client.call("fabric_snapshot_show", {"target": snapshot})["result"]
     require(snapshot_show == native(binary, directory, "snapshot", "show", snapshot), "snapshot integrity differs")
     preview = client.call("fabric_cache_import_preview", {"file": "captures"})["result"]

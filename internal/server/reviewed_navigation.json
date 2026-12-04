@@ -1,0 +1,119 @@
+[
+  {
+    "id": "netops.operation.search",
+    "description": "按中文运维意图、CLI 名称或完整 operation ID 检索当前授权目录。默认 3 项，limit 范围为 1 至 10。结果给出入口及输入参数，精确匹配还返回输出契约。",
+    "effect": "read",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 3
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "output_schema": {
+      "type": "object",
+      "required": [
+        "matches"
+      ],
+      "properties": {
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "operation",
+              "tool",
+              "source",
+              "effect",
+              "input_schema"
+            ]
+          }
+        },
+        "clarification": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "id": "netops.operation.read",
+    "description": "执行已检索到的离线只读操作。传入原生 operation ID 和符合其 input_schema 的 arguments。",
+    "effect": "read",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "arguments": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "operation",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "output_schema": {
+      "type": "object",
+      "required": [
+        "schema",
+        "status",
+        "result",
+        "evidence",
+        "issues",
+        "next_actions"
+      ]
+    }
+  },
+  {
+    "id": "netops.operation.run",
+    "description": "按用户明确意图执行已检索到的采集、实时查询、计划、复核或人工 CLI 交接。调用返回操作声明的结果。",
+    "effect": "delegated",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "arguments": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "operation",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    "output_schema": {
+      "type": "object",
+      "required": [
+        "schema",
+        "status",
+        "result",
+        "evidence",
+        "issues",
+        "next_actions"
+      ]
+    }
+  }
+]

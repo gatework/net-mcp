@@ -53,7 +53,9 @@ class Session:
             if not line:
                 raise RuntimeError("stdio service closed before " + method)
             reply = json.loads(line)
-            if "id" not in reply and "method" in reply:
+            if not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0":
+                raise RuntimeError("non-MCP message on stdio stdout")
+            if "id" not in reply and isinstance(reply.get("method"), str) and reply["method"].startswith("notifications/"):
                 continue
             if reply.get("id") != self.sequence or "result" not in reply:
                 raise RuntimeError(f"{method}: {reply.get('error', 'invalid MCP response')}")
