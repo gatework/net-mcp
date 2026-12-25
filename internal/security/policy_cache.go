@@ -53,7 +53,20 @@ func trustedPolicy(info os.FileInfo) bool {
 	return trustedOwner(info) && info.Mode().IsRegular() && info.Mode().Perm()&0o022 == 0 && info.Size() >= 0 && info.Size() <= maxPolicySize
 }
 
+// ReadPrivateConfig reads a bounded credential-bearing configuration with
+// the same identity and parent checks as the managed access policy.
+func ReadPrivateConfig(path string) ([]byte, error) {
+	if err := CheckPrivateFile(path); err != nil {
+		return nil, err
+	}
+	return readChecked(path, func(info os.FileInfo) bool { return trustedPolicy(info) && info.Mode().Perm()&0o077 == 0 })
+}
+
 func readPolicy(path string) ([]byte, error) {
+	return readChecked(path, trustedPolicy)
+}
+
+func readChecked(path string, trusted func(os.FileInfo) bool) ([]byte, error) {
 	if err := ProtectedParent(path); err != nil {
 		return nil, err
 	}
@@ -61,7 +74,7 @@ func readPolicy(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("security: stat policy: %w", err)
 	}
-	if !trustedPolicy(info) {
+	if !trusted(info) {
 		return nil, errors.New("security: unsafe policy file")
 	}
 	f, err := os.Open(path)
@@ -70,7 +83,7 @@ func readPolicy(path string) ([]byte, error) {
 	}
 	defer f.Close()
 	current, err := f.Stat()
-	if err != nil || !os.SameFile(info, current) || !trustedPolicy(current) {
+	if err != nil || !os.SameFile(info, current) || !trusted(current) {
 		return nil, errors.New("security: policy changed while opening")
 	}
 	// The extra byte detects concurrent growth. The declared size is bounded
@@ -81,7 +94,7 @@ func readPolicy(path string) ([]byte, error) {
 		return nil, errors.New("security: policy changed while reading")
 	}
 	final, err := os.Lstat(path)
-	if err != nil || !os.SameFile(current, final) || !trustedPolicy(final) || current.Size() != final.Size() || !current.ModTime().Equal(final.ModTime()) {
+	if err != nil || !os.SameFile(current, final) || !trusted(final) || current.Size() != final.Size() || !current.ModTime().Equal(final.ModTime()) {
 		return nil, errors.New("security: policy changed while reading")
 	}
 	return body[:n], nil

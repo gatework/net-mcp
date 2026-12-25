@@ -99,7 +99,8 @@ func stdioHandler(registry *catalogRegistry, op operator.Operation, grants opera
 
 func toolDefinition(op operator.Operation, allowed bool) *mcp.Tool {
 	name := strings.ReplaceAll(op.ID, ".", "_")
-	readOnly := op.Effect == "read" || op.Effect == "operator_cli"
+	readOnly := op.Effect == "read" || op.Effect == "operator_cli" ||
+		strings.HasPrefix(op.ID, "netdisco.") && (op.Effect == "collect" || op.Effect == "verify")
 	return &mcp.Tool{
 		Name: name, Title: op.ID, Description: op.Description,
 		InputSchema: op.InputSchema, OutputSchema: wireSchema(op.OutputSchema),

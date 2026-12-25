@@ -34,7 +34,7 @@ type unifiedView struct {
 	server *mcp.Server
 }
 
-// NewUnified combines the seven existing module endpoints in stable order.
+// NewUnified combines the configured module endpoints in stable order.
 func NewUnified(modules map[string]*Managed) *Unified {
 	u := &Unified{routes: make(map[string]auditRoute), views: make(map[security.CatalogAccess]*unifiedView)}
 	for _, path := range slices.Sorted(maps.Keys(modules)) {

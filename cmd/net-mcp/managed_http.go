@@ -28,7 +28,7 @@ func parseCeiling(value string) (map[string]bool, error) {
 	}
 	for item := range strings.SplitSeq(value, ",") {
 		p := strings.TrimSpace(item)
-		if !slices.Contains([]string{"read", "online_read", "collect", "plan", "verify", "save", "deploy", "rollback", "watch", "operator_cli", "sensitive_read"}, p) {
+		if !slices.Contains([]string{"read", "online_read", "collect", "plan", "verify", "save", "deploy", "rollback", "watch", "operator_cli", "sensitive_read", "discover"}, p) {
 			return nil, fmt.Errorf("net-mcp: unknown deployment permission %q", p)
 		}
 		out[p] = true

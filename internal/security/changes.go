@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gatework/netops/device"
@@ -37,10 +38,26 @@ type Change struct {
 	ApprovalExpires time.Time `json:"approval_expires,omitzero"`
 }
 
+// ReceiptID returns the public part of a native receipt. Netdisco appends
+// private correlation data for the gateway's own verification requests.
+func ReceiptID(module, receipt string) string {
+	if module == "netdisco" {
+		receipt, _, _ = strings.Cut(receipt, ".")
+	}
+	return receipt
+}
+
+func (p Plan) validAction() bool {
+	if p.Module == "netdisco" {
+		return p.Action == "discover" && len(p.Devices) == 1 && p.Devices[0].Mgmt.IsValid()
+	}
+	return p.Action == "deploy" || p.Action == "rollback"
+}
+
 func (p Plan) document() (string, error) {
 	raw, err := hex.DecodeString(p.Digest)
 	if err != nil || len(raw) != sha256.Size || hex.EncodeToString(raw) != p.Digest || p.Reference == "" || !slices.Contains(modules[:], p.Module) ||
-		(p.Action != "deploy" && p.Action != "rollback") || len(p.Review) == 0 || len(p.Review) > 4<<20 || len(p.Targets) == 0 || slices.Contains(p.Targets, "") {
+		!p.validAction() || len(p.Review) == 0 || len(p.Review) > 4<<20 || len(p.Targets) == 0 || slices.Contains(p.Targets, "") {
 		return "", errors.New("security: invalid reviewed plan")
 	}
 	if len(p.Devices) > 0 {
@@ -237,14 +254,21 @@ func (s *Store) AttachReceipt(ctx context.Context, id, receipt string) error {
 
 // Finish persists the native receipt and execution outcome. Unknown outcomes never release the claim.
 func (s *Store) Finish(ctx context.Context, id, status, receipt string) error {
-	allowed := []string{"completed", "failed", "partial", "unconfirmed", "verified"}
-	if !slices.Contains(allowed, status) || ((status == "completed" || status == "verified") && receipt == "") {
+	allowed := []string{"completed", "failed", "partial", "unconfirmed", "verified", "accepted"}
+	if !slices.Contains(allowed, status) || ((status == "completed" || status == "verified" || status == "accepted") && receipt == "") {
 		return errors.New("security: invalid execution result")
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
 		c, err := scanChange(tx.QueryRowContext(ctx, "SELECT "+changeColumns+" FROM changes WHERE id=?", id))
 		if err != nil {
 			return err
+		}
+		if c.Plan.Action == "discover" {
+			if !slices.Contains([]string{"accepted", "unconfirmed", "failed"}, status) || status == "accepted" && c.Receipt == "" {
+				return ErrDenied
+			}
+		} else if status == "accepted" {
+			return ErrDenied
 		}
 		if c.Status == status && c.Receipt == receipt {
 			return nil

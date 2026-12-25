@@ -1,0 +1,70 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/gatework/net-mcp/internal/netdisco"
+	"github.com/gatework/net-mcp/internal/security"
+	"github.com/gatework/net-mcp/internal/server"
+)
+
+const netdiscoEndpoint = "/mcp/netdisco"
+
+func (o serveOptions) netdiscoCatalog(version, inventory string, ceiling map[string]bool, store *security.Store, logger *slog.Logger, limits *server.Limits) (*server.Managed, error) {
+	data, err := security.ReadPrivateConfig(o.netdiscoConfig)
+	if err != nil {
+		return nil, fmt.Errorf("net-mcp: Netdisco config: %w", err)
+	}
+	service, err := netdisco.NewManaged(data, store.Environment(), inventory, ceiling["discover"])
+	if err != nil {
+		return nil, fmt.Errorf("net-mcp: %w", err)
+	}
+	ops := service.Operations()
+	if ceiling["discover"] {
+		if inventory == "" {
+			return nil, errors.New("net-mcp: discovery requires a managed inventory")
+		}
+		digest := sha256.Sum256(data)
+		check := func() error {
+			current, err := security.ReadPrivateConfig(o.netdiscoConfig)
+			if err != nil || sha256.Sum256(current) != digest {
+				return security.ErrDenied
+			}
+			return nil
+		}
+		handler := server.DiscoveryHandler(service, store, o.policy, ceiling, limits, check)
+		ops = append(ops, service.ChangeOperations(handler)...)
+	}
+	catalog, err := server.NewManaged("netdisco", version, inventory, o.policy, ops, ceiling, store, logger, limits, cancelWithHTTPRequest)
+	if err != nil {
+		return nil, fmt.Errorf("net-mcp: Netdisco catalog: %w", err)
+	}
+	return catalog, nil
+}
+
+func personalNetdisco(ctx context.Context, version, path string) error {
+	data, err := security.ReadPrivateConfig(path)
+	if err != nil {
+		return fmt.Errorf("net-mcp: local Netdisco config: %w", err)
+	}
+	service, err := netdisco.NewPersonal(data)
+	if err != nil {
+		return fmt.Errorf("net-mcp: %w", err)
+	}
+	// Only the five Netdisco observation handlers are linked here. Never
+	// elevate the full suite's collection grants to enable a personal read.
+	srv, err := server.New(version, service.Operations(), "collect")
+	if err != nil {
+		return fmt.Errorf("net-mcp: local Netdisco catalog: %w", err)
+	}
+	if err = srv.Run(ctx, &mcp.StdioTransport{}); err != nil {
+		return fmt.Errorf("net-mcp: stdio: %w", err)
+	}
+	return nil
+}
