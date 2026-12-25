@@ -109,6 +109,7 @@ func (s *Store) Events(ctx context.Context, f Filter) ([]Event, error) {
 		if err != nil {
 			return nil, fmt.Errorf("security: read audit: %w", err)
 		}
+		e.Receipt = ReceiptID(e.Module, e.Receipt)
 		e.At = time.UnixMilli(stamp).UTC()
 		list = append(list, e)
 	}

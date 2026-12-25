@@ -154,8 +154,11 @@ func (m *Managed) admit(ctx context.Context, op operator.Operation, args map[str
 		return nil, nil //nolint:nilnil // Offline operations consume no device budget.
 	}
 	var keys []string
-	switch a.Scope {
-	case "inventory":
+	switch {
+	case m.module == "netdisco":
+		// A read uses the Netdisco API, not a connection to the entire device fleet.
+		keys = []string{"service:netdisco"}
+	case a.Scope == "inventory":
 		// selectTargets replaced user selectors with normalized inventory addresses.
 		targets, _ := args["select"].([]string)
 		for _, target := range targets {
@@ -165,7 +168,7 @@ func (m *Managed) admit(ctx context.Context, op operator.Operation, args map[str
 			}
 			keys = append(keys, ip.Unmap().String())
 		}
-	case "receipt":
+	case a.Scope == "receipt":
 		ref, _ := args["reference"].(string)
 		change, err := m.store.Receipt(ctx, m.module, ref)
 		if err == nil {

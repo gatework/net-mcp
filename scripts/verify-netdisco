@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+
+cd "$(dirname "$0")/.."
+sdk=$(go list -f '{{.Dir}}' github.com/gatework/go-netdisco)
+COMPOSE_PROJECT_NAME="net-mcp-netdisco-$(date +%s)-$$"
+export COMPOSE_PROJECT_NAME
+export COMPOSE_FILE="$sdk/internal/integration/compose.yaml"
+
+cleanup() {
+    rc=$?
+    trap - EXIT HUP INT TERM
+    docker compose down --volumes --remove-orphans || rc=1
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' HUP INT TERM
+docker compose up -d --wait --wait-timeout 180
+go test -race -tags=integration -count=1 -timeout=5m -run '^TestNetdiscoIntegration$' -v ./cmd/net-mcp

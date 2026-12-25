@@ -65,14 +65,15 @@ func scopeNetopsCatalog(ops []operator.Operation) []operator.Operation {
 }
 
 type serveOptions struct {
-	listen, allow, policy, socket, origin string
-	retention, approvalTTL                time.Duration
+	listen, allow, policy, socket, origin, netdiscoConfig string
+	retention, approvalTTL                                time.Duration
 }
 
 func serve(ctx context.Context, version string, args []string, out, log io.Writer) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var opts serveOptions
+	flags.StringVar(&opts.netdiscoConfig, "netdisco-config", "", "absolute path to the private Netdisco configuration")
 	flags.StringVar(&opts.listen, "listen", defaultListen, "HTTP listener address")
 	flags.StringVar(&opts.allow, "allow", "", "deployment permission ceiling")
 	flags.StringVar(&opts.policy, "policy", "", "required access policy file")
@@ -85,7 +86,7 @@ func serve(ctx context.Context, version string, args []string, out, log io.Write
 		for _, module := range httpModules {
 			paths = append(paths, module.path)
 		}
-		_, err = fmt.Fprintf(out, "net-mcp serve --policy FILE [--listen 127.0.0.1:8080] [--origin https://mcp.example.org] [--allow PERMISSIONS] [--socket PATH]\n使用当前 Gatework 环境，在 %s 提供 Streamable HTTP 服务。\n", strings.Join(paths, "、"))
+		_, err = fmt.Fprintf(out, "net-mcp serve --policy FILE [--netdisco-config FILE] [--listen 127.0.0.1:8080] [--origin https://mcp.example.org] [--allow PERMISSIONS] [--socket PATH]\n使用当前 Gatework 环境，在 %s 提供 Streamable HTTP 服务。指定 --netdisco-config 后增加 %s。\n", strings.Join(paths, "、"), netdiscoEndpoint)
 		return err
 	} else if err != nil {
 		return err
@@ -171,6 +172,15 @@ func (o serveOptions) catalogs(version, environment, artifacts string, profile *
 	if (ceiling["deploy"] || ceiling["rollback"]) && !changes {
 		return nil, errors.New("net-mcp: this build has no reviewed device executors; use the integrated suite build for managed changes")
 	}
+	if o.netdiscoConfig != "" {
+		endpoint, err := o.netdiscoCatalog(version, inventory, ceiling, store, logger, limits)
+		if err != nil {
+			return nil, err
+		}
+		modules[netdiscoEndpoint] = endpoint
+	} else if ceiling["discover"] {
+		return nil, errors.New("net-mcp: discover requires --netdisco-config")
+	}
 	server.BindCatalogs(modules, environment, suite.Operations())
 	return modules, nil
 }
@@ -197,6 +207,9 @@ func (o serveOptions) listenAndServe(ctx context.Context, modules map[string]*se
 	urls := []string{"http://" + listener.Addr().String() + "/mcp"}
 	for _, mod := range httpModules {
 		urls = append(urls, "http://"+listener.Addr().String()+mod.path)
+	}
+	if modules[netdiscoEndpoint] != nil {
+		urls = append(urls, "http://"+listener.Addr().String()+netdiscoEndpoint)
 	}
 	logger.InfoContext(ctx, "listening", slog.Any("endpoints", urls), slog.String("environment", name), slog.String("socket", o.socket))
 	stopRetention := prunePeriodically(ctx, store, o.retention, logger)

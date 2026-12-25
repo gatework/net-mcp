@@ -33,3 +33,7 @@ verify-routing:
 # External model comparison uses only synthetic fixtures. Keep the report private.
 verify-routing-codex:
 	python3 scripts/verify-routing.py --mode codex $(if $(ROUTING_BASELINE),--baseline "$(ROUTING_BASELINE)") $(if $(ROUTING_REPORT),--output "$(ROUTING_REPORT)")
+
+.PHONY: verify-netdisco
+verify-netdisco:
+	./scripts/verify-netdisco

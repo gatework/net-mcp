@@ -26,13 +26,15 @@ type changeProvider interface {
 }
 
 type managedChanges struct {
-	limits     *Limits
-	store      *security.Store
-	policyPath string
-	ceiling    map[string]bool
-	module     string
-	review     reviewChange
-	execute    executeChange
+	limits      *Limits
+	store       *security.Store
+	policyPath  string
+	ceiling     map[string]bool
+	module      string
+	review      reviewChange
+	execute     executeChange
+	discovery   Discovery
+	checkConfig func() error
 }
 
 func addManagedChanges(ops []operator.Operation, store *security.Store, policyPath string, ceiling map[string]bool, limits *Limits) []operator.Operation {
@@ -91,7 +93,7 @@ func addManagedChanges(ops []operator.Operation, store *security.Store, policyPa
 func changeStatus(id string, c security.Change) map[string]any {
 	value := map[string]any{"change_id": c.ID, "status": c.Status, "reference": c.Plan.Reference, "digest": c.Plan.Digest, "targets": c.Plan.Targets, "action": c.Plan.Action}
 	if c.Receipt != "" {
-		value["receipt"] = c.Receipt
+		value["receipt"] = security.ReceiptID(c.Plan.Module, c.Receipt)
 	}
 	return map[string]any{"schema": id + ".v1", "status": c.Status, "result": value, "evidence": []any{}, "issues": []any{}, "next_actions": []any{}}
 }
@@ -189,7 +191,12 @@ func (m managedChanges) apply(ctx context.Context, t security.Token, id string) 
 		return security.Change{}, err
 	}
 	defer release()
-	if err = security.CheckPrivateFile(os.Getenv("GATEWORK_DEPLOY_ENV_FILE")); err != nil {
+	if m.discovery != nil {
+		err = m.recheckDiscovery(ctx, t, p)
+	} else {
+		err = security.CheckPrivateFile(os.Getenv("GATEWORK_DEPLOY_ENV_FILE"))
+	}
+	if err != nil {
 		return security.Change{}, err
 	}
 	c, won, err := m.store.Claim(ctx, t, id, p)
@@ -202,6 +209,12 @@ func (m managedChanges) apply(ctx context.Context, t security.Token, id string) 
 // Read a recorded attempt without requiring an expired native plan for an
 // environment-wide grant. Device-scoped credentials must still resolve its targets.
 func (m managedChanges) existing(ctx context.Context, t security.Token, c security.Change) (security.Change, error) {
+	if m.discovery != nil {
+		if err := m.recheckDiscovery(ctx, t, c.Plan); err != nil {
+			return security.Change{}, err
+		}
+		return c, nil
+	}
 	policy, err := m.store.LoadPolicy(m.policyPath)
 	if err != nil {
 		return security.Change{}, err
@@ -220,12 +233,23 @@ func (m managedChanges) existing(ctx context.Context, t security.Token, c securi
 }
 
 func (m managedChanges) dispatch(ctx context.Context, t security.Token, id string, p security.Plan) (security.Change, error) {
-	receipt, status, runErr := m.execute(ctx, p.Reference, t.Actor, p.Digest, func(receipt string) error {
-		if err := m.authorize(ctx, t, p); err != nil {
+	record := func(receipt string) error {
+		if m.discovery != nil {
+			if err := m.recheckDiscovery(ctx, t, p); err != nil {
+				return err
+			}
+		} else if err := m.authorize(ctx, t, p); err != nil {
 			return err
 		}
 		return m.store.AttachReceipt(ctx, id, receipt)
-	})
+	}
+	var receipt, status string
+	var runErr error
+	if m.discovery != nil {
+		receipt, status, runErr = m.discovery.Submit(ctx, p.Devices[0].Mgmt, record)
+	} else {
+		receipt, status, runErr = m.execute(ctx, p.Reference, t.Actor, p.Digest, record)
+	}
 	// The device may already have accepted a command when the client disappears.
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

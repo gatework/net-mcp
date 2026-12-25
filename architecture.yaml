@@ -2,11 +2,12 @@ declared:
   - ./cmd/net-mcp
   - ./internal/server
   - ./internal/security
+  - ./internal/netdisco
 
 rules:
   - name: executable assembles registered operations and MCP transports
     packages: [./cmd/net-mcp]
-    only_local: [./internal/server, ./internal/security]
+    only_local: [./internal/server, ./internal/security, ./internal/netdisco]
 
   - name: MCP transport depends on operation contracts
     packages: [./internal/server]
@@ -14,4 +15,8 @@ rules:
 
   - name: security storage is independent of transports and device adapters
     packages: [./internal/security]
-    deny: [./internal/server, github.com/modelcontextprotocol/go-sdk/..., github.com/gatework/net-connector/...]
+    deny: [./internal/server, ./internal/netdisco, github.com/modelcontextprotocol/go-sdk/..., github.com/gatework/net-connector/...]
+
+  - name: Netdisco operations do not depend on MCP transport or gateway storage
+    packages: [./internal/netdisco]
+    deny: [./internal/server, ./internal/security, github.com/modelcontextprotocol/go-sdk/...]

@@ -24,9 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        go: ["1.26.x", "1.27.x"]
+        go: ["1.27.x"]
         include:
-          - os: macos-15-intel
+          # Temporary Intel fallback for hosted ARM64 capacity shortages.
+          - os: ${{ vars.NET_MCP_CI_MACOS_INTEL == 'true' && 'macos-26-intel' || 'macos-15' }}
             go: "1.27.x"
     runs-on: ${{ matrix.os }}
     steps:
@@ -51,3 +52,6 @@ jobs:
       - name: Verify approved device changes, retries and readback on loopback fixtures
         if: runner.os == 'Linux' && matrix.go == '1.27.x'
         run: make verify-managed
+      - name: Verify Netdisco tenant isolation and single-device discovery
+        if: runner.os == 'Linux'
+        run: make verify-netdisco
