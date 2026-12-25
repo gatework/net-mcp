@@ -78,10 +78,10 @@ github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBA
 github.com/envoyproxy/go-control-plane v0.9.0/go.mod h1:YTl/9mNaCwkRvm6d1a2C3ymFceY/DCBVvsKhRF0iEA4=
 github.com/envoyproxy/go-control-plane v0.9.4/go.mod h1:6rpuAdCZL397s3pYoYcLgu1mIlRU8Am5FuJP05cCM98=
 github.com/envoyproxy/protoc-gen-validate v0.1.0/go.mod h1:iSmxcyjqTsJpI2R4NaDN7+kN2VEUnK/pcBlmesArF7c=
-github.com/gatework/bam v0.4.2 h1:Y07oTA8q+RYcJcrT7awXZNtLU5dipUEFHpCIPyeTC0A=
-github.com/gatework/bam v0.4.2/go.mod h1:cQi7D7KHVSp355nGMboutpfiIfJfUL0bdXMyJUYilgg=
-github.com/gatework/bam-cli v0.3.1 h1:w2uaRuKKnVrSmaZXRksNzPgPoypTvGjftI/Vsv03Y38=
-github.com/gatework/bam-cli v0.3.1/go.mod h1:8MQ/sk5TUzfAMytEqusC7yt10UFf55zRGhOHMLYZBUI=
+github.com/gatework/bam v0.5.0 h1:awKQu7oQi/PpY8XQaYF/sS3VkdmtH7aO1rHnz3tc7WM=
+github.com/gatework/bam v0.5.0/go.mod h1:cQi7D7KHVSp355nGMboutpfiIfJfUL0bdXMyJUYilgg=
+github.com/gatework/bam-cli v0.4.0 h1:mQjRlHTrFhqyBEbjrTjvQQjfIhwkU7jpckKP+rlzvzM=
+github.com/gatework/bam-cli v0.4.0/go.mod h1:yvzpgq2mSplvqD0Dp/Ae8MS5l99EBMPQcS8Y4KUxuKk=
 github.com/gatework/baseline v0.15.0 h1:5P9A4Pi/gK2sgcGSIsBYIlVA9bqo2FhhKEEAOqu+hSs=
 github.com/gatework/baseline v0.15.0/go.mod h1:gIDuJi2RNmhxqM9o4y2OgkX36N6B+26VnUjmcV+Cjqw=
 github.com/gatework/expect v0.7.0 h1:pNjDzmj1Hbg8ktX4orXgwlytLw8i2kDyruFtckVbKvA=
@@ -96,8 +96,8 @@ github.com/gatework/net-connector v0.21.0 h1:EJKfWcdbf3ipETxGW6tJ9t1q8DE9pPHm9yD
 github.com/gatework/net-connector v0.21.0/go.mod h1:mjsz7Og5GDUfxd0B239Q3GtvN8vH0xjvSomsMQz3v3k=
 github.com/gatework/netops v0.24.0 h1:/fqGskVr6eEgvUa9ZiBoD1wvxO+L2DSNUiApmryBS/A=
 github.com/gatework/netops v0.24.0/go.mod h1:jaktKaGuf2zgRbU+7lNTSXRjuQlmynnPN1kZ4b68w7Q=
-github.com/gatework/netops-cli v0.5.1-0.20261204001144-2d32dce9d479 h1:xSMJxXSpJxBGrvJeoIi4yV/sDh/uJJ67ETWhqSdu3eE=
-github.com/gatework/netops-cli v0.5.1-0.20261204001144-2d32dce9d479/go.mod h1:XLBqwiEwh92penjBwvyyYukDDO9/wsszjpgffqnVvvs=
+github.com/gatework/netops-cli v0.7.0 h1:koYAQdDThjaRM1XPlHOv1pPpL93F4ot72muX5GdgMTA=
+github.com/gatework/netops-cli v0.7.0/go.mod h1:1E4tzspp0AoyU5uoXbkeFz5Z/xMal5Bw8objDtBqWJI=
 github.com/gatework/swtele v0.18.0 h1:VH2ypfNwkyV19u8Zq/XkS8kqJIjncWQTUTYC5MO/E8Q=
 github.com/gatework/swtele v0.18.0/go.mod h1:WL4FZFePbor3wWvmT+hddTynyZC6onDPuaIM2Io2lwg=
 github.com/gatework/wireless v0.16.1 h1:IbYgogtTGE7wwfBV7rIOpvpAMMWMKQWy/i/eTLULbJM=

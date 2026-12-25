@@ -1,60 +1,74 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
-	"maps"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/gatework/netops-cli/suite"
 	"github.com/gatework/netops/operator"
 )
 
+// Exercise the provider's real cache-miss contract through the stdio catalog
+// and the bound HTTP catalog. Neither path may discard the view or cross scopes.
 func TestStdioBAMRefreshKeepsDeclaredScope(t *testing.T) {
-	t.Parallel()
-	const query = "bam.dns.zone.list"
+	root := t.TempDir()
+	config := filepath.Join(root, "bam.yml")
+	if err := os.WriteFile(config, []byte("bam: {url: https://bam.example.test, configuration_id: 1}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BAM_CONFIG", config)
+	t.Setenv("GATEWORK_DATA_HOME", root)
+	t.Setenv("GATEWORK_CONFIG_HOME", root)
+	t.Setenv("GATEWORK_ENVIRONMENT", "regional")
+	ops, closeSession := suite.Session()
+	defer closeSession()
 	for _, tc := range []struct {
-		name, suggested, effect string
-		sameSchema, bound       bool
+		name string
+		ops  []operator.Operation
+		env  string
 	}{
-		{"matching sibling", query + ".refresh", "collect", true, true},
-		{"another operation", "bam.ip.refresh", "collect", true, false},
-		{"another effect", query + ".refresh", "plan", true, false},
-		{"different schema", query + ".refresh", "collect", false, false},
+		{"default environment", ops, "regional"},
+		{"explicit environment", ops, "lab"},
+		{"bound HTTP", bamOperations("lab", ""), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			schema := map[string]any{"properties": map[string]any{"environment": map[string]any{"type": "string"}, "view": map[string]any{"type": "integer"}}}
-			targetSchema := schema
-			if !tc.sameSchema {
-				targetSchema = map[string]any{"properties": map[string]any{"environment": map[string]any{"type": "string"}}}
-			}
-			action := map[string]any{"operation": tc.suggested}
-			evidenceJSON, err := json.Marshal(map[string]any{"reason": "not_collected", "next_action": action})
+			reg, err := operator.NewRegistry(tc.ops)
 			if err != nil {
 				t.Fatal(err)
 			}
-			ops := []operator.Operation{
-				{ID: query + ".refresh", Effect: tc.effect, InputSchema: targetSchema},
-				{ID: query, Effect: "read", InputSchema: schema, Invoke: func(context.Context, map[string]any) (map[string]any, error) {
-					return map[string]any{"next_actions": []any{action}, "evidence": json.RawMessage(evidenceJSON)}, nil
-				}},
+			args := map[string]any{"view": int64(10)}
+			if tc.env == "lab" {
+				args["environment"] = "lab"
 			}
-			bindStdioBAMRefreshes(ops)
-			input := map[string]any{"view": 10, "environment": "regional"}
-			doc, err := ops[1].Invoke(t.Context(), input)
+			result, err := reg.Call(t.Context(), "bam.dns.zone.list", args, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			args, present := action["arguments"].(map[string]any)
-			if present != tc.bound || present && !maps.Equal(args, input) {
-				t.Fatalf("unexpected refresh arguments: %v", action)
+			data, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if present {
-				evidence := doc["evidence"].(map[string]any)
-				duplicate := evidence["next_action"].(map[string]any)
-				if duplicate["operation"] != tc.suggested || !maps.Equal(duplicate["arguments"].(map[string]any), input) {
-					t.Fatalf("evidence differs from next action: %v", duplicate)
-				}
+			type action struct {
+				Operation string `json:"operation"`
+				Arguments struct {
+					View        int64  `json:"view"`
+					Environment string `json:"environment"`
+				} `json:"arguments"`
+			}
+			var doc struct {
+				Actions  []action `json:"next_actions"`
+				Evidence struct {
+					Next action `json:"next_action"`
+				} `json:"evidence"`
+			}
+			if err = json.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			a := doc.Evidence.Next
+			if len(doc.Actions) != 1 || doc.Actions[0] != a || a.Operation != "bam.dns.zone.list.refresh" || a.Arguments.Environment != tc.env || a.Arguments.View != 10 {
+				t.Fatalf("refresh lost query scope: %+v", doc)
 			}
 		})
 	}

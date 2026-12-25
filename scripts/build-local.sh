@@ -8,7 +8,7 @@ trap 'rm -rf "$scratch"' EXIT
 export GOWORK=off
 cp go.mod "$scratch/candidate.mod"
 cp go.sum "$scratch/candidate.sum"
-for module in expect netops net-connector go-netdisco fabric wireless baseline bam-cli firemon swtele netops-cli; do
+for module in expect netops net-connector go-netdisco fabric wireless baseline bam bam-cli firemon swtele netops-cli; do
     checkout="$root/../$module"
     if [ ! -f "$checkout/go.mod" ]; then
         echo "Missing suite checkout: $checkout" >&2

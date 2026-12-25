@@ -186,6 +186,24 @@ def collect_checks(client, binary, env, api, handoffs):
         argv = doc["result"]["cli"]
         require(doc["status"] == "requires_operator" and argv[0] == "bam" and
                 (client.stdio or argv[argv.index("--environment") + 1] == "lab"), f"incorrect handoff for {name}")
+    require({"bam_host_add", "bam_host_resume"} <= handoffs.keys(), "missing BAM host commands")
+    host = {"domain": "node.example.test", "network": "192.0.2.0/24", "next": True, "view": 10}
+    doc = client.call("bam_host_add", host)
+    argv = doc["result"]["cli"]
+    require(doc["status"] == "requires_operator" and argv[-5:] == [
+        "--network=192.0.2.0/24", "--next=true", "--view=10", "--", host["domain"]],
+        f"host preview handoff lost scope or gained write flags: {doc}")
+    execution = "00112233445566778899aabbccddeeff"
+    doc = client.call("bam_host_resume", {
+        "execution-id": execution, "confirmed-ip": "192.0.2.8", "apply": True,
+    })
+    argv = doc["result"]["cli"]
+    require(doc["status"] == "requires_operator" and argv[-2:] == ["--", execution] and
+            "--apply=true" in argv and "--confirmed-ip=192.0.2.8" in argv and
+            (not client.stdio or "--environment=lab" in argv) and
+            doc["next_actions"][0]["route"] == argv, "lost resume scope, write consent or execution ID")
+    invalid = invoke(client, "bam_host_add", dict(host, view="bad"), error=True)
+    require(invalid["result"] is None and invalid.get("issues"), "invalid host scope accepted")
     name = "bam_deploy_submit"
     target = {"service": "dns", "server-id": [10, 11]}
     if "service" in handoffs[name]["properties"]:

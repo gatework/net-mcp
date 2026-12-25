@@ -3,13 +3,13 @@ module github.com/gatework/net-mcp
 go 1.27.0
 
 require (
-	github.com/gatework/bam-cli v0.3.1
+	github.com/gatework/bam-cli v0.4.0
 	github.com/gatework/baseline v0.15.0
 	github.com/gatework/fabric v0.21.0
 	github.com/gatework/firemon v0.22.0
 	github.com/gatework/go-netdisco v0.2.0
 	github.com/gatework/netops v0.24.0
-	github.com/gatework/netops-cli v0.5.1-0.20261204001144-2d32dce9d479
+	github.com/gatework/netops-cli v0.7.0
 	github.com/gatework/swtele v0.18.0
 	github.com/gatework/wireless v0.16.1
 	github.com/google/jsonschema-go v0.4.3
@@ -44,7 +44,7 @@ require (
 	github.com/clipperhouse/displaywidth v0.11.0 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/gatework/bam v0.4.2 // indirect
+	github.com/gatework/bam v0.5.0 // indirect
 	github.com/gatework/expect v0.7.0 // indirect
 	github.com/gatework/net-connector v0.21.0 // indirect
 	github.com/gobwas/glob v1.1.0 // indirect
