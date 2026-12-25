@@ -43,8 +43,8 @@ type policyRules struct {
 
 var (
 	identifier  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,127}$`)
-	modules     = [...]string{"netops", "fabric", "wireless", "swtele", "baseline", "firemon", "bam"}
-	permissions = [...]string{"read", "online_read", "sensitive_read", "collect", "plan", "verify", "operator_cli", "deploy", "rollback", "save", "watch", "cancel"}
+	modules     = [...]string{"netops", "fabric", "wireless", "swtele", "baseline", "firemon", "bam", "netdisco"}
+	permissions = [...]string{"read", "online_read", "sensitive_read", "collect", "plan", "verify", "operator_cli", "deploy", "rollback", "save", "watch", "cancel", "discover"}
 	// ErrDenied reports invalid credentials, insufficient authority or a failed confirmation.
 	ErrDenied = errors.New("security: permission denied")
 	// ErrUnavailable reports an unavailable credential database.
@@ -81,6 +81,10 @@ func (p *Policy) Actor(uid string) (string, bool) { actor, ok := p.rules.Users[u
 func (p *Policy) HasActor(actor string) bool { return len(p.rules.Actors[actor]) > 0 }
 
 func (gr grant) permits(module, permission string) bool {
+	// Newly added discovery authority never follows an existing wildcard admin grant.
+	if permission == "discover" && (module != "netdisco" || !slices.Contains(gr.Permissions, permission)) {
+		return false
+	}
 	return slices.Contains(gr.Modules, module) && (gr.Role == "admin" || viewerPermission(permission)) &&
 		(len(gr.Permissions) == 0 || slices.Contains(gr.Permissions, permission))
 }

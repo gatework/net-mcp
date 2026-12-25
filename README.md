@@ -2,9 +2,11 @@
 
 `net-mcp` 通过 Streamable HTTP 或 stdio 提供 Gatework 网络运维工具。业务工具对应套件已登记的操作。`tools/list` 展示当前目录，统一入口还支持按中文意图检索已授权操作。
 
+构建需要 Go 1.27 或更高版本。可选的 [Netdisco 适配器](docs/netdisco.md) 使用已发布的 Go SDK 提供终端定位、设备与端口观测和单设备重新发现。服务启动时添加 `--netdisco-config /etc/net-mcp/netdisco.yml` 即可启用 `/mcp/netdisco` 和统一入口中的授权操作。个人 stdio 使用隔离的只读目录。
+
 ## 生产 HTTP 服务
 
-服务绑定一个 Gatework 环境。客户端连接 `/mcp` 即可查询七个模块。各模块的完整目录位于 `/mcp/firemon`、`/mcp/fabric`、`/mcp/wireless`、`/mcp/swtele`、`/mcp/baseline`、`/mcp/bam` 和 `/mcp/netops`。每次请求都验证具名 Bearer Token。用户可发现的工具、提示词和操作说明随 Token 权限变化。
+服务绑定一个 Gatework 环境。客户端连接 `/mcp` 即可查询默认的七个模块。各模块的完整目录位于 `/mcp/firemon`、`/mcp/fabric`、`/mcp/wireless`、`/mcp/swtele`、`/mcp/baseline`、`/mcp/bam` 和 `/mcp/netops`。每次请求都验证具名 Bearer Token。用户可发现的工具、提示词和操作说明随 Token 权限变化。
 
 每个环境运行一个服务。正式版使用已发布的原生执行器。打开设备下发时，在服务端授予 `deploy`，为管理员限定模块和设备范围，并配置独立的部署凭据。客户端使用具名执行工具提交已在管理主机确认的计划。
 
@@ -66,6 +68,8 @@ codex mcp add network --url https://mcp.example.org/mcp --bearer-token-env-var N
 同一个 `scope` 字符串中的不同字段须同时匹配。例如 `scope: ["site=dc1,id=sw1"]` 只允许 dc1 的 sw1。列表中的多个字符串是可选范围，`scope: ["site=dc1", "site=dc2"]` 允许两个站点。Token 的范围再与用户当前授权取交集。历史巡检按采集时的设备归属筛选，设备回读还要核对当前清单。
 
 ### 下发与审计
+
+Netdisco 重新发现单独使用 `discover` 权限，需要在服务上限和管理员授权中显式启用。未验证后台能限定单设备范围时只提供人工交接。参数、审批、租户保护和队列回执语义见 [Netdisco 接入与验收](docs/netdisco.md#启用单设备重新发现)。
 
 已接入原生执行器的模块提供 `*_change_prepare`、`*_change_execute`。准备时传入原生计划引用；在管理主机上执行 `net-mcp change approve --id CHANGE_ID`，核对目标及完整差异后按终端提示确认；最后在同一身份、同一 Token 下调用执行工具。使用返回的原生回执调用 `*_change_verify`。重复执行同一请求会返回已有状态。结果不确定时先复核原执行。现有 `*_change_apply` 继续提供人工 CLI 命令。
 
@@ -139,6 +143,8 @@ BAM 默认读取所选环境的登记和查询快照。服务进程通过 `BAM_C
 
 运行 `make GOWORK=off verify-routes` 按 `go.mod` 构建七个模块的 CLI 和 MCP 服务。验收用例在独立环境中分别通过真实 stdio 与 HTTP 执行，返回文档按各自公布的 JSON Schema 校验。需要保留逐操作的参数、状态和证据时运行 `python3 scripts/verify-routes.py --output DIR`。目录中每个模块的 `*.routes.json` 列出双传输对照，`*.jsonl` 保存完整回包。stdio 监听返回任务 ID，可查询和取消；HTTP 监听在原请求中返回指定轮数的结果。
 
+运行 `make GOWORK=off verify-netdisco`，在 Docker Compose 双租户环境中验证六项查询和受控发现，包括对合成邻居的后台队列对照。
+
 运行 `make GOWORK=off verify-managed`，可用正式依赖在本机回环设备上核对六个模块的人工确认、受管写入、重试和回读。验收下载的可执行文件时，使用 `make GOWORK=off verify-managed MCP_BINARY=/absolute/path/to/net-mcp`。
 
 ### 本地候选构建与验收
@@ -188,6 +194,8 @@ net-mcp --version
   }
 }
 ```
+
+个人 Netdisco 客户端使用 `"args": ["--catalog", "netdisco", "--netdisco-config", "/home/noc/netdisco.yml"]`，详见 [个人 stdio 配置](docs/netdisco.md#个人-stdio)。
 
 在支持 stdio 的客户端配置 `"args": ["--catalog", "compact"]` 可启用同一个紧凑目录和检索接口。默认 `--catalog full` 展示完整目录，允许本地查询和人工执行交接。需要在线采集或生成计划时，由启动进程的运维人员在客户端配置中添加 `"args": ["--allow", "collect,plan"]`。可以独立授予 `collect`、`plan`、`verify`。监听任务使用 `collect` 授权。客户端可在工具的 `_meta["gatework.dev/allowed"]` 查看当前授权，调用未获授权的工具会收到 `permission_denied`。
 

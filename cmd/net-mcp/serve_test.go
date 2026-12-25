@@ -34,6 +34,11 @@ func managedFixture(t *testing.T) (string, string) {
 
 func startManagedFixture(t *testing.T, configured bool) (string, string) {
 	t.Helper()
+	return startGatewayFixture(t, configured, "")
+}
+
+func startGatewayFixture(t *testing.T, configured bool, ndURL string) (string, string) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	conf := filepath.Join(home, "conf")
@@ -62,6 +67,16 @@ func startManagedFixture(t *testing.T, configured bool) (string, string) {
 	socket := filepath.Join(dir, "control.sock")
 	config := filepath.Join(home, "policy.yml")
 	policy := fmt.Sprintf("environment: default\nmaintainers: ['%d']\nactors:\n  alice: [{role: viewer, modules: [fabric,bam]}]\n  bob: [{role: admin, modules: [firemon,fabric,wireless,swtele,baseline,netops,bam]}]\n", os.Geteuid())
+	allow := "collect,plan,verify,operator_cli,save,sensitive_read,watch"
+	var extra []string
+	if ndURL != "" {
+		ndFile(t, filepath.Join(conf, "devices.yml"), ndInventory)
+		path := ndFile(t, filepath.Join(conf, "netdisco.yml"), "environment: default\nurl: "+ndURL+"\nread_token: integration-reader-token\n"+ndDiscovery)
+		extra = []string{"--netdisco-config", path}
+		allow += ",discover"
+		policy += fmt.Sprintf("  operator: [{role: admin, modules: [netdisco], permissions: [online_read, sensitive_read, discover]}]\nusers: {'%d': operator}\n", os.Geteuid())
+		policy = strings.ReplaceAll(policy, "netops,bam]", "netops,bam,netdisco]")
+	}
 	if err = os.WriteFile(config, []byte(policy), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +84,8 @@ func startManagedFixture(t *testing.T, configured bool) (string, string) {
 	reader, log := io.Pipe()
 	finished := make(chan error, 1)
 	go func() {
-		err := serve(ctx, "test", []string{"--listen", "127.0.0.1:0", "--socket", socket, "--policy", config, "--allow", "collect,plan,verify,operator_cli,save,sensitive_read,watch"}, io.Discard, log)
+		args := []string{"--listen", "127.0.0.1:0", "--socket", socket, "--policy", config, "--allow", allow}
+		err := serve(ctx, "test", append(args, extra...), io.Discard, log)
 		_ = log.CloseWithError(err)
 		finished <- err
 	}()

@@ -90,7 +90,7 @@ func (m *Managed) SupportsChanges() bool {
 	return available
 }
 
-var promptTool = regexp.MustCompile(`(?:netops|fabric|baseline|firemon|wireless|swtele|bam)_[a-z0-9_-]+`)
+var promptTool = regexp.MustCompile(`(?:netops|fabric|baseline|firemon|wireless|swtele|bam|netdisco)_[a-z0-9_-]+`)
 
 func (m *Managed) view(p *projection) *mcp.Server {
 	visible, available := p.visible, p.available
@@ -210,6 +210,13 @@ func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.Call
 	ctx, progress := observeWork(ctx, req, op, true)
 	nativeStart := time.Now()
 	doc, err := m.invoke(ctx, op, args, visible)
+	// Only link identities returned by the authorized journal. Never trust
+	// an arbitrary change_id from the request when attributing an audit.
+	if err == nil && m.access[op.ID].Scope == "change" {
+		result, _ := doc["result"].(map[string]any)
+		id.changeID, _ = result["change_id"].(string)
+		id.receipt, _ = result["receipt"].(string)
+	}
 	resultStart := time.Now()
 	reply, status := managedResult(ctx, op, args, doc, err, m.registry, func(row map[string]any) bool { return m.projectSuggestion(ctx, id, row) })
 	if status == "interrupted" && err != nil {
