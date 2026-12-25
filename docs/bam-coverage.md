@@ -8,6 +8,7 @@ BAM 的原生目录包含离线查询、实时查询和采集、计划、回读�
 
 | 运维问题 | 工具和判读方法 |
 | --- | --- |
+| 如何给主机分配地址并关联 DNS？ | `bam_host_add` 和 `bam_host_resume` 返回 `requires_operator`，将环境、参数和执行 ID 交给操作者。默认先预览。只有操作者在 BAM CLI 明确选择 `--apply` 后才会修改主机。 |
 | 这个 IP 或 MAC 最近一次登记在哪？ | 向 `bam_ip` 传入 `target`。核对对应记录的观测时间、BAM 服务和配置 ID。有观测且地址列表为空，表示该次查询确认无分配。返回 `not_collected` 表示尚缺登记证据。 |
 | 哪个 DNS 视图包含这条记录？ | 用 `bam_dns_lookup` 查看域名，用 `bam_dns_record_list` 指定已声明的 `view`、`zone` 缩小范围。报告视图和查询条件。部分响应只支持对已返回内容作判断。 |
 | 哪些地址属于 DHCP 池，是否已有保留？ | 用 `bam_dhcp-pool_show` 核对网段，再用 `bam_dhcp_reservation_list` 查看该网段保留记录。地址固化、开池和调整池配置使用相应的人工交接工具。 |
