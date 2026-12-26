@@ -145,10 +145,11 @@ func (o serveOptions) catalogs(version, environment, artifacts string, profile *
 	}
 	modules := map[string]*server.Managed{}
 	limits := server.NewLimits()
+	bounds := serviceLimits()
 	var changes bool
 	for _, mod := range httpModules {
 		m := strings.TrimPrefix(mod.path, "/mcp/")
-		endpoint, err := server.NewManaged(m, version, inventory, o.policy, mod.operations(environment, artifacts), ceiling, store, logger, limits, cancelWithHTTPRequest)
+		endpoint, err := server.NewManaged(m, version, inventory, o.policy, mod.operations(environment, artifacts), ceiling, store, logger, limits, cancelWithHTTPRequest, bounds)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m, err)
 		}
@@ -159,7 +160,7 @@ func (o serveOptions) catalogs(version, environment, artifacts string, profile *
 		return nil, errors.New("net-mcp: this build has no reviewed device executors; use the integrated suite build for managed changes")
 	}
 	if o.netdiscoConfig != "" {
-		endpoint, err := o.netdiscoCatalog(version, inventory, ceiling, store, logger, limits)
+		endpoint, err := o.netdiscoCatalog(version, inventory, ceiling, store, logger, limits, bounds)
 		if err != nil {
 			return nil, err
 		}

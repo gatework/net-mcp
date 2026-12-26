@@ -137,7 +137,7 @@ func (s *Service) deviceRelations() []operator.Operation {
 	d := s.reader.Devices
 	neighbors := input(object{
 		"device": text(45), "scope": object{"type": "string", "enum": []string{"depth", "cloud", "all"}},
-		"hops": boundedInt(1, 8), "vlan": boundedInt(0, 4095), "limit": listLimit(),
+		"hops": boundedInt(1, 8), "vlan": boundedInt(1, 4095), "limit": listLimit(),
 	}, "device")
 	ops := []operator.Operation{
 		deviceRows(s, "ips", "查询清单设备的接口地址和子网。", d.IPs, func(ip netip.Addr, r sdk.DeviceIP) (sdk.DeviceIP, bool) { return r, addr(r.IP) == ip }),
@@ -176,6 +176,9 @@ func (s *Service) neighbors(ctx context.Context, a scope, args object) (object, 
 		return nil, err
 	}
 	opts := sdk.NeighborOptions{Scope: sdk.NeighborScope(value(args, "scope")), Hops: optInt(args, "hops"), VLAN: optInt(args, "vlan")}
+	if _, present := args["vlan"]; present && (opts.VLAN == nil || *opts.VLAN < 1 || *opts.VLAN > 4095) {
+		return nil, operator.ErrArguments
+	}
 	graph, err := s.reader.Devices.Neighbors(ctx, ip, opts)
 	if err != nil {
 		return nil, err

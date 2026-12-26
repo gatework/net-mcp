@@ -16,24 +16,14 @@ import (
 	"github.com/gatework/netops/operator"
 )
 
-type reviewChange = func(context.Context, string) (string, []device.Device, string, error)
-type executeChange = func(context.Context, string, string, string, func(string) error) (string, string, error)
-
-// Older linked providers only support human handoffs. They cannot publish an
-// executable route until their native reviewed-plan and pre-write hooks exist.
-type changeProvider interface {
-	ManagedChange() (reviewChange, executeChange)
-	ManagedRoutes() []operator.Operation
-}
-
 type managedChanges struct {
 	limits       *Limits
 	store        *security.Store
 	policyPath   string
 	ceiling      map[string]bool
 	module       string
-	review       reviewChange
-	execute      executeChange
+	review       operator.ReviewPlanFunc
+	execute      operator.ExecutePlanFunc
 	discovery    Discovery
 	management   Management
 	action       netdiscochange.Action
@@ -47,24 +37,16 @@ func addManagedChanges(ops []operator.Operation, store *security.Store, policyPa
 		return ops
 	}
 	for _, op := range ops {
-		native, ok := any(op).(changeProvider)
-		if !ok {
-			continue
-		}
-		review, execute := native.ManagedChange()
+		review, execute := op.ManagedChange()
 		if review == nil || execute == nil {
-			if unbound, ok := any(op).(interface {
-				ManagedChangeForEnvironment(environment, artifacts string) (reviewChange, executeChange)
-			}); ok {
-				review, execute = unbound.ManagedChangeForEnvironment(store.Environment(), "")
-			}
+			review, execute = op.ManagedChangeForEnvironment(store.Environment(), "")
 		}
 		if review == nil || execute == nil {
 			continue
 		}
 		module, _, _ := strings.Cut(op.ID, ".")
 		m := managedChanges{limits: limits, store: store, policyPath: policyPath, ceiling: ceiling, module: module, review: review, execute: execute}
-		for _, route := range native.ManagedRoutes() {
+		for _, route := range op.ManagedRoutes() {
 			id := route.ID
 			route.Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
 				who, ok := caller(ctx)

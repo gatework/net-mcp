@@ -4,7 +4,7 @@
 
 构建需要 Go 1.27 或更高版本。可选的 [Netdisco 适配器](docs/netdisco.md) 使用 Go SDK（[版本边界和迁移示例](docs/migration.md)） 提供 71 项上游读取、全部默认报表，以及单设备采集、导入、字段更新、条件删除和服务账号令牌审批。服务启动时添加 `--netdisco-config /etc/net-mcp/netdisco.yml` 即可启用 `/mcp/netdisco` 和统一入口中的授权操作。个人 stdio 使用隔离的只读目录。
 
-可用 `resources/list` 发现当前权限可调用的能力目录。参见[按批次查询模型与显式刷新](docs/atomic-evidence.md)。
+可用 `resources/list` 发现当前权限可调用的能力目录。参见[按批次查询、离线重建与显式刷新](docs/atomic-evidence.md)。
 
 ## 从 v0.6 升级
 

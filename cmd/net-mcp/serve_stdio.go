@@ -74,6 +74,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 }
 
 func servePersonal(ctx context.Context, srv *mcp.Server, logger *slog.Logger, ops []operator.Operation) error {
+	limits := serviceLimits()
+	srv.AddReceivingMiddleware(limits)
 	server.LogStdio(ctx, srv, logger, ops)
 	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil {
 		if ctx.Err() != nil {

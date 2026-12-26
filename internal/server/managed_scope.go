@@ -121,11 +121,7 @@ func (m *Managed) scopedReceipt(ctx context.Context, id Identity, op operator.Op
 	}
 	if m.module == "netops" {
 		// The native report can also contain inventory rows excluded from delivery.
-		filter, ok := any(op).(deviceFilter)
-		if !ok {
-			return ctx, "permission_denied"
-		}
-		ctx = filter.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
+		ctx = op.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
 			address, ok := targets[d.ID]
 			return module == m.module && ok && address == d.Mgmt.Unmap()
 		})
@@ -134,16 +130,13 @@ func (m *Managed) scopedReceipt(ctx context.Context, id Identity, op operator.Op
 }
 
 func (m *Managed) withDeviceFilter(ctx context.Context, id Identity, op operator.Operation, permission string) context.Context {
-	if filter, ok := any(op).(deviceFilter); ok {
-		return filter.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
-			var ds []device.Device
-			if d.ID != "" {
-				ds = []device.Device{d}
-			}
-			return id.Policy.Permits(id.Token, m.module, permission, ds) && id.Policy.Permits(id.Token, module, permission, ds)
-		})
-	}
-	return ctx
+	return op.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
+		var ds []device.Device
+		if d.ID != "" {
+			ds = []device.Device{d}
+		}
+		return id.Policy.Permits(id.Token, m.module, permission, ds) && id.Policy.Permits(id.Token, module, permission, ds)
+	})
 }
 
 // These are registered file inputs in the seven provider schemas. A handoff

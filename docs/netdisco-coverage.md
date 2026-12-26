@@ -40,7 +40,7 @@
 | `GET /api/v1/object/device/{ip}/vlans` | `Devices.VLANs` | `device.vlans` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
 | `GET /api/v1/object/device/{ip}/wireless_ports` | `Devices.WirelessPorts` | `device.wireless_ports` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
 | `GET /api/v1/object/vlan/{vlan}/nodes` | `Nodes.InVLAN` | `vlan.nodes` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
-| `GET /api/v1/search/device` | `Devices.Search` | `device.search` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/search/device` | `Devices.All` | `device.search` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
 | `GET /api/v1/search/node` | `Nodes.Search` | `node.locate` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
 | `GET /api/v1/search/node` | `Nodes.Search` | `node.search` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
 | `GET /api/v1/search/port` | `Ports.Search` | `port.search` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |

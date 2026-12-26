@@ -21,7 +21,7 @@ func TestAttributedRelations(t *testing.T) {
 		var data string
 		switch req.URL.Path {
 		case "/api/v1/object/device/192.0.2.10/neighbors":
-			if q.Get("vlan") != "0" || q.Get("hops") != "2" {
+			if q.Get("vlan") != "100" || q.Get("hops") != "2" {
 				t.Error(q)
 			}
 			data = `{"data":{"nodes":[{"ID":"192.0.2.10","INFOSTRING":"private"},{"ID":"192.0.2.11","LABEL":"private"}],"links":[{"FROMID":"192.0.2.10","TOID":"192.0.2.11","INFOSTRING":"private"},{"FROMID":"192.0.2.12","TOID":"192.0.2.10"},{"FROMID":"192.0.2.10","TOID":"192.0.2.10","SPEED":"10G","INFOSTRING":"private"}]}}`
@@ -34,12 +34,12 @@ func TestAttributedRelations(t *testing.T) {
 		case "/api/v1/object/device/192.0.2.10/ports":
 			data = `[{"ip":"192.0.2.11","port":"private"}]`
 		case "/api/v1/object/vlan/100/nodes":
-			data = `[{"switch":"192.0.2.11","mac":"private","vlan":"100"},{"switch":"192.0.2.10","mac":"visible","vlan":"0100","port_remote_ip":"private"}]`
+			data = `[{"switch":"192.0.2.11","mac":"02:00:00:00:00:02","port":"private","vlan":"100"},{"switch":"192.0.2.10","mac":"02:00:00:00:00:01","port":"visible","vlan":"0100","port_remote_ip":"private"}]`
 		case "/api/v1/search/node":
 			if q.Get("archived") != "false" || q.Has("partial") {
 				t.Error(q)
 			}
-			data = `{"macs":[{"ip":"198.51.100.1","mac":"visible","router_ip":"192.0.2.10","vrf":""},{"ip":"198.51.100.1","mac":"private","router_ip":"192.0.2.11","vrf":""}]}`
+			data = `{"macs":[{"ip":"198.51.100.1","mac":"02:00:00:00:00:01","router_ip":"192.0.2.10","vrf":""},{"ip":"198.51.100.1","mac":"02:00:00:00:00:02","router_ip":"192.0.2.11","vrf":""}]}`
 		case "/api/v1/search/device":
 			if !slices.Equal(q["vendor"], []string{"first", "second"}) || q.Get("matchall") != "false" {
 				t.Error(q)
@@ -58,10 +58,10 @@ func TestAttributedRelations(t *testing.T) {
 		in   args
 		want string
 	}{
-		{"device.neighbors", args{"device": ip, "vlan": 0, "hops": 2, "limit": 1}, "10G"},
+		{"device.neighbors", args{"device": ip, "vlan": 100, "hops": 2, "limit": 1}, "10G"},
 		{"port.properties", port, `"raw_speed":100`}, {"port.logs", port, `"action":"down"`},
 		{"vlan.nodes", args{"vlan": 100, "limit": 1}, "visible"},
-		{"node.search", args{"q": "198.51.100.1", "archived": false, "limit": 1}, "visible"},
+		{"node.search", args{"q": "198.51.100.1", "archived": false, "limit": 1}, "02:00:00:00:00:01"},
 		{"device.search", args{"vendors": []any{"first", "second"}, "matchall": false, "limit": 1}, "visible"},
 		{"port.search", args{"q": "100", "limit": 1}, "visible"},
 	} {
@@ -69,7 +69,7 @@ func TestAttributedRelations(t *testing.T) {
 		if tc.name == "device.neighbors" && (!strings.Contains(doc, `"results":["192.0.2.10"]`) || strings.Contains(doc, "192.0.2.11") || strings.Contains(doc, "192.0.2.12")) {
 			t.Errorf("unexpected topology: %s", doc)
 		}
-		if !strings.Contains(doc, tc.want) || strings.Contains(doc, "private") || strings.Contains(doc, `"truncated":true`) {
+		if !strings.Contains(doc, tc.want) || strings.Contains(doc, "private") || strings.Contains(doc, "02:00:00:00:00:02") || strings.Contains(doc, `"truncated":true`) {
 			t.Errorf("%s: %s", tc.name, doc)
 		}
 	}

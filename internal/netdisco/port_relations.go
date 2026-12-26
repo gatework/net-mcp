@@ -110,7 +110,7 @@ type sighting struct {
 }
 
 func inactive(r sdk.Node) bool {
-	return r.Active != nil && !*r.Active
+	return r.Activity() == sdk.ActivityHistorical
 }
 
 func manufacturerName(m *sdk.Manufacturer) *string {

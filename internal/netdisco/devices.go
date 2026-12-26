@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"slices"
 	"strconv"
+	"strings"
 
 	sdk "github.com/gatework/go-netdisco"
 	"github.com/gatework/netops/operator"
@@ -56,19 +57,29 @@ func (s *Service) device(ctx context.Context, a scope, args object) (object, err
 	return observation(describe(d)), nil
 }
 
+func deviceFilterText(length int) object {
+	schema := text(length)
+	schema["pattern"] = `\S`
+	schema["not"] = object{"enum": []string{"0", "false"}}
+	return schema
+}
+
 func deviceSearchInput() object {
-	props := object{"q": nonzeroText(128), "ip": nonzeroText(45), "limit": listLimit(), "matchall": object{"type": "boolean", "default": true}}
+	q := deviceFilterText(128)
+	q["not"] = object{"pattern": `^\s*(0|false)\s*$`}
+	props := object{"q": q, "ip": deviceFilterText(45), "limit": listLimit(), "matchall": object{"type": "boolean", "default": true}}
 	var filters []any
 	for _, key := range []string{"name", "location", "dns", "description", "mac", "model", "vendor", "models", "vendors", "os", "os_ver", "layers"} {
-		props[key] = nonzeroText(128)
+		props[key] = deviceFilterText(128)
 		if slices.Contains([]string{"models", "vendors", "os", "os_ver", "layers"}, key) {
 			item := text(128)
+			item["pattern"] = `\S`
 			if key == "layers" {
 				item["pattern"] = "^0*[1-7]$"
 			}
 			props[key] = object{
 				"type": "array", "items": item, "minItems": 1, "maxItems": 16,
-				"not": object{"const": []string{"0"}},
+				"not": object{"enum": []any{[]string{"0"}, []string{"false"}}},
 			}
 		}
 		filters = append(filters, object{"required": []string{key}})
@@ -91,7 +102,13 @@ func validDeviceFilter(args object, key string) bool {
 	switch key {
 	case "q", "ip", "name", "location", "dns", "description", "model", "vendor":
 		s := value(args, key)
-		return s != "0" && validQuery(s)
+		if !validQuery(s) {
+			return false
+		}
+		if key == "q" {
+			s = strings.TrimSpace(s)
+		}
+		return s != "0" && s != "false"
 	case "mac":
 		raw := value(args, key)
 		var mac net.HardwareAddr
@@ -104,7 +121,7 @@ func validDeviceFilter(args object, key string) bool {
 		return err == nil && len(mac) == 6 && mac.String() != "00:00:00:00:00:00"
 	case "models", "vendors", "os", "os_ver", "layers":
 		values := stringList(args, key)
-		if len(values) == 0 || len(values) == 1 && values[0] == "0" {
+		if len(values) == 0 || len(values) == 1 && (values[0] == "0" || values[0] == "false") {
 			return false
 		}
 		for _, v := range values {
@@ -121,6 +138,15 @@ func validDeviceFilter(args object, key string) bool {
 		return true
 	}
 	return false
+}
+
+// A missing scalar must not add an empty selection to a repeated filter.
+func selections(args object, key string) []string {
+	many := stringList(args, key+"s")
+	if v := value(args, key); v != "" {
+		return slices.Concat([]string{v}, many)
+	}
+	return many
 }
 
 func deviceConditions(args object) (sdk.DeviceSearchOptions, error) {
@@ -147,7 +173,7 @@ func deviceConditions(args object) (sdk.DeviceSearchOptions, error) {
 		return sdk.DeviceSearchOptions{}, operator.ErrArguments
 	}
 	opts := sdk.DeviceSearchOptions{Q: value(args, "q"), Name: value(args, "name"), Location: value(args, "location"), DNS: value(args, "dns"), Description: value(args, "description"),
-		MAC: value(args, "mac"), Models: slices.Concat([]string{value(args, "model")}, stringList(args, "models")), Vendors: slices.Concat([]string{value(args, "vendor")}, stringList(args, "vendors")),
+		MAC: value(args, "mac"), Models: selections(args, "model"), Vendors: selections(args, "vendor"),
 		OS: stringList(args, "os"), OSVersions: stringList(args, "os_ver"), Layers: stringList(args, "layers"), MatchAll: optBool(args, "matchall")}
 	if opts.MatchAll == nil {
 		opts.MatchAll = new(true)
@@ -172,30 +198,22 @@ func (s *Service) search(ctx context.Context, a scope, args object) (object, err
 		opts.IP = target.String()
 	}
 	p := newPage[deviceInfo](args)
-	// Bound sparse scoped searches independently of the visible result count.
-	for i := range maxPages {
-		opts.Page.Offset = i * pageSize
-		rows, err := s.reader.Devices.Search(ctx, opts)
+	// All validates every received page and rejects duplicate canonical
+	// addresses across pages. Stop the iterator at the existing scan budget
+	// even when most rows are outside the caller's authorized inventory.
+	scanned := 0
+	for row, err := range s.reader.Devices.All(ctx, opts) {
 		if err != nil {
 			return nil, err
 		}
-		if len(rows) > pageSize {
-			return nil, operator.ErrResult
-		}
-		for i := range rows {
-			ip := addr(rows[i].IP)
-			if !ip.IsValid() {
-				return nil, operator.ErrResult
-			}
-			if !p.Truncated && a.permits(ip) && (opts.IP == "" || ip.String() == opts.IP) {
-				p.add(describe(rows[i].Device))
-			}
-		}
-		if p.Truncated || len(rows) < pageSize {
+		scanned++
+		ip := addr(row.IP)
+		if a.permits(ip) && (opts.IP == "" || ip.String() == opts.IP) && !p.add(describe(row.Device)) {
 			break
 		}
-		if i+1 == maxPages {
+		if scanned == maxPages*pageSize {
 			p.truncate("scan_budget")
+			break
 		}
 	}
 	if p.Count == 0 {

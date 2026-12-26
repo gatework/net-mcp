@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	inventory = "devices:\n  - {id: sw1, mgmt: 192.0.2.10, site: west, platform: cisco_nxos}\n"
+	inventory = "devices:\n  - {id: sw1, mgmt: 192.0.2.10, site: west, platform: cisco_nxos}\n  - {id: sw2, mgmt: 192.0.2.99, site: west, platform: cisco_nxos}\n"
 	config    = "environment: lab\nurl: https://netdisco.invalid\nread_token: fixture-reader\n"
 )
 
@@ -80,8 +80,8 @@ func TestNodeScopeAndPrivacy(t *testing.T) {
 				{"mac":"02:00:00:00:00:05","ip":"198.51.100.1","router_ip":"192.0.2.10","vrf":""}]}`)
 		case "02:00:00:00:00:04", "02:00:00:00:00:05":
 			_, _ = fmt.Fprintf(w, `{"sightings":[
-			{"mac":%[1]q,"switch":"192.0.2.11","port":"private"},
-			{"mac":%[1]q,"switch":"192.0.2.10","port":"Gi1/0/1","port_is_uplink":true,"port_remote_ip":"192.0.2.11"},
+			{"mac":%[1]q,"switch":"192.0.2.11","port":"private","vlan":"100"},
+			{"mac":%[1]q,"switch":"192.0.2.10","port":"Gi1/0/1","vlan":"100","port_is_uplink":true,"port_remote_ip":"192.0.2.11"},
 			{"mac":%[1]q,"switch":"192.0.2.10","port":"Gi1/0/2","vlan":"0100"}]}`, q.Get("q"))
 		default:
 			t.Errorf("followed unproven association: %v", q)
@@ -103,7 +103,7 @@ func TestResultsAndLimits(t *testing.T) {
 		switch req.URL.Path {
 		case "/api/v1/search/device":
 			row := `{"ip":"192.0.2.10","model":"` + strings.Repeat("x", 32768) + `"}`
-			_, _ = io.WriteString(w, "["+row+","+row+"]")
+			_, _ = io.WriteString(w, "["+row+","+strings.Replace(row, "192.0.2.10", "192.0.2.99", 1)+"]")
 		case "/api/v1/search/node":
 			_, _ = io.WriteString(w, strings.Repeat(" ", (8<<20)+1))
 		case "/api/v1/object/device/192.0.2.10":

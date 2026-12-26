@@ -26,8 +26,7 @@ jobs:
         os: [ubuntu-latest]
         go: ["1.27.x"]
         include:
-          # Temporary Intel fallback for hosted ARM64 capacity shortages.
-          - os: ${{ vars.NET_MCP_CI_MACOS_INTEL == 'true' && 'macos-26-intel' || 'macos-15' }}
+          - os: macos-15
             go: "1.27.x"
     runs-on: ${{ matrix.os }}
     steps:
@@ -42,7 +41,9 @@ jobs:
         run: make check
       - name: Run native macOS tests
         if: runner.os == 'macOS'
-        run: make test
+        run: |
+          test "$(go env GOHOSTARCH)" = arm64
+          make test
       - name: Verify native and MCP operation coverage on loopback fixtures
         if: runner.os == 'Linux' && matrix.go == '1.27.x'
         run: make verify-routes

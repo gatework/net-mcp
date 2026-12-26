@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/gatework/net-mcp/internal/netdisco"
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/server"
@@ -14,7 +16,7 @@ import (
 
 const netdiscoEndpoint = "/mcp/netdisco"
 
-func (o serveOptions) netdiscoCatalog(version, inventory string, ceiling map[string]bool, store *security.Store, logger *slog.Logger, limits *server.Limits) (*server.Managed, error) {
+func (o serveOptions) netdiscoCatalog(version, inventory string, ceiling map[string]bool, store *security.Store, logger *slog.Logger, limits *server.Limits, middleware ...mcp.Middleware) (*server.Managed, error) {
 	data, err := security.ReadPrivateConfig(o.netdiscoConfig)
 	if err != nil {
 		return nil, fmt.Errorf("net-mcp: Netdisco config: %w", err)
@@ -42,7 +44,7 @@ func (o serveOptions) netdiscoCatalog(version, inventory string, ceiling map[str
 	}
 	call, issue := server.NetdiscoManagement(service, store, o.policy, ceiling, limits, digest, check)
 	ops = append(ops, service.ManagementOperations(call)...)
-	catalog, err := server.NewManaged("netdisco", version, inventory, o.policy, ops, ceiling, store, logger, limits, cancelWithHTTPRequest)
+	catalog, err := server.NewManaged("netdisco", version, inventory, o.policy, ops, ceiling, store, logger, limits, append([]mcp.Middleware{cancelWithHTTPRequest}, middleware...)...)
 	if err != nil {
 		return nil, fmt.Errorf("net-mcp: Netdisco catalog: %w", err)
 	}

@@ -38,6 +38,7 @@ var domainNames = map[string][]string{
 var actionTerms = map[string]string{
 	"collections":   "查采集批次 列表 历史批次 固定批次 分页",
 	"members":       "批次成员 设备键 采集失败 观测数量",
+	"reproject":     "离线重建 重新解析 观测投影 固定批次",
 	"model":         "结构化 领域建模 批次模型 离线 观测表",
 	"refresh":       "刷新 只读补采 新批次",
 	"snapshot.list": "配置快照 已导入快照 快照列表 快照清单 最近一次",

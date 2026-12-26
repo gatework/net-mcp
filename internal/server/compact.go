@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -21,19 +20,7 @@ const (
 	runTool    = "netops_operation_run"
 )
 
-//go:embed reviewed_navigation.json
-var reviewedNavigation []byte
-
-func navigationRoutes() []operator.Operation {
-	if p, ok := any(operator.Operation{}).(interface{ NavigationRoutes() []operator.Operation }); ok {
-		return p.NavigationRoutes()
-	}
-	var ops []operator.Operation
-	if err := json.Unmarshal(reviewedNavigation, &ops); err != nil {
-		panic("server: invalid reviewed catalog routes")
-	}
-	return ops
-}
+func navigationRoutes() []operator.Operation { return operator.Operation{}.NavigationRoutes() }
 
 type catalogEntry struct {
 	op         operator.Operation
@@ -79,7 +66,7 @@ func NewCompact(version string, ops []operator.Operation, grants string) (*mcp.S
 		}
 		if op.ID == "netops.describe" {
 			ops[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
-				if scoped, ok := projectCatalog(ctx, op, visible); ok {
+				if scoped, ok := op.ProjectCatalog(ctx, visible); ok {
 					return op.Invoke(scoped, args)
 				}
 				return describeVisible(visible, args)

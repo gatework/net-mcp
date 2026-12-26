@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/gatework/netops/budget"
+	"github.com/gatework/netops/evidence"
 	"github.com/gatework/netops/operator"
 )
 
@@ -98,5 +101,32 @@ func TestManagedValidatesLegacyDescribe(t *testing.T) {
 	m := &Managed{registry: reg}
 	if _, err := m.invoke(t.Context(), op, nil, []operator.Operation{op}); !errors.Is(err, operator.ErrResult) {
 		t.Fatalf("legacy catalog output bypassed result schema: %v", err)
+	}
+}
+
+func TestBudgetOverflowKeepsPublication(t *testing.T) {
+	const id = "wireless-ABCDEFGHIJKLMNOP"
+	op := resultFixture("wireless.refresh", operator.ResultSchema(), nil)
+	op.Effect = "collect"
+	op.Invoke = func(ctx context.Context, _ map[string]any) (map[string]any, error) {
+		evidence.Published(ctx, "wireless", "collection_id", id)
+		return map[string]any{"private": "sensitive-diagnostic"}, nil
+	}
+	reg, err := newCatalogRegistry([]operator.Operation{op})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := budget.New(budget.Limits{Result: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: json.RawMessage("{}")}}
+	reply, err := stdioHandler(reg, op, operator.Grants{"collect": true})(budget.WithContext(t.Context(), b), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := reply.Content[0].(*mcp.TextContent).Text
+	if !reply.IsError || !strings.Contains(got, "limit_exceeded") || !strings.Contains(got, id) || strings.Contains(got, "sensitive-diagnostic") {
+		t.Errorf("unexpected response: %s", got)
 	}
 }

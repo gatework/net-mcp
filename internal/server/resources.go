@@ -32,7 +32,7 @@ func (d directory) add(op operator.Operation, tool, permission string) {
 	props, _ := op.InputSchema["properties"].(map[string]any)
 	item := capability{Operation: op.ID, Tool: tool, Description: op.Description, Effect: op.Effect, Permission: permission,
 		Inputs: append([]string{}, slices.Sorted(maps.Keys(props))...), Required: op.InputSchema["required"]}
-	if action == "model" {
+	if action == "model" || action == "reproject" {
 		table, _ := props["table"].(map[string]any)
 		item.Tables = table["enum"]
 	}
@@ -73,7 +73,7 @@ func annotations(op operator.Operation) *mcp.ToolAnnotations {
 		strings.HasPrefix(op.ID, "netdisco.") && (op.Effect == "collect" || op.Effect == "verify")}
 	_, action, _ := strings.Cut(op.ID, ".")
 	switch action {
-	case "collections", "members", "model":
+	case "collections", "members", "model", "reproject":
 		if op.Effect == "read" {
 			a.OpenWorldHint = new(false)
 		}

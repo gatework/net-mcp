@@ -61,7 +61,7 @@ func (s *Service) candidates(ctx context.Context, a scope, args object) ([]strin
 	for _, m := range rows.MACs {
 		// A NetBIOS name hit is not evidence of an IP-to-MAC mapping.
 		r, ok := m.IP()
-		if !ok || addr(r.IP) != ip || r.Active != nil && !*r.Active {
+		if !ok || addr(r.IP) != ip || r.Activity() == sdk.ActivityHistorical {
 			continue
 		}
 		// A sighting on a visible switch alone does not authorize the
@@ -103,7 +103,7 @@ func (s *Service) locate(ctx context.Context, a scope, args object) (object, err
 			return nil, operator.ErrResult
 		}
 		for _, r := range rows.Sightings {
-			if r.Active != nil && !*r.Active {
+			if r.Activity() == sdk.ActivityHistorical {
 				continue
 			}
 			if macAddress(r.MAC) != mac || !a.permits(addr(r.Switch)) || strings.TrimSpace(r.Port) == "" {
