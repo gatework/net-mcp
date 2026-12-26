@@ -4,6 +4,14 @@
 
 构建需要 Go 1.27 或更高版本。可选的 [Netdisco 适配器](docs/netdisco.md) 使用 Go SDK（[版本边界和迁移示例](docs/migration.md)） 提供 71 项上游读取、全部默认报表，以及单设备采集、导入、字段更新、条件删除和服务账号令牌审批。服务启动时添加 `--netdisco-config /etc/net-mcp/netdisco.yml` 即可启用 `/mcp/netdisco` 和统一入口中的授权操作。个人 stdio 使用隔离的只读目录。
 
+可用 `resources/list` 发现当前权限可调用的能力目录。参见[按批次查询模型与显式刷新](docs/atomic-evidence.md)。
+
+## 从 v0.6 升级
+
+1. 停止发起新变更。保留各工具原版本和私有库，以原回执核实在途操作。新进程使用 [netops v1 私有目录](https://github.com/gatework/netops/blob/v1.1.0/docs/v1.md)，不会自动接管旧审批。
+2. 使用同一版本套件和固定环境创建新批次。刷新须显式提供 `select`，先用小范围清单核对采集结果。保留每个领域的批次 ID，按[证据回放流程](docs/atomic-evidence.md)确认来源和缺口。
+3. 重新列出可用工具、参数和权限。完整 stdio 中标为 `gatework.dev/allowed=false` 的工具无法执行。检查 BAM 参数变更和托管策略，复核服务账号的读取范围。
+
 ## 生产 HTTP 服务
 
 服务绑定一个 Gatework 环境。客户端连接 `/mcp` 即可查询默认的七个模块。各模块的完整目录位于 `/mcp/firemon`、`/mcp/fabric`、`/mcp/wireless`、`/mcp/swtele`、`/mcp/baseline`、`/mcp/bam` 和 `/mcp/netops`。每次请求都验证具名 Bearer Token。用户可发现的工具、提示词和操作说明随 Token 权限变化。
@@ -57,7 +65,7 @@ codex mcp add network --url https://mcp.example.org/mcp --bearer-token-env-var N
 
 ### 统一入口的工具选择
 
-例如，询问某个 IP 的地址登记时，直接调用 `bam_ip`；需要综合本地各模块的历史观测定位终端时，调用 `netops_locate`。统一目录最多展示 14 个常用业务工具，具体数量取决于授权。获准执行设备变更的身份还可看到对应模块的准备与执行工具。
+例如，询问某个 IP 的地址登记时，直接调用 `bam_ip`；需要综合本地各模块的历史观测定位终端时，调用 `netops_locate`。统一目录最多展示 15 个常用业务工具，具体数量取决于授权。获准执行设备变更的身份还可看到对应模块的准备与执行工具。
 
 查询较少使用的功能时，先调用 `netops_operation_search`。例如传入 `{"query":"比较两个交换台账批次"}`，默认返回三个候选。已知操作时，也可以查询 `{"query":"swtele.ledger.diff"}`，核对投影后的 `input_schema`，然后按候选的 `tool` 调用。在同一地址，长尾离线查询使用 `netops_operation_read`；实时查询、采集、计划、回读和人工交接使用 `netops_operation_run`。两者的参数均为 `{"operation":"原生操作 ID","arguments":{...}}`。变更准备与执行须使用具名工具，并遵循下方的本机确认流程。
 
@@ -66,6 +74,8 @@ codex mcp add network --url https://mcp.example.org/mcp --bearer-token-env-var N
 默认开放 `read` 与 `online_read`。例如 `bam_ip_refresh` 查询地址登记，`wireless_health_live` 运行固定的健康检查。只读指设备侧无配置写入，查询可以更新本地观测证据。批量采集、敏感读取、人工交接、意图保存、下发和回退分别受 `collect`、`sensitive_read`、`operator_cli`、`save`、`deploy`、`rollback` 等权限控制。viewer 只允许前两种读取权限；admin 可以执行所授模块内的操作。策略的可选 `permissions` 进一步收窄角色。用户、Token 和服务上限须同时允许操作。设备范围受限时，目录只展示能确定目标的操作；跨来源巡检在统计前检查证据归属。共享工件的文件参数需要覆盖其来源范围的敏感读取授权。
 
 同一个 `scope` 字符串中的不同字段须同时匹配。例如 `scope: ["site=dc1,id=sw1"]` 只允许 dc1 的 sw1。列表中的多个字符串是可选范围，`scope: ["site=dc1", "site=dc2"]` 允许两个站点。Token 的范围再与用户当前授权取交集。历史巡检按采集时的设备归属筛选，设备回读还要核对当前清单。
+
+统一入口的 `netops.describe`、操作检索和能力资源使用同一授权目录。可通过 `netops_operation_read` 传入 `{"operation":"netops.describe","arguments":{"operation":"wireless.model"}}` 核对可见的跨模块契约。分模块入口只描述本模块。HTTP 公开的 `parallel` 范围最多为 1 至 8，`rounds` 上限为 10。更严格的业务限制仍然有效。服务校验输入契约后才分配设备执行额度。缺少必填字段等错误返回 `invalid_arguments`，拒绝记录保留在审计中。
 
 ### 下发与审计
 
@@ -104,7 +114,7 @@ net-mcp audit export --change CHANGE_ID
 
 请求日志以 JSON 写入 stderr。每个环境在私有的 `tools/net-mcp/security.sqlite` 中存储凭据摘要、待确认的审阅内容、执行状态及操作审计。日志仅记录请求 ID、身份、公开 Token ID、操作、处理结果和耗时等元数据。数据库含待审脚本，应与设备备份采用同等级访问控制；备份使用 SQLite 在线备份机制。确认有效期默认 10 分钟，审计保留期默认 180 天，分别用 `--confirmation-ttl` 和 `--audit-retention` 调整。生产客户端使用 HTTP。为个人 stdio 客户端配置独立的系统账号、数据目录和设备凭据。stdio 启动时发现部署凭据或同一数据根目录下有生产安全库会退出。
 
-配置备份、CSV 工单和云观测文件放在所选环境的 `artifacts/` 目录下。默认位置为 `~/.local/share/gatework/environments/<环境>/artifacts/`，同套件一起受 `GATEWORK_DATA_HOME` 控制。向工具传入相对于该目录的引用，例如 `backups/edge.conf` 或 `tickets.csv`。导出返回新工件的相对路径，复核整单时保留同目录的设备方案。
+配置备份、CSV 工单和云观测文件放在所选环境的 `artifacts/` 目录下。默认位置为 `~/.local/share/gatework/v1/environments/<环境>/artifacts/`，同套件一起受 `GATEWORK_DATA_HOME` 控制。向工具传入相对于该目录的引用，例如 `backups/edge.conf` 或 `tickets.csv`。导出返回新工件的相对路径，复核整单时保留同目录的设备方案。
 
 | 运维问题 | 工具 |
 |---|---|
@@ -120,6 +130,7 @@ net-mcp audit export --change CHANGE_ID
 | “仅设计封禁这个终端，并说明如何恢复” | `wireless_change_plan`、`wireless_change_show` 给出处置步骤、依赖和逆向命令。人工执行后用 `wireless_change_verify` 按执行 ID 回读 |
 | “用最新交换台账定位终端，追踪到核心” | `swtele_ledger_list` 选取已发布批次，`swtele_locate` 定位接入口，`swtele_path_access` 逐段核对 |
 | “两个批次之间哪些接口变了” | `swtele_ledger_diff` 比较旧、新批次，同时返回无法比较的项目 |
+| “查这台终端的接入和认证是否一致” | 用 `netops_diagnose` 传 `target`，指定 `to` 可延伸到转发路径。按 `steps`、`gaps` 和 `evidence` 报告结论，复查时用 `collection` 数组传入 `模块=批次ID`。 |
 | “离线定位这个 IP，并查看所在环境的巡检证据” | 用 `netops_locate` 查环境库中的登记和设备观测，用 `netops_check` 查检查结果。复核某次采集时传入其 `collection` |
 | “按最新配置检查设备的 Telnet 和 SNMP，并指出缺证” | `baseline_snapshot_list`、`baseline_snapshot_show` 比较同范围成员时间，再用 `baseline_check` 查规则和证据行 |
 | “上次发现的时区问题解决了吗” | 用 `baseline_report_export` 保留原生 JSON，向 `baseline_recheck` 传原报告和新快照，逐项查看复验状态 |
@@ -135,7 +146,7 @@ SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、�
 
 Baseline 的五组中文提示词覆盖证据选择、日常巡检、偏离定位、策略试算和整改复验。正式巡检使用环境策略，候选策略 YAML 通过 `baseline_check_trial` 离线试算。生成整改计划需要 `plan`，`baseline_change_apply` 返回附确认摘要的人工 CLI 命令。
 
-BAM 默认读取所选环境的登记和查询快照。服务进程通过 `BAM_CONFIG` 或默认的 `bam.yml` 选择 BAM 服务与配置 ID，已登记的只读刷新使用 `online_read`。受管对象变更按上表进入确认流程，其他写操作提供人工 CLI 入口。查询示例和证据字段见 [BAM 接入与验收](docs/bam-coverage.md)。
+BAM 查询工具读取所选环境的登记和公开快照。HTTP 刷新使用 `online_read`，聚合 stdio 刷新使用 `collect`。默认环境读取 `~/.gatework/bam.yml`，其他环境读取 `~/.gatework/environments/<环境名>/bam.yml`。用 `BAM_CONFIG` 为非默认环境指定文件时，须在文件中声明同名环境。受管对象变更按上表进入确认流程，其他写操作提供人工 CLI 入口。查询示例和证据字段见 [BAM 接入与验收](docs/bam-coverage.md)。
 
 ### 验证发布版本
 
@@ -151,9 +162,9 @@ BAM 默认读取所选环境的登记和查询快照。服务进程通过 `BAM_C
 
 `/mcp/netops` 使用服务绑定的环境。`netops_describe` 默认展示 25 条摘要，可按 `module`、`task` 和 `offset` 翻页；`operation` 查询单项完整契约，`full: true` 兼容完整 v1 目录。定位和巡检缺少记录时，`issues` 给出原因。在已注册的 lab 上运行 `python3 scripts/verify-netops.py`，可将真实 Codex 调用与同次构建的 CLI 查询结果逐项对照。
 
-已有本地 `go.work` 时，`make build` 和 `make check` 使用该工作区。检查 `go.mod` 锁定的发布版本可运行 `make GOWORK=off check`。
+构建和检查默认关闭工作区。联调未发布源码时用 `make build-local` 或 `make check-local`，也可显式指定 `make GOWORK=/absolute/path/go.work build`。
 
-在同一父目录下开发 Gatework 套件时，运行下列命令即可从当前源码构建服务和用于比对的 CLI。构建只在临时模块文件中引用相邻仓库，输出位于本仓库的 `bin/`。
+在同一父目录下开发 Gatework 套件时，运行下列命令即可从当前源码构建服务和用于比对的 CLI。构建只在临时模块文件中引用相邻仓库，输出位于本仓库的 `bin/`。本地套件需包含 `netparse`。没有相邻的 `bam` 或 `go-netdisco` 源码时使用当前模块声明的版本。
 
 ```sh
 make build-local
@@ -197,6 +208,10 @@ net-mcp --version
 
 个人 Netdisco 客户端使用 `"args": ["--catalog", "netdisco", "--netdisco-config", "/home/noc/netdisco.yml"]`，详见 [个人 stdio 配置](docs/netdisco.md#个人-stdio)。
 
+在个人 stdio 客户端的启动环境中设置 `GATEWORK_LOG_LEVEL=info`，可将每次工具调用的 JSON 诊断写入 stderr。默认值为空，显式设置 `off` 也关闭这些诊断。`debug` 增加开始记录，`warn` 保留部分结果、未确认结果和错误，`error` 仅记录错误。日志使用本地生成的请求 ID、目录中的模块与操作名、执行阶段、结果状态和毫秒耗时。未知工具统一记为 `unknown`。参数、查询结果及底层错误文本不写入日志。stdout 只传输 MCP 消息。HTTP 服务的日志与持久审计独立于这个选项。
+
+完整目录与紧凑目录都会过滤不可调用的后续操作，包括嵌套在 `evidence` 中的建议。缺少 `collect` 授权时，客户端仍能看到离线证据缺口。授予该权限后，符合目标契约的补采建议才会出现。收到无法识别的操作状态时，服务返回 `invalid_result`。
+
 在支持 stdio 的客户端配置 `"args": ["--catalog", "compact"]` 可启用同一个紧凑目录和检索接口。默认 `--catalog full` 展示完整目录，允许本地查询和人工执行交接。需要在线采集或生成计划时，由启动进程的运维人员在客户端配置中添加 `"args": ["--allow", "collect,plan"]`。可以独立授予 `collect`、`plan`、`verify`。监听任务使用 `collect` 授权。客户端可在工具的 `_meta["gatework.dev/allowed"]` 查看当前授权，调用未获授权的工具会收到 `permission_denied`。
 
 通过 `netops_describe` 查看某个操作的契约。定位与巡检可传 `limit` 和 `offset`，响应的 `pagination.next_offset` 指向下一页。监听任务可通过 `netops_watch_status` 查询、`netops_watch_cancel` 取消。
@@ -206,3 +221,7 @@ net-mcp --version
 `net-mcp --version` 查看构建版本。普通启动在标准输入输出上传输 MCP 消息，客户端关闭连接即可结束进程。
 
 `wireless_watch` 和 `swtele_watch` 返回本地任务 ID。用 `netops_watch_status` 查看状态、完成轮数和最近一轮的结果。`netops_watch_cancel` 停止指定任务。任务属于当前 stdio 连接，客户端断开时服务器取消并等待任务结束。已结束任务保留最近 128 条状态。
+
+### 诊断权限
+
+`netops.diagnose` 是离线读操作。托管目录只向具备 netops、wireless、swtele、fabric、baseline 全环境读权限的身份显示。选择器用于缩小本次查询范围，不能提高权限。系统拒绝对该工具传 `collect`。需要新证据时，按返回的 `next_actions` 分别申请并调用已授权的采集操作，再按返回的批次 ID 复查。旧批次、原始设备文本和认证账号不会通过诊断结果自动导出。

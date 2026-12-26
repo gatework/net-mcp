@@ -62,7 +62,7 @@ def seed_fixture(root, fixture):
     (profiles / "devices.yml").write_text("devices:\n"
         "  - {id: LAB-EDGE, name: LAB-EDGE, site: campus, platform: cisco_nxos, mgmt: 127.0.0.1}\n"
         "  - {id: AC, site: campus, platform: h3c_wireless, mgmt: 127.0.0.2}\n")
-    subprocess.run([fixture, "routing", root / "data"], check=True, cwd=root)
+    subprocess.run([fixture, "routing", root / "data/v1"], check=True, cwd=root)
 
 
 def new_environment(root):
@@ -158,6 +158,14 @@ def routing_regressions(client, audit, batches):
         matches = client.call("netops_operation_search", {"query": query})["matches"]
         require(matches and matches[0]["operation"] == operation and matches[0]["tool"] == "netops_operation_read",
                 f"expected {operation} first for {query}: {[r['operation'] for r in matches]}")
+    # Additional scenarios are separate from the frozen retrieval scores.
+    for source in ("swtele", "wireless", "fabric", "baseline"):
+        for query, action in (("离线查询历史采集批次", "collections"), ("批次成员 设备键", "members"),
+                              ("只看历史 结构化观测表", "model")):
+            rows = client.call("netops_operation_search", {"query": source + " " + query, "limit": 5})["matches"]
+            require(source + "." + action in {r["operation"] for r in rows}, f"missing {source}.{action}")
+            if action != "members":
+                require(all(r["effect"] == "read" for r in rows), "offline query proposed a non-read action")
     def read(operation, **args):
         return client.call("netops_operation_read", {"operation": operation, "arguments": args})
     require(len(batches) == 2 and batches[0] != batches[1], "expected distinct historical and current ledgers")
@@ -179,14 +187,14 @@ def routing_regressions(client, audit, batches):
     checks = started.pop("netops.check", 0)
     require(checks in (1, 2) and started == {"swtele.errors": 2, "swtele.optics": 2, "baseline.coverage": 1,
                         "wireless.conflicts": 1}, "unexpected native admissions: " + str(started))
-    return {"pinned_batches": len(batches), "specialized_queries": 4, "valid_and_invalid_selectors": True}
+    return {"pinned_batches": len(batches), "specialized_queries": 4, "evidence_queries": 12, "valid_and_invalid_selectors": True}
 
 
 def offline(args, seed, tmp, cases):
     stdio = tmp / "stdio"
     shutil.copytree(seed, stdio)
     result = {"stdio": compact_stdio(args.net_mcp, stdio), "cases": []}
-    batches = json.loads(subprocess.check_output([args.fixture, "routing-ledger", seed / "data"]))
+    batches = json.loads(subprocess.check_output([args.fixture, "routing-ledger", seed / "data/v1"]))
     with service(args.net_mcp, seed, tmp / "http", [{"id": "regression"}]) as (base, issue, audit):
         token = issue("catalog")
         client = MCP(base, token)
@@ -365,12 +373,15 @@ def answer_check(case, answer, clarified):
 
 
 def domain_state(root):
-    # macOS SQLite may need to create WAL sidecars on the first read of a copied fixture.
-    uri = (root / "data/lab.sqlite").as_uri() + "?mode=rw"
-    with contextlib.closing(sqlite3.connect(uri, uri=True)) as db:
-        db.execute("PRAGMA query_only=ON")
+    # Some SQLite builds cannot open a closed WAL-mode database read-only
+    # without creating its shared-memory index. Only the quiescent fixture
+    # without a journal can be treated as immutable. Never ignore a live WAL.
+    path = root / "data/v1/lab.sqlite"
+    journaled = any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-journal"))
+    mode = "mode=ro" if journaled else "mode=ro&immutable=1"
+    with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?" + mode, uri=True)) as db:
         business = hashlib.sha256("\n".join(db.iterdump()).encode()).hexdigest()
-    evidence = root / "data/environments/lab"
+    evidence = root / "data/v1/environments/lab"
     return business, fingerprint(root / "config"), fingerprint(evidence, [evidence / "tools/net-mcp"])
 
 

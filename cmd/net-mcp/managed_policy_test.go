@@ -14,7 +14,7 @@ func TestLivePolicyReloadInvalidatesCatalog(t *testing.T) {
 	token := fixtureToken(t, socket, "bob")
 	uri := base + bamEndpoint
 	client := testSession(t, uri, token.Secret)
-	const privileged = "bam_deploy_submit"
+	const privileged = "bam_deploy"
 	if !slices.Contains(sessionNames(t, client), privileged) {
 		t.Fatal("fixture administrator has no deployment handoff")
 	}

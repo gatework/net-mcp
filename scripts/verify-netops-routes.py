@@ -45,7 +45,7 @@ def handoffs(client, tools):
 
 def exercise(args, directory):
     env = tele["setup"](directory, ("127.0.0.1",))
-    data = Path(env["GATEWORK_DATA_HOME"])
+    data = Path(env["GATEWORK_DATA_HOME"]) / "v1"
     subprocess.run([args.fixture, "evidence", data], check=True)
     now = datetime.now(timezone.utc).isoformat()
     captures = tele["captures"](directory, "after", ("127.0.0.1",), now)
@@ -91,6 +91,8 @@ def exercise(args, directory):
             for key, cli_args, fields in [
                 ("locate", ["locate", SOURCE], {"target": SOURCE}),
                 ("check", ["check", "--select", "site=campus"], {"select": ["site=campus"]}),
+                ("diagnose", ["diagnose", SOURCE, "--collection", "swtele=swtele-fixture"],
+                 {"target": SOURCE, "collection": ["swtele=swtele-fixture"]}),
                 ("path", ["path", SOURCE, DEST, "--collection", "swtele=swtele-fixture"],
                  {"source": SOURCE, "destination": DEST, "collection": ["swtele=swtele-fixture"]}),
             ]:
@@ -101,6 +103,9 @@ def exercise(args, directory):
                 require(actual["evidence"], key + ": lost stored evidence")
                 if key == "check":
                     require(any(r.get("rule") == "fixture.crc" for r in actual["result"]) and actual["issues"], "check lost its finding or missing controller coverage")
+                if key == "diagnose":
+                    require([r["collection_id"] for r in actual["result"]["collections"]] == ["swtele-fixture"]
+                            and not actual["next_actions"], "diagnosis left the pinned batch")
                 if key == "path":
                     require("swtele-fixture" in [r["collection_id"] for r in actual["result"]["collections"]],
                             "path ignored fixed collection")
@@ -134,7 +139,7 @@ def exercise(args, directory):
             doc = client.call("netops_change_verify", {"reference": attempt})
             require(doc["result"]["state"] == "incomplete" and doc["result"]["attempt"] == attempt,
                     "uncertain execution was declared completed")
-            print(f"NetOps CLI/HTTP agree on pinned path and mixed check, reviewed topology plan {plan['digest']}", flush=True)
+            print(f"NetOps CLI/MCP agree on pinned diagnosis, path and mixed check, reviewed topology plan {plan['digest']}", flush=True)
 
 
 def main():

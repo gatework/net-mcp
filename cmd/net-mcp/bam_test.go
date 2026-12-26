@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/gatework/net-mcp/internal/server"
 	"github.com/gatework/netops-cli/suite"
 	"github.com/gatework/netops/operator"
 )
@@ -14,11 +17,17 @@ import (
 // and the bound HTTP catalog. Neither path may discard the view or cross scopes.
 func TestStdioBAMRefreshKeepsDeclaredScope(t *testing.T) {
 	root := t.TempDir()
-	config := filepath.Join(root, "bam.yml")
-	if err := os.WriteFile(config, []byte("bam: {url: https://bam.example.test, configuration_id: 1}\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, env := range []string{"regional", "lab"} {
+		dir := filepath.Join(root, "environments", env)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		config := "environment: " + env + "\nbam: {url: https://" + env + ".example.test, configuration_id: 1}\n"
+		if err := os.WriteFile(filepath.Join(dir, "bam.yml"), []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	t.Setenv("BAM_CONFIG", config)
+	t.Setenv("BAM_CONFIG", "")
 	t.Setenv("GATEWORK_DATA_HOME", root)
 	t.Setenv("GATEWORK_CONFIG_HOME", root)
 	t.Setenv("GATEWORK_ENVIRONMENT", "regional")
@@ -71,5 +80,28 @@ func TestStdioBAMRefreshKeepsDeclaredScope(t *testing.T) {
 				t.Fatalf("refresh lost query scope: %+v", doc)
 			}
 		})
+	}
+}
+
+// HTTP uses the native declarations. The routing audit reads the manifest
+// independently, so check both directions even when ManagedAccess is present.
+func TestBAMReviewedAccess(t *testing.T) {
+	t.Parallel()
+	rules := reviewedAccessRules(t)
+	for _, op := range bamOperations("lab", "artifacts") {
+		permission, scope := op.ManagedAccess()
+		want := []string{server.AccessFingerprint(op), permission, scope}
+		if permission == "" || scope == "" || !slices.Equal(rules[op.ID], want) {
+			t.Errorf("reviewed %s = %v, native declaration = %v", op.ID, rules[op.ID], want)
+		}
+		if slices.Contains(op.Route, "--offline") != (permission == "read") {
+			t.Errorf("%s has unexpected read mode for %s: %v", op.ID, permission, op.Route)
+		}
+		delete(rules, op.ID)
+	}
+	for id := range rules {
+		if strings.HasPrefix(id, "bam.") {
+			t.Errorf("reviewed access for withdrawn operation %s", id)
+		}
 	}
 }

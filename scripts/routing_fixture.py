@@ -22,18 +22,19 @@ def enrich(root, scratch):
         module = scratch / name
         config, binary = module / "conf", bins / name
         if name == "bam":
-            with suite["bam_api"]() as api:
-                suite["lab"](module, api.server_address[1])
+            with suite["bam_api"](module) as (api, cert):
+                suite["lab"](module, api.server_port, cert)
                 env = isolated(root, module)
                 env["BAM_BEARER_TOKEN"] = "fixture-token"
                 for command in (["ip", suite["IP"]], ["dns", "zone", "list", "--view", "10"]):
-                    doc = suite["native"](binary, env, *command, "--live")
+                    doc = suite["native"](binary, env, *command)
                     if doc["status"] != "ok" or not doc["result"]:
                         raise RuntimeError("BAM fixture returned no data for " + command[0])
                 if not api.calls or any(method != "GET" for method, _ in api.calls):
                     raise RuntimeError("unexpected BAM fixture requests")
             # BAM retains endpoint identity as part of its evidence namespace;
             # keep the loopback URL after closing the fixture listener.
+            shutil.copytree(config / "environments/lab", root / "config/environments/lab", dirs_exist_ok=True)
         elif name == "swtele":
             hosts = ("127.0.0.1", "127.0.0.3")
             suite["setup"](module, hosts)
@@ -42,7 +43,7 @@ def enrich(root, scratch):
                 snapshot = cli(binary, isolated(root, module), "cache", "import", capture)["snapshot"]
                 cli(binary, isolated(root, module), "ledger", "build", "--snapshot", snapshot)
         else:
-            artifacts = module / "data/environments/lab/artifacts"
+            artifacts = module / "data/v1/environments/lab/artifacts"
             if name == "firemon":
                 suite["prepare"](module)
                 source_path = artifacts / "backups"

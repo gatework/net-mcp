@@ -45,7 +45,7 @@ func nativeName(id string) string { return strings.ReplaceAll(id, ".", "_") }
 
 func (e catalogEntry) direct() bool {
 	switch e.op.ID {
-	case "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
+	case "netops.diagnose", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
 		"wireless.find", "wireless.auth", "fabric.locate", "swtele.ledger.list",
 		"swtele.locate", "swtele.route", "baseline.check", "firemon.search", "bam.ip", "bam.dns.lookup":
 		return true
@@ -121,9 +121,11 @@ func compactServer(version string, entries []catalogEntry, audit catalogAudit) *
 	advertised[searchTool] = true
 	instructions := "已列出的工具与问题直接匹配时可立即调用。专项目标应选择对应的专用操作。指引中的点分名称是原生操作 ID。其他操作先用 netops_operation_search 查中文意图或完整 ID，按返回的 tool 和参数调用。默认查已有证据；缺证时报告范围。仅在用户明确要求实时查询或操作时执行相应工具。设备筛选写作 select=[\"site=campus\"]。定位结果应注明设备及接口。来源、对象或两端不明确且影响选择时只问一个必要问题。复查时沿用同一 snapshot、batch、collection 或 receipt。"
 	srv := mcp.NewServer(&mcp.Implementation{Name: "net-mcp", Version: version}, &mcp.ServerOptions{
-		Instructions: instructions + index.guide(routingGuidance(available)), Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		Instructions: instructions + index.guide(routingGuidance(available)), Capabilities: serverCapabilities(),
 	})
+	dir := directory{}
 	for _, e := range entries {
+		dir.add(e.op, e.entrypoint(), e.permission)
 		if e.direct() {
 			tool := toolDefinition(e.op, true)
 			tool.Description += index.directHint(e.op.ID)
@@ -133,6 +135,7 @@ func compactServer(version string, entries []catalogEntry, audit catalogAudit) *
 			srv.AddTool(tool, index.handler(e))
 		}
 	}
+	dir.register(srv)
 	for _, op := range navigationRoutes() {
 		name := nativeName(op.ID)
 		if !advertised[name] {
@@ -231,7 +234,7 @@ func (idx *operationIndex) dispatch(name string, audit catalogAudit) mcp.ToolHan
 
 func decodeControl(raw json.RawMessage, dst any, keys ...string) bool {
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+	if !raw.IsValid() || json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return false
 	}
 	for k, v := range fields {

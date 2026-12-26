@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import time
 
+import replay_checks
 import stdio_client
 from urllib.parse import urlsplit
 
@@ -32,7 +33,7 @@ STAMP = "2026-11-13T07:47:00Z"
 
 
 def artifact_dir(directory):
-    return directory / "data/environments/lab/artifacts"
+    return directory / "data/v1/environments/lab/artifacts"
 
 
 def env_for(directory):
@@ -168,7 +169,7 @@ def catalog(client, binary):
     actions |= {"lookup", "change_plan", "change_show", "change_apply", "change_verify"}
     variants = {"collect_preview", "cache_import_preview", "settings_import_preview", "health_collect"}
     variants |= {name + "_live" for name, _, _, _ in read_cases()}
-    expected = {"wireless_" + name for name in actions | variants}
+    expected = {"wireless_" + name for name in actions | variants | replay_checks.ACTIONS}
     actual = client.tools()
     require(actual == expected, f"catalog mismatch {sorted(actual ^ expected)}")
     prompts = client.send("prompts/list", {})["prompts"]
@@ -404,6 +405,18 @@ def verify_live(net_mcp, binary, fixture, directory, source):
         cached_reads = commands(directory)
         reused = call(client, "collect", {"dimension": ["clients"], "max-age": "10m"})
         require(reused["status"] == "ok" and cached_reads == commands(directory), "fresh evidence was recollected")
+        row = replay_checks.verify_replay(client, "wireless", "ac1", "clients", lambda: commands(directory),
+                                          "display wlan client verbose")
+        require(row["ipv4"] == IP and row["ap_id"] == 3 and "username" not in row,
+                "unexpected client model or exposed username")
+        before = commands(directory)
+        events = client.call("wireless_timeline", {"target": MAC, "since": "1h"})["result"]["events"]
+        latest, = [e for e in events if e["kind"] == "association" and e["observed_at"] == row["observed_at"]]
+        require(latest["controller"] == "ac1" and latest["address"] == IP, "timeline lost the refreshed station")
+        trend = client.call("wireless_trend", {"group-by": "site", "since": "1h"})["result"]
+        require(trend["group_by"] == "site" and latest["collection_id"] in trend["current"]["collections"] and
+                trend["current"]["client_samples"] >= 2 and commands(directory) == before,
+                "trend lacks both fresh client samples or contacted the controller")
 
         stdio_smoke(net_mcp, directory, env)
         for name, _, target, options in read_cases():

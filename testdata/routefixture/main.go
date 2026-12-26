@@ -31,6 +31,7 @@ func main() {
 		a, err = journal.StartAttempt(ctx, os.Args[2], os.Args[3])
 		if err == nil {
 			fmt.Println(a.ID)
+			err = a.Close()
 		}
 	default:
 		err = fmt.Errorf("usage: routefixture evidence ROOT | routing ROOT | routing-ledger ROOT | attempt ROOT PLAN")

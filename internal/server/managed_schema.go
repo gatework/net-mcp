@@ -101,3 +101,33 @@ func availableInputs(node map[string]any, hidden []string) bool {
 		return true
 	}
 }
+
+// Register the same bounds for native validation, discovery and execution.
+// Never widen a provider's stricter constraint or mutate its personal catalog.
+func managedInputSchema(schema map[string]any) map[string]any {
+	props, _ := schema["properties"].(map[string]any)
+	if props["rounds"] == nil && props["parallel"] == nil {
+		return schema
+	}
+	out := maps.Clone(schema)
+	props = maps.Clone(props)
+	out["properties"] = props
+	for key, upper := range map[string]int{"parallel": maxParallel, "rounds": maxRounds} {
+		field, ok := props[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		field = maps.Clone(field)
+		props[key] = field
+		if n, ok := wireNumber(field["maximum"]); !ok || n > float64(upper) {
+			field["maximum"] = upper
+		}
+		if n, ok := wireNumber(field["minimum"]); key == "parallel" && (!ok || n < 1) {
+			field["minimum"] = 1
+		}
+		if n, ok := wireNumber(field["default"]); ok && (n > float64(upper) || key == "parallel" && n < 1) {
+			delete(field, "default")
+		}
+	}
+	return out
+}

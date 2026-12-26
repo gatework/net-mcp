@@ -53,3 +53,34 @@ func TestProjectionLookupPrecedesRegistrationAndSeparatesAuthority(t *testing.T)
 		t.Fatal("expired token reused catalog")
 	}
 }
+
+func TestDiagnosticSourcePermissions(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "policy.yml")
+	contents := `environment: lab
+actors:
+  complete: [{role: admin, modules: [netops, swtele, wireless, fabric, baseline]}]
+  limited: [{role: admin, modules: [netops, swtele, wireless, fabric, baseline], scope: [site=hq]}]
+  path: [{role: admin, modules: [netops, swtele, wireless, fabric]}]
+  partial: [{role: admin, modules: [netops, swtele, wireless, baseline]}]
+`
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := security.LoadPolicy(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := operator.Operation{ID: "netops.diagnose", Effect: "read"}
+	m := Managed{module: "netops", access: map[string]access{op.ID: {Permission: "read", Scope: "diagnostic_sources"}}, ceiling: map[string]bool{"read": true}}
+	for _, actor := range []string{"complete", "limited", "path", "partial"} {
+		who := Identity{Policy: p, Token: security.Token{Actor: actor, Environment: "lab", ExpiresAt: time.Now().Add(time.Hour)}}
+		if m.visible(who, op) != (actor == "complete") {
+			t.Errorf("wrong coverage for %s", actor)
+		}
+		who.Token.Limits.Scope = []string{"id=ac1"}
+		if m.visible(who, op) {
+			t.Errorf("scoped token for %s saw unrestricted diagnosis", actor)
+		}
+	}
+}

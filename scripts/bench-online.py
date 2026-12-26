@@ -100,7 +100,7 @@ def cancel_and_reuse(client, log):
         refs = [e["collection_id"] for e in events if e["kind"] == "collection_committed"]
         require(refs and any(e["kind"] == "batch" and e["completed"] == e["total"] == 1 for e in events),
                 "missing native controller progress or durable collection reference")
-        database = log.parent / "data/lab.sqlite"
+        database = log.parent / "data/v1/lab.sqlite"
         with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
             saved = db.execute("SELECT module FROM v1_collections WHERE collection_id=?", (refs[-1],)).fetchone()
         require(saved == ("wireless",), "progress referred to a missing collection")

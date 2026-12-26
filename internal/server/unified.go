@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/net-mcp/internal/security"
+	"github.com/gatework/netops/operator"
 )
 
 type auditRoute struct {
@@ -110,17 +111,17 @@ func (u *Unified) reserve(key security.CatalogAccess) (*unifiedView, bool) {
 }
 
 func (u *Unified) build(key security.CatalogAccess) *mcp.Server {
-	available := map[string]bool{}
+	var visible []operator.Operation
 	var entries []catalogEntry
 	for _, m := range u.modules {
 		p := m.projectAccess(key)
 		if p == nil {
 			continue
 		}
-		maps.Copy(available, p.available)
+		visible = append(visible, p.visible...)
 		for _, op := range p.visible {
 			entries = append(entries, catalogEntry{op: op, permission: m.access[op.ID].Permission, call: func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				return m.call(ctx, op, req, p.visible, available)
+				return m.call(ctx, op, req, visible)
 			}})
 		}
 	}

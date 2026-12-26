@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/gatework/netops-cli/suite"
 	"github.com/gatework/netops/bootstrap"
 	ncli "github.com/gatework/netops/cli"
+	"github.com/gatework/netops/operator"
 )
 
 func run(ctx context.Context, args []string, out io.Writer) error {
@@ -39,7 +41,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		_, err := fmt.Fprintln(out, "net-mcp serve --policy FILE     启动具名授权的 HTTP 服务\nnet-mcp token|audit|change --help 查看本机管理命令\nnet-mcp --catalog netdisco --netdisco-config FILE\nnet-mcp [--catalog full|compact] [--allow collect,plan,verify] [--version]\n通过标准输入和输出为本地 MCP 客户端提供 Gatework 运维工具。缺省允许本地查询和人工执行交接。collect 授权同时允许启动监听任务。")
 		return err
 	} else if err != nil {
-		return err
+		return errors.New("net-mcp: 启动参数无效，请用 --help 查看启动方式")
 	}
 	if flags.NArg() != 0 || (*catalog != "compact" && *catalog != "full" && *catalog != "netdisco") || (*catalog == "netdisco") != (*ndConfig != "") || *ndConfig != "" && *allow != "" {
 		return errors.New("net-mcp: 请用 --help 查看启动方式")
@@ -51,8 +53,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err := checkStdioEnvironment(); err != nil {
 		return err
 	}
+	logger, err := bootstrap.OperationLogger(os.Stderr, os.Getenv("GATEWORK_LOG_LEVEL"))
+	if err != nil {
+		return errors.New("net-mcp: GATEWORK_LOG_LEVEL 仅允许 off、debug、info、warn 或 error")
+	}
 	if *ndConfig != "" {
-		return personalNetdisco(ctx, version, *ndConfig)
+		return personalNetdisco(ctx, version, *ndConfig, logger)
 	}
 	ops, closeSession := suite.Session()
 	defer closeSession()
@@ -60,12 +66,20 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if *catalog == "compact" {
 		build = server.NewCompact
 	}
-	srv, err := build(version, scopeNetopsCatalog(ops), *allow)
+	srv, err := build(version, ops, *allow)
 	if err != nil {
-		return err
+		return errors.New("net-mcp: 无法初始化操作目录，请检查 --allow 授权和操作声明")
 	}
+	return servePersonal(ctx, srv, logger, ops)
+}
+
+func servePersonal(ctx context.Context, srv *mcp.Server, logger *slog.Logger, ops []operator.Operation) error {
+	server.LogStdio(ctx, srv, logger, ops)
 	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil {
-		return fmt.Errorf("net-mcp: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("net-mcp: stdio transport failed")
 	}
 	return nil
 }
@@ -86,7 +100,7 @@ func checkStdioEnvironment() error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("net-mcp: check stdio data root: %w", err)
+		return errors.New("net-mcp: cannot check stdio data root")
 	}
 	for _, entry := range entries {
 		dir := layout.ToolDir(entry.Name())

@@ -8,6 +8,7 @@ from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import runpy
+import ssl
 import subprocess
 import tempfile
 from threading import Thread
@@ -53,6 +54,9 @@ class BamAPI(BaseHTTPRequestHandler):
             body = {"id": int(path.rsplit("/", 1)[1]), "type": "View", "configuration": {"id": 1}}
         elif path in ("/api/v2/views/10/zones", "/api/v2/views/11/zones"):
             view = int(path.split("/")[-2])
+            if view == self.server.fail_view:
+                self.send_error(503)
+                return
             body = page({"id": 100 + view, "name": f"view{view}.test", "type": "Zone",
                          "absoluteName": f"view{view}.test", "view": {"id": view}})
         else:
@@ -67,28 +71,46 @@ class BamAPI(BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def bam_api():
-    with ThreadingHTTPServer(("127.0.0.1", 0), BamAPI) as api:
-        api.calls = []
+def https_fixture(directory, handler):
+    directory.mkdir(parents=True, exist_ok=True)
+    key, cert = directory / "key.pem", directory / "cert.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-keyout", key, "-out", cert], check=True, capture_output=True)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as api:
+        api.socket = tls.wrap_socket(api.socket, server_side=True)
         thread = Thread(target=api.serve_forever)
         thread.start()
         try:
-            yield api
+            yield api, cert
         finally:
             api.shutdown()
             thread.join()
 
 
-def lab(directory, port):
+@contextlib.contextmanager
+def bam_api(directory):
+    with https_fixture(directory, BamAPI) as (api, cert):
+        api.calls = []
+        api.fail_view = None
+        yield api, cert
+
+
+def lab(directory, port, cert):
     conf = directory / "conf"
     profiles = conf / "environments"
-    profiles.mkdir(parents=True)
+    tool = profiles / "lab"
+    tool.mkdir(parents=True)
     (profiles / "lab.yml").write_text("inventory: devices.yml\n")
     (profiles / "devices.yml").write_text("devices: []\n")
-    (conf / "bam.yml").write_text(
-        f"bam: {{url: http://127.0.0.1:{port}, configuration_id: 1}}\ndns: {{default_view: 10}}\n")
+    (tool / "ca.pem").write_bytes(cert.read_bytes())
+    (tool / "bam.yml").write_text(
+        f"environment: lab\nbam: {{url: https://127.0.0.1:{port}, configuration_id: 1, ca_file: ca.pem}}\n"
+        "dns: {default_view: 10}\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GATEWORK_", "NET_MCP_", "BAM_"))}
-    env.update(GATEWORK_ENVIRONMENT="lab", GATEWORK_DATA_HOME=str(directory / "data"),
+    env.update(HOME=str(directory), GATEWORK_ENVIRONMENT="lab", GATEWORK_DATA_HOME=str(directory / "data"),
                GATEWORK_CONFIG_HOME=str(conf), BAM_BEARER_TOKEN="fixture-token")
     return env
 
@@ -109,22 +131,25 @@ def catalog(client, operations):
         params = {"cursor": batch["nextCursor"]}
     tools = {row["name"]: row for row in rows}
     require(len(rows) == len(tools) and set(tools) == {op["id"].replace(".", "_") for op in operations},
-            "HTTP tool IDs differ from suite operation declarations")
+            "MCP tool IDs differ from suite operation declarations")
     effects = Counter()
-    handoffs = {}
+    handoffs = set()
+    forbidden = {"apply", "confirm", "confirmed-ip", "username", "password", "api-token", "bearer-token",
+                 "authorization", "env-file", "config", "offline", "live"}
     for op in operations:
         effect, tool = op["effect"], tools[op["id"].replace(".", "_")]
         schema = op["input_schema"]
+        require(forbidden.isdisjoint(schema["properties"]), f"{op['id']}: exposed execution or credential flag")
         if not client.stdio:
             schema["properties"].pop("environment", None)
         require(tool["inputSchema"] == schema and op["output_schema"] in tool["outputSchema"]["anyOf"],
-                f"{op['id']}: HTTP schema differs from domain declaration")
+                f"{op['id']}: MCP schema differs from domain declaration")
         meta = tool["_meta"]
         require(meta["gatework.dev/operation"] == op["id"] and meta["gatework.dev/effect"] == effect
                 and meta["gatework.dev/allowed"], f"{op['id']}: invalid default grant")
         effects[effect] += 1
         if effect == "operator_cli":
-            handoffs[tool["name"]] = tool["inputSchema"]
+            handoffs.add(tool["name"])
     require(all(effects[key] for key in ("operator_cli", "read", "collect")), "incomplete BAM catalog")
     print(f"{len(rows)} tools match suite declarations, {dict(effects)}", flush=True)
     return handoffs
@@ -137,6 +162,18 @@ def invoke(client, name, args, *, error=False):
     return doc
 
 
+def handoff(client, name, arguments):
+    doc = client.call(name, arguments)
+    argv = doc["result"]["cli"]
+    require(doc["status"] == "requires_operator" and argv[0] == "bam" and
+            (client.stdio or argv[argv.index("--environment") + 1] == "lab"), f"incorrect handoff for {name}")
+    if name != "bam_change_apply":
+        flags = {arg.partition("=")[0] for arg in argv}
+        require(flags.isdisjoint({"--apply", "--confirm", "--confirmed-ip"}), f"{name} granted write consent")
+    require(doc["next_actions"][0]["route"] == argv, f"inconsistent CLI route for {name}")
+    return argv
+
+
 def collect_checks(client, binary, env, api, handoffs):
     kwargs = {"target": IP}
     missing = client.call("bam_ip", kwargs)
@@ -144,16 +181,15 @@ def collect_checks(client, binary, env, api, handoffs):
             "missing observation not identified")
     def follow(doc, operation, arguments, cli):
         action, = doc["next_actions"]
-        native_action, = native(binary, env, *cli, code=1)["next_actions"]
+        native_action, = native(binary, env, *cli, "--offline", code=1)["next_actions"]
         tool = operation.replace(".", "_")
         expected = dict(arguments, environment="lab") if client.stdio else arguments
         require(action["operation"] == native_action["operation"] == operation and action["arguments"] == expected,
                 f"BAM refresh lost its operation or scope: {action}")
-        if "http" in native_action:
-            require(action["http"] == {"endpoint": "/mcp/bam", "tool": tool, "arguments": arguments} and
-                    action["cli"][0] == "bam" and "--live" in action["cli"], f"invalid refresh route: {action}")
-        else:
-            require(set(action) == {"operation", "arguments"}, "unexpected legacy refresh route")
+        require(action == doc["evidence"]["next_action"]
+                and action["http"] == native_action["http"] == {"endpoint": "/mcp/bam", "tool": tool, "arguments": arguments}
+                and action["cli"] == native_action["cli"] and action["cli"][0] == "bam"
+                and not {"--offline", "--live"}.intersection(action["cli"]), f"invalid refresh route: {action}")
         return client.call(tool, action["arguments"])
 
     assigned = follow(missing, "bam.ip.refresh", kwargs, ["ip", IP])
@@ -174,45 +210,43 @@ def collect_checks(client, binary, env, api, handoffs):
         doc = follow(gap, "bam.dns.zone.list.refresh", {"view": view}, ["dns", "zone", "list", "--view", str(view)])
         require(doc["result"][0]["absoluteName"] == f"view{view}.test", "incorrect zone scope")
         zones[view] = doc
+    api.fail_view = 10
+    before = len(api.calls)
+    failed = native(binary, env, "dns", "zone", "list", "--view", "10", code=1)
+    require(failed["status"] == "incomplete" and failed["result"] is None
+            and failed["issues"][0]["code"] == "operation_failed" and len(api.calls) > before,
+            "failed refresh returned stored evidence")
+    api.fail_view = None
     partial = client.call("bam_ipam_network_list_refresh", {})
-    ref = native(binary, env, "ipam", "network", "list", "--live", code=1)
+    ref = native(binary, env, "ipam", "network", "list", code=1)
     require(partial["status"] == ref["status"] == "incomplete"
             and partial["evidence"]["source"] == ref["evidence"]["source"] == "partial"
             and [row["id"] for row in partial["result"]] == [row["id"] for row in ref["result"]] == [60],
             "lost partial evidence")
     before = len(api.calls)
-    for name in handoffs:
-        doc = client.call(name, {})
-        argv = doc["result"]["cli"]
-        require(doc["status"] == "requires_operator" and argv[0] == "bam" and
-                (client.stdio or argv[argv.index("--environment") + 1] == "lab"), f"incorrect handoff for {name}")
-    require({"bam_host_add", "bam_host_resume"} <= handoffs.keys(), "missing BAM host commands")
-    host = {"domain": "node.example.test", "network": "192.0.2.0/24", "next": True, "view": 10}
-    doc = client.call("bam_host_add", host)
-    argv = doc["result"]["cli"]
-    require(doc["status"] == "requires_operator" and argv[-5:] == [
-        "--network=192.0.2.0/24", "--next=true", "--view=10", "--", host["domain"]],
-        f"host preview handoff lost scope or gained write flags: {doc}")
+    for name in sorted(handoffs):
+        handoff(client, name, {})
+    require({"bam_host", "bam_host_resume", "bam_deploy"} <= handoffs, "missing BAM host or deploy commands")
+    for target in ("192.0.2.0/24", "192.0.2.8"):
+        host = {"domain": "node.example.test", "target": target, "view": 10}
+        argv = handoff(client, "bam_host", host)
+        require(argv[-4:] == ["--view=10", "--", host["domain"], target], "host preview handoff lost scope")
     execution = "00112233445566778899aabbccddeeff"
-    doc = client.call("bam_host_resume", {
-        "execution-id": execution, "confirmed-ip": "192.0.2.8", "apply": True,
-    })
-    argv = doc["result"]["cli"]
-    require(doc["status"] == "requires_operator" and argv[-2:] == ["--", execution] and
-            "--apply=true" in argv and "--confirmed-ip=192.0.2.8" in argv and
-            (not client.stdio or "--environment=lab" in argv) and
-            doc["next_actions"][0]["route"] == argv, "lost resume scope, write consent or execution ID")
-    invalid = invoke(client, "bam_host_add", dict(host, view="bad"), error=True)
+    resume = {"execution-id": execution}
+    argv = handoff(client, "bam_host_resume", resume)
+    require(argv[-2:] == ["--", execution] and (not client.stdio or "--environment=lab" in argv),
+            "lost resume scope or execution ID")
+    for field, value in (("apply", True), ("confirm", "a" * 64), ("confirmed-ip", "192.0.2.8")):
+        invalid = invoke(client, "bam_host_resume", {**resume, field: value}, error=True)
+        require(invalid["result"] is None and invalid.get("issues"), f"resume accepted {field}")
+    invalid = invoke(client, "bam_host", dict(host, view="bad"), error=True)
     require(invalid["result"] is None and invalid.get("issues"), "invalid host scope accepted")
-    name = "bam_deploy_submit"
+    name = "bam_deploy"
     target = {"service": "dns", "server-id": [10, 11]}
-    if "service" in handoffs[name]["properties"]:
-        doc = client.call(name, target)
-        argv = doc["result"]["cli"]
-        require(doc["status"] == "requires_operator" and argv[-4:] == ["--server-id=10", "--server-id=11", "--", "dns"]
-                and doc["next_actions"][0]["route"] == argv, f"deployment handoff lost its service or servers: {doc}")
-        target["service"] = "unknown"
-    invalid = invoke(client, name, target, error=True)
+    argv = handoff(client, name, target)
+    require(argv[-4:] == ["--server-id=10", "--server-id=11", "--", "dns"],
+            "deployment handoff lost its service or servers")
+    invalid = invoke(client, name, dict(target, service="unknown"), error=True)
     require(invalid["result"] is None and invalid.get("issues"), f"invalid deployment handoff accepted: {invalid}")
     require(before == len(api.calls) and before > 0 and all(method == "GET" for method, _ in api.calls),
             "handoff issued a BAM request or collection wrote to BAM")
@@ -223,20 +257,20 @@ def offline_checks(client, binary, env, snapshots):
     assigned, empty, zones = snapshots
     for address, doc in ((IP, assigned), (EMPTY_IP, empty)):
         cached = client.call("bam_ip", {"target": address})
-        ref = native(binary, env, "ip", address)
+        ref = native(binary, env, "ip", address, "--offline")
         require(cached["evidence"]["source"] == "stored" and cached["result"] == ref["result"] == doc["result"],
                 "offline address evidence differs from CLI or collected observation")
     for view, doc in zones.items():
         cached = client.call("bam_dns_zone_list", {"view": view})
-        ref = native(binary, env, "dns", "zone", "list", "--view", str(view))
+        ref = native(binary, env, "dns", "zone", "list", "--view", str(view), "--offline")
         require(cached["result"] == doc["result"] == ref["result"]
                 and cached["evidence"]["snapshot_id"] == ref["evidence"]["snapshot_id"] == doc["evidence"]["snapshot_id"],
                 "offline DNS evidence differs from CLI or collected observation")
     partial = client.call("bam_ipam_network_list", {})
     require(partial["evidence"]["reason"] == "not_collected", "partial query became a complete snapshot")
-    other = native(binary, env, "--environment", "other", "ip", IP, code=1)
+    other = native(binary, env, "--environment", "other", "ip", IP, "--offline", code=1)
     require(other["evidence"]["reason"] == "not_collected", "registration leaked into another environment")
-    print("Loopback and native CLI: assigned, confirmed empty, missing, partial and scoped DNS evidence verified offline",
+    print("Loopback and native CLI verified stored data, missing and partial evidence, and scoped DNS snapshots after a failed refresh",
           flush=True)
 
 
@@ -281,8 +315,8 @@ def main():
     binary, cli = opts.net_mcp.resolve(strict=True), opts.bam.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="bam-mcp-") as temp:
         directory = Path(temp)
-        with bam_api() as api:
-            env = lab(directory, api.server_port)
+        with bam_api(directory) as (api, cert):
+            env = lab(directory, api.server_port, cert)
             netops = opts.netops.resolve(strict=True)
             catalog_doc = native(netops, env, "describe")
             if catalog_doc["schema"] == "netops.describe.v2":
@@ -295,7 +329,7 @@ def main():
                 if client.stdio:
                     client.denied("bam_ip_refresh", {"target": IP})
                 else:
-                    client.denied("bam_deploy_submit", {})
+                    client.denied("bam_deploy", {})
                     require("bam_ip_refresh" in client.tools(), "viewer cannot run registered online query")
                     doc = invoke(client, "bam_ip", {"target": IP, "environment": "other"}, error=True)
                     require(doc["issues"][0]["code"] == "invalid_arguments", "accepted foreign environment")

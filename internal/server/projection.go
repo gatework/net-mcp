@@ -92,11 +92,11 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 	case "change":
 		global := m.module == "netdisco" && strings.HasPrefix(a.Permission, "netdisco_token_")
 		return slices.ContainsFunc(strings.Split(a.Permission, "|"), func(p string) bool { return m.ceiling[p] && key.Allows(m.module, p, global) })
-	case "environment", "cross_module", "path_sources", "inventory", "catalog", "device_filter", "receipt":
+	case "environment", "cross_module", "path_sources", "diagnostic_sources", "inventory", "catalog", "device_filter", "receipt":
 	default:
 		return false
 	}
-	unbounded := a.Scope == "environment" || a.Scope == "cross_module" || a.Scope == "path_sources"
+	unbounded := a.Scope == "environment" || a.Scope == "cross_module" || a.Scope == "path_sources" || a.Scope == "diagnostic_sources"
 	for p := range strings.SplitSeq(a.Permission, "+") {
 		if !m.ceiling[p] || !key.Allows(m.module, p, unbounded) {
 			return false
@@ -108,6 +108,11 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 		return ok
 	case "cross_module":
 		return fullCoverage(key, a.Permission)
+	case "diagnostic_sources":
+		if !key.Allows("baseline", a.Permission, true) {
+			return false
+		}
+		fallthrough
 	case "path_sources":
 		for _, module := range []string{"fabric", "swtele", "wireless"} {
 			if !key.Allows(module, a.Permission, true) {

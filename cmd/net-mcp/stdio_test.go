@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -67,6 +68,8 @@ func TestStdio(t *testing.T) {
 		{"fabric_change_apply", map[string]any{"reference": strings.Repeat("a", 64)}, "requires_operator", false},
 		{"swtele_watch", map[string]any{}, "error", true},
 		{"netops_locate", map[string]any{"target": "192.0.2.50", "environment": "test"}, "partial", false},
+		{"netops_diagnose", map[string]any{"target": "192.0.2.50", "environment": "test"}, "partial", false},
+		{"netops_diagnose", map[string]any{"target": "192.0.2.50", "collect": true}, "error", true},
 		{"netops_locate", map[string]any{"target": "192.0.2.50", "script": "input"}, "error", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -151,7 +154,9 @@ func TestStdioWire(t *testing.T) {
 	}
 	child := exec.CommandContext(ctx, exe, "-test.run=^TestStdio$")
 	child.Dir = home
-	child.Env = []string{"HOME=" + home, "BAM_CONFIG=" + config, "GATEWORK_TEST_MCP_CHILD=1"}
+	child.Env = []string{"HOME=" + home, "BAM_CONFIG=" + config, "GATEWORK_TEST_MCP_CHILD=1", "GATEWORK_LOG_LEVEL=info"}
+	var diagnostics bytes.Buffer
+	child.Stderr = &diagnostics
 	pipe, err := child.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +201,7 @@ func TestStdioWire(t *testing.T) {
 	}
 	for i, tc := range []struct{ name, args, status string }{
 		{"firemon_predefined-service", `{"vendor":"hillstone"}`, "ok"},
-		{"firemon_search", `{"unexpected":true}`, "error"},
+		{"firemon_search", `{"unexpected":"PRIVATE_VALUE"}`, "error"},
 		{"firemon_change_apply", `{}`, "requires_operator"},
 		{"fabric_settings_show", `{}`, "ok"},
 		{"fabric_locate", `{"unexpected":true}`, "error"},
@@ -216,22 +221,24 @@ func TestStdioWire(t *testing.T) {
 		{"netops_change_apply", `{}`, "requires_operator"},
 		{"netops_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("b", 64)), "requires_operator"},
 		{"bam_config_check", `{}`, "ok"},
-		{"bam_ip", `{"unexpected":true}`, "error"},
+		{"bam_ip", `{"target":"192.0.2.71","live":true}`, "error"},
+		{"bam_host_resume", `{"execution-id":"00112233445566778899aabbccddeeff","apply":true}`, "error"},
 		{"netops_locate", `{}`, "error"},
-		{"bam_deploy_submit", `{}`, "requires_operator"},
+		{"bam_deploy", `{"service":"dns"}`, "requires_operator"},
 	} {
 		reply := request(i+2, "tools/call", fmt.Sprintf(`{"name":%q,"arguments":%s}`, tc.name, tc.args))
 		doc, ok := reply["structuredContent"].(map[string]any)
 		if !ok || doc["status"] != tc.status {
 			t.Fatalf("%s: %v", tc.name, doc)
 		}
-		if tc.name == "bam_ip" || tc.name == "netops_locate" && tc.args == "{}" {
+		unknownField := tc.name == "bam_ip" || tc.name == "bam_host_resume"
+		if unknownField || tc.name == "netops_locate" && tc.args == "{}" {
 			issues, _ := doc["issues"].([]any)
 			if len(issues) != 1 {
 				t.Fatalf("%s: expected one argument error, got %v", tc.name, issues)
 			}
 			issue, _ := issues[0].(map[string]any)
-			if tc.name == "bam_ip" && (issue["reason"] != "unknown_field" || issue["field"] != nil) {
+			if unknownField && (issue["reason"] != "unknown_field" || issue["field"] != nil) {
 				t.Fatalf("unknown input was disclosed: %v", issue)
 			}
 			if tc.name == "netops_locate" && (issue["reason"] != "required" || issue["field"] != "target") {
@@ -250,6 +257,19 @@ func TestStdioWire(t *testing.T) {
 	}
 	if err := child.Wait(); err != nil {
 		t.Fatal(err)
+	}
+	log := diagnostics.String()
+	if strings.Contains(log, "PRIVATE_VALUE") || strings.Contains(log, "192.0.2.") || strings.Contains(log, home) || strings.Contains(log, strings.Repeat("a", 64)) {
+		t.Fatal("unsafe local diagnostics")
+	}
+	for line := range strings.SplitSeq(strings.TrimSpace(log), "\n") {
+		var event struct{ Operation, Status string }
+		if json.Unmarshal([]byte(line), &event) != nil || event.Operation == "" || event.Status == "" {
+			t.Fatalf("expected safe JSON diagnostics: %.120s", line)
+		}
+	}
+	if !strings.Contains(log, `"operation":"firemon.search"`) || !strings.Contains(log, `"status":"partial"`) {
+		t.Fatal("missing stdio operation outcomes")
 	}
 }
 
@@ -380,6 +400,28 @@ func TestStdioCollectInventoryBoundary(t *testing.T) {
 		text := r.Content[0].(*mcp.TextContent).Text
 		if !r.IsError || !strings.Contains(text, "invalid_arguments") || strings.Contains(text, "private-fixture") {
 			t.Fatalf("invalid %s reached the provider or echoed the value", key)
+		}
+	}
+}
+
+func TestStdioStartupDiagnosticsRedactInputs(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GATEWORK_DATA_HOME", t.TempDir())
+	t.Setenv("GATEWORK_DEPLOY_ENV_FILE", "")
+	for _, tc := range []struct {
+		level string
+		args  []string
+	}{
+		{"PRIVATE_LEVEL", nil},
+		{"off", []string{"--PRIVATE_FLAG"}},
+		{"info", []string{"--allow", "PRIVATE_GRANT"}},
+		{"", []string{"--catalog", "netdisco", "--netdisco-config", filepath.Join(t.TempDir(), "PRIVATE_FILE")}},
+	} {
+		t.Setenv("GATEWORK_LOG_LEVEL", tc.level)
+		var out bytes.Buffer
+		err := run(t.Context(), tc.args, &out)
+		if err == nil || strings.Contains(err.Error(), "PRIVATE") || out.Len() != 0 {
+			t.Fatalf("unsafe diagnostic or stdout: %v %q", err, out.String())
 		}
 	}
 }

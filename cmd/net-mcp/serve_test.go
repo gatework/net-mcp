@@ -189,10 +189,10 @@ func TestServeHTTP(t *testing.T) {
 	reader := testSession(t, base+bamEndpoint, alice.Secret)
 	admin := testSession(t, base+bamEndpoint, bob.Secret)
 	readerTools, adminTools := sessionNames(t, reader), sessionNames(t, admin)
-	if !slices.Contains(readerTools, "bam_ip_refresh") || !slices.Contains(readerTools, "bam_ip") || slices.Contains(readerTools, "bam_deploy_submit") || !slices.Contains(adminTools, "bam_deploy_submit") {
+	if !slices.Contains(readerTools, "bam_ip_refresh") || !slices.Contains(readerTools, "bam_ip") || slices.Contains(readerTools, "bam_deploy") || !slices.Contains(adminTools, "bam_deploy") {
 		t.Fatalf("unexpected BAM catalogs for reader=%v admin=%v", readerTools, adminTools)
 	}
-	call := &mcp.CallToolParams{Name: "bam_deploy_submit", Arguments: map[string]any{}}
+	call := &mcp.CallToolParams{Name: "bam_deploy", Arguments: map[string]any{}}
 	if r, err := reader.CallTool(t.Context(), call); err == nil && !r.IsError {
 		t.Fatal("direct call reached administrative provider")
 	}
@@ -216,7 +216,7 @@ func TestServeHTTP(t *testing.T) {
 	limited := fixtureToken(t, socket, "bob", "--module", "bam", "--permission", "read")
 	serveStatus(t, base+fabricEndpoint, limited.Secret, "", http.StatusForbidden)
 	catalog := sessionNames(t, testSession(t, base+bamEndpoint, limited.Secret))
-	if !slices.Contains(catalog, "bam_ip") || slices.Contains(catalog, "bam_ip_refresh") || slices.Contains(catalog, "bam_deploy_submit") {
+	if !slices.Contains(catalog, "bam_ip") || slices.Contains(catalog, "bam_ip_refresh") || slices.Contains(catalog, "bam_deploy") {
 		t.Fatal("token limits did not narrow the admin catalog")
 	}
 	var audit bytes.Buffer
@@ -229,7 +229,7 @@ func TestServeHTTP(t *testing.T) {
 	}
 	found := false
 	for _, event := range recorded.Events {
-		if event.TokenID == alice.Token.ID && event.Module == "bam" && event.Operation == "bam.deploy.submit" && event.Decision == "denied" && event.Code == "permission_denied" && event.RequestID != "" {
+		if event.TokenID == alice.Token.ID && event.Module == "bam" && event.Operation == "bam.deploy" && event.Decision == "denied" && event.Code == "permission_denied" && event.RequestID != "" {
 			found = true
 		}
 	}

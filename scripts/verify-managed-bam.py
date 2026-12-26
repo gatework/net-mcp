@@ -3,14 +3,11 @@
 
 import argparse
 import contextlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 from pathlib import Path
 import runpy
-import ssl
-import subprocess
 import tempfile
-from threading import Thread
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
@@ -91,14 +88,7 @@ class StagedBAM(BaseHTTPRequestHandler):
 
 @contextlib.contextmanager
 def backend(directory):
-    key, cert = directory / "key.pem", directory / "cert.pem"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
-                    "-keyout", key, "-out", cert], check=True, capture_output=True)
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(cert, key)
-    with ThreadingHTTPServer(("127.0.0.1", 0), StagedBAM) as api:
-        api.socket = tls.wrap_socket(api.socket, server_side=True)
+    with bam["https_fixture"](directory, StagedBAM) as (api, cert):
         api.objects = {
             "networks/61": {"id": 61, "type": "IPv4Network", "name": "original",
                             "range": "192.0.2.0/24", "configuration": CONFIG},
@@ -111,23 +101,15 @@ def backend(directory):
         }
         api.tags = dict.fromkeys(api.objects, '"first"')
         api.writes, api.posts = [], []
-        thread = Thread(target=api.serve_forever)
-        thread.start()
-        try:
-            yield api, cert
-        finally:
-            api.shutdown()
-            thread.join()
+        yield api, cert
 
 
 def exercise(directory, binary=None):
     binary = binary or managed["build"](directory, "./cmd/net-mcp", "net-mcp")
     cli = managed["build"](directory, "github.com/gatework/bam-cli/cmd/bam", "bam")
     with backend(directory) as (api, cert):
-        port = api.server_address[1]
-        env = bam["lab"](directory, port)
+        env = bam["lab"](directory, api.server_port, cert)
         conf = Path(env["GATEWORK_CONFIG_HOME"])
-        (conf / "bam.yml").write_text(f"bam: {{url: https://127.0.0.1:{port}, configuration_id: 1, ca_file: {cert}}}\n")
         (conf / "environments/devices.yml").write_text("devices:\n  - {id: bam, mgmt: 127.0.0.1, platform: bam}\n  - {id: bdds, mgmt: 192.0.2.10, platform: bdds}\n")
         creds = directory / "deploy.env"
         creds.write_text("BAM_BEARER_TOKEN=deploy-fixture\n")

@@ -8,9 +8,12 @@ trap 'rm -rf "$scratch"' EXIT
 export GOWORK=off
 cp go.mod "$scratch/candidate.mod"
 cp go.sum "$scratch/candidate.sum"
-for module in expect netops net-connector go-netdisco fabric wireless baseline bam bam-cli firemon swtele netops-cli; do
+# Keep the four device modules on the same local netparse contract.
+# The API-only modules can use their pinned versions when absent.
+for module in expect netops net-connector netparse fabric wireless baseline bam-cli firemon swtele netops-cli go-netdisco bam; do
     checkout="$root/../$module"
     if [ ! -f "$checkout/go.mod" ]; then
+        case "$module" in go-netdisco|bam) continue ;; esac
         echo "Missing suite checkout: $checkout" >&2
         exit 1
     fi
@@ -33,8 +36,15 @@ if [ "${2-}" = check ]; then
     exit
 fi
 
-mkdir -p bin
-"$go_cmd" build -mod=mod "-modfile=$scratch/candidate.mod" -trimpath -o bin/ ./cmd/net-mcp \
+dest=bin
+set_extra=
+if [ "${2-}" = suite ]; then
+    dest=$3
+    set_extra=github.com/gatework/netops-cli/cmd/tftp-archive
+fi
+mkdir -p "$dest"
+"$go_cmd" mod tidy "-modfile=$scratch/candidate.mod"
+"$go_cmd" build -mod=readonly "-modfile=$scratch/candidate.mod" -trimpath -o "$dest/" ./cmd/net-mcp $set_extra \
     github.com/gatework/firemon/cmd/firemon github.com/gatework/fabric/cmd/fabric github.com/gatework/wireless/cmd/wireless \
     github.com/gatework/swtele/cmd/swtele github.com/gatework/baseline/cmd/baseline github.com/gatework/bam-cli/cmd/bam \
     github.com/gatework/netops-cli/cmd/netops

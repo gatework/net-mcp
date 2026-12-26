@@ -46,22 +46,8 @@ var httpModules = []struct {
 	{wirelessEndpoint, wireless.OperationsForEnvironment},
 	{swteleEndpoint, swtele.OperationsForEnvironment},
 	{baselineEndpoint, baseline.OperationsForEnvironment},
-	{netopsEndpoint, func(env, artifacts string) []operator.Operation {
-		return scopeNetopsCatalog(suite.ForEnvironment(env, artifacts))
-	}},
+	{netopsEndpoint, suite.ForEnvironment},
 	{bamEndpoint, bamOperations},
-}
-
-// The suite supplies the native pagination handler and its per-request visibility
-// context. Attach that context to the descriptor before exposing either transport.
-func scopeNetopsCatalog(ops []operator.Operation) []operator.Operation {
-	for i, op := range ops {
-		if op.ID == "netops.describe" {
-			ops[i] = op.WithCatalogScope(suite.WithVisibleOperations)
-			break
-		}
-	}
-	return ops
 }
 
 type serveOptions struct {

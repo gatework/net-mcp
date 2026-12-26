@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import time
 
+import replay_checks
 import stdio_client
 from urllib.parse import urlsplit
 
@@ -48,7 +49,7 @@ def setup(directory, hosts):
 
 
 def captures(directory, generation, hosts, at):
-    root = directory / "data/environments/lab/artifacts" / generation
+    root = directory / "data/v1/environments/lab/artifacts" / generation
     for i, host in enumerate(hosts):
         capture = root / host
         capture.mkdir(parents=True)
@@ -252,7 +253,7 @@ def watch_checks(client, trace):
 def cancel_watch(client, trace):
     # Start the disconnect timer after the first receipt has been persisted.
     # A slow collection can continue well past the first SSH command.
-    history_dir = trace.parent / "data/environments/lab/tools/swtele/runs/runs"
+    history_dir = trace.parent / "data/v1/environments/lab/tools/swtele/runs/runs"
     history, = history_dir.glob("swtele.watch-*.json")
     before = len(json.loads(history.read_text()))
     start = trace_commands(trace).count("terminal length 0")
@@ -286,6 +287,9 @@ def online(directory, binary, fixture):
                     f"collect preview contacted the switch or selected the wrong scope: {preview}")
             row = client.call("swtele_collect", {})["result"]["collect"]
             require(row["collected"] == 1 and row["receipts"][0]["stored"] and row["collection_id"], "missing live receipt")
+            arp = replay_checks.verify_replay(client, "swtele", DEVICES[0], "arp", lambda: trace_commands(trace),
+                                              "show ip arp vrf all")
+            require(arp["ip"] == IPS[0] and not arp["incomplete"], "unexpected ARP model")
             if client.stdio:
                 once = stdio_client.watch(client, "swtele")
                 observed = {"ticket": once["id"]}
@@ -390,7 +394,8 @@ def action_sweep(directory, cli, binary):
     env, records = seed(directory, cli)
     batch = records[-1]["batch"]
     with mcp_service(binary, directory, env, "") as (reader, _):
-        for name, args in [("collect", {}), ("watch", {}), ("topology_export", {"batch": batch})]:
+        for name, args in [("collect", {}), ("refresh", {"select": ["id=absent"]}),
+                           ("watch", {}), ("topology_export", {"batch": batch})]:
             reader.denied("swtele_" + name, args)
     with mcp_service(binary, directory, env, "collect,plan") as (client, _):
         formats = [("topology", "mermaid"), ("topology", "dot"), ("discover", "yaml"),
@@ -398,7 +403,7 @@ def action_sweep(directory, cli, binary):
         for name, fmt in formats:
             doc = client.call("swtele_" + name + "_export", {"batch": batch, "format": fmt})
             ref, = doc["artifacts"]
-            root = directory / "data/environments/lab/artifacts"
+            root = directory / "data/v1/environments/lab/artifacts"
             path = (root / ref).resolve()
             require(not Path(ref).is_absolute() and path.is_relative_to(root), "export escaped artifact root")
             actual = path.read_bytes()
@@ -415,7 +420,7 @@ def action_sweep(directory, cli, binary):
                 actual, expected = json.loads(actual), json.loads(expected)
                 require(actual.pop("generated") and expected.pop("generated"), "missing report generation times")
             require(actual == expected and expected, f"{name} {fmt} export differs from native")
-        root = directory / "data/environments/lab/artifacts"
+        root = directory / "data/v1/environments/lab/artifacts"
         (root / "candidate.yml").write_text("environment: lab\n")
         for name, args in (("ledger_prune_preview", {}), ("cache_import_preview", {"file": "after"}),
                            ("settings_import_preview", {"file": "candidate.yml", "replace": True})):

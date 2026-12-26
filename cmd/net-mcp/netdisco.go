@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/gatework/net-mcp/internal/netdisco"
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/server"
@@ -54,23 +52,21 @@ func (o serveOptions) netdiscoCatalog(version, inventory string, ceiling map[str
 	return catalog, nil
 }
 
-func personalNetdisco(ctx context.Context, version, path string) error {
+func personalNetdisco(ctx context.Context, version, path string, logger *slog.Logger) error {
 	data, err := security.ReadPrivateConfig(path)
 	if err != nil {
-		return fmt.Errorf("net-mcp: local Netdisco config: %w", err)
+		return errors.New("net-mcp: cannot read private Netdisco configuration")
 	}
 	service, err := netdisco.NewPersonal(data)
 	if err != nil {
-		return fmt.Errorf("net-mcp: %w", err)
+		return errors.New("net-mcp: invalid Netdisco configuration")
 	}
 	// Only scoped, ordinary Netdisco observation handlers are linked here. Never
 	// elevate the full suite's collection grants to enable a personal read.
-	srv, err := server.New(version, service.Operations(), "collect")
+	ops := service.Operations()
+	srv, err := server.New(version, ops, "collect")
 	if err != nil {
-		return fmt.Errorf("net-mcp: local Netdisco catalog: %w", err)
+		return errors.New("net-mcp: invalid Netdisco catalog")
 	}
-	if err = srv.Run(ctx, &mcp.StdioTransport{}); err != nil {
-		return fmt.Errorf("net-mcp: stdio: %w", err)
-	}
-	return nil
+	return servePersonal(ctx, srv, logger, ops)
 }

@@ -53,7 +53,7 @@ def prepare(directory):
     (profiles / "lab.yml").write_text("inventory: devices.yml\n")
     (profiles / "devices.yml").write_text("devices:\n  - {id: LAB, mgmt: 192.0.2.30, platform: hillstone}\n")
     data = directory / "data"
-    artifacts = data / "environments" / "lab" / "artifacts"
+    artifacts = data / "v1" / "environments" / "lab" / "artifacts"
     shutil.copytree(FIXTURE, artifacts)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("FIREMON_", "GATEWORK_", "NET_MCP_", "NC_DEVICE_", "ALIYUN_", "ALIBABA_CLOUD_"))}
     env.update(GATEWORK_CONFIG_HOME=str(conf), GATEWORK_DATA_HOME=str(data), GATEWORK_ENVIRONMENT="lab")
@@ -109,7 +109,13 @@ def cli_reference(binary, directory):
     scope = ["--snapshot", snapshot]
     args = [item for key, value in FLOW.items() for item in ("--" + key, value)]
     report = call(3, "search", *args, *scope, "--no-design")
-    require(report["firewalls"][0]["rules"][0]["rule"] == "22", "CLI selected the wrong denying rule")
+    rule = report["firewalls"][0]["rules"][0]
+    require(rule.get("rule_id", rule.get("rule")) == "22", "CLI selected the wrong denying rule")
+    if "rule_id" in rule:
+        require(rule["action"] == "deny", "rule 22 must explicitly deny the original flow")
+        # A different, unmatched request is eligible for design. Never turn
+        # the explicit denial into an executable ticket.
+        (artifacts / FILE).write_text("MCP-02,10.0.0.7,198.51.100.20,tcp/8443,inside,outside\n")
     out = directory / "cli-plans"
     call(3, "search", "--file", artifacts / FILE, "--plan-out", out, *scope)
     order, = out.glob("*.order")
@@ -279,11 +285,14 @@ def compare_offline(client, binary, env, directory, snapshot, artifacts):
             else:
                 args.extend(["--" + key, str(artifacts / value) if key == "file" else value])
         proc = subprocess.run([binary, *args, "--json"], cwd=directory, env=env, capture_output=True, text=True)
-        require(proc.returncode in (0, 3), f"CLI comparison failed for {action}: {proc.stderr}")
+        exits = {4: "needs_review"} if action == "migrate" else {0: "ok", 3: "findings"}
+        require(proc.returncode in exits, f"CLI comparison failed for {action}: exit {proc.returncode}")
         expected = json.loads(proc.stdout)["result"]
+        if action == "migrate":
+            require(expected["needs_review"] and expected["review_issues"], "migration lost required review")
         name = "firemon_" + action.replace(" ", "_")
         doc = client.call(name, params)
-        require(doc["status"] == ("ok" if proc.returncode == 0 else "findings"), f"{name} status {doc['status']}")
+        require(doc["status"] == exits[proc.returncode], f"{name} status {doc['status']}")
         def facts(value):
             if not fields:
                 return value
@@ -301,7 +310,7 @@ def http_comparison(client, binaries, snapshot, artifacts):
         missing = cli_actions(binary) - tools
         require(not missing, f"{binary}: missing MCP actions {sorted(missing)}")
     doc = client.call("firemon_search", {**FLOW, "snapshot": snapshot})
-    require(doc["status"] == "findings" and doc["result"]["firewalls"][0]["rules"][0]["rule"] == "22",
+    require(doc["status"] == "findings" and doc["result"]["firewalls"][0]["rules"][0]["rule_id"] == "22",
             "HTTP search differs from CLI")
     plan = client.call("firemon_search_plan", {"file": FILE, "snapshot": snapshot, "export": True})
     require(plan["status"] == "findings", "expected a required change")
@@ -361,7 +370,7 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
         (profiles / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
         (profiles / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
                                           "login_timeout: 3s, command_timeout: 3s}\n")
-        (profiles / "devices.yml").write_text(f"devices:\n  - {{id: LAB, mgmt: {host}, platform: hillstone}}\n")
+        (profiles / "devices.yml").write_text(f"devices:\n  - {{id: LAB, name: LAB, mgmt: {host}, platform: hillstone}}\n")
         env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture", FIREMON_SSH_USER="fixture",
                    FIREMON_PASSWORD="fixture")
         with server(net_mcp, directory, env, grants="collect,plan,verify") as (url, token):
@@ -370,7 +379,16 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
             require(result["result"]["host"] == host and result["evidence"][0]["source"] == "collected",
                     "missing live SSH collection receipt")
             snapshot = client.call("firemon_cache_import", {"file": "backups"})["result"]["snapshot"]
-            planned = client.call("firemon_change_plan", {**FLOW, "snapshot": snapshot, "select": ["id=LAB"]})
+            scope = {"snapshot": snapshot, "select": ["id=LAB"]}
+            denied = client.call("firemon_change_plan", {**FLOW, **scope})
+            require(denied["status"] == "needs_review" and denied["result"]["status"] == "conflict"
+                    and [r["rule_id"] for r in denied["result"]["conflicts"]] == ["22"]
+                    and not denied["result"].get("digest"), "explicit denial produced an executable plan")
+            # Request new access outside the explicit denies and HTTP permit.
+            planned = client.call("firemon_change_plan", {**FLOW, **scope, "src": "10.0.0.7", "service": "tcp/8443"})
+            require(planned["status"] == "ok" and planned["result"]["verified"] and
+                    planned["result"]["snapshot"] == snapshot and planned["result"]["environment"] == "lab"
+                    and re.fullmatch("[a-f0-9]{64}", planned["result"]["digest"]), "missing verified lab plan")
             digest = planned["result"]["digest"]
             if managed is None:
                 # This fixture rejects configure. The native CLI retains the failed attempt.
@@ -387,7 +405,9 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
     finally:
         lab.terminate()
         lab.communicate(timeout=10)
-    last_session = path.read_text().strip().rsplit('received "terminal length 0"', 1)[-1].splitlines()
+    commands = path.read_text()
+    require(commands.splitlines().count('received "configure"') == 1, "expected exactly one rejected configure")
+    last_session = commands.strip().rsplit('received "terminal length 0"', 1)[-1].splitlines()
     require('received "show configuration running"' in last_session and 'received "configure"' not in last_session,
             "verification must read the device without retrying the rejected change")
     print("Loopback StoneOS: collected, rejected configuration, read back unchanged digest", flush=True)
@@ -436,7 +456,7 @@ def codex_smoke(url, token, directory, snapshot, artifacts):
         require(tool in calls, f"missing successful Codex {tool}, observed {sorted(calls)}")
     args, result = calls["firemon_search"]
     require(all(args.get(k) == v for k, v in FLOW.items()) and args.get("snapshot") == snapshot
-            and result["result"]["firewalls"][0]["rules"][0]["rule"] == "22", "Codex searched a different flow")
+            and result["result"]["firewalls"][0]["rules"][0]["rule_id"] == "22", "Codex searched a different flow")
     args, plan = calls["firemon_search_plan"]
     require(args.get("file") == FILE and args.get("export") and args.get("snapshot") == snapshot, "Codex planned another input")
     order, digest = order_evidence(artifacts, plan)
