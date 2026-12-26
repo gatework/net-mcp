@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -11,17 +12,16 @@ import (
 	"github.com/gatework/netops/operator"
 )
 
+//go:embed reviewed_navigation.json
+var reviewedNavigation []byte
+
 func TestReviewedNavigationMatchesNativeDeclaration(t *testing.T) {
 	t.Parallel()
-	p, ok := any(operator.Operation{}).(interface{ NavigationRoutes() []operator.Operation })
-	if !ok {
-		t.Skip("published suite uses reviewed descriptors")
-	}
 	var reviewed []operator.Operation
 	if err := json.Unmarshal(reviewedNavigation, &reviewed); err != nil {
 		t.Fatal(err)
 	}
-	a, _ := json.Marshal(p.NavigationRoutes())
+	a, _ := json.Marshal(navigationRoutes())
 	b, _ := json.Marshal(reviewed)
 	if string(a) != string(b) {
 		t.Fatal("pinned navigation descriptors differ from suite")

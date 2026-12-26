@@ -1,6 +1,6 @@
 """Check the collection and evidence chain against a live loopback fixture."""
 
-ACTIONS = {"refresh", "collections", "members", "model"}
+ACTIONS = {"refresh", "collections", "members", "model", "reproject"}
 
 
 def verify_replay(client, module, device, table, commands, probe):
@@ -50,6 +50,14 @@ def verify_replay(client, module, device, table, commands, probe):
     row, = model["rows"]
     if "observation_id" in row:
         require(row["observation_id"] in ids, "row detached from model evidence")
+    if module in {"fabric", "wireless"}:
+        rebuilt = client.call(f"{module}_reproject", {"collection_id": collection, "device_key": key, "limit": 1})
+        page = rebuilt["result"]
+        require(rebuilt["status"] in {"ok", "partial"} and page["collection_id"] == collection and
+                page["device_key"] == key and page["parser_version"] and page["total"] > 0 and
+                len(page["rows"]) == 1 and page["observations"] and
+                rebuilt["evidence"] == [collection, *[o["observation_id"] for o in page["observations"]]],
+                f"missing reprojected evidence: {rebuilt['issues']}")
     require(commands() == after, "offline replay contacted the fixture")
     print(f"{module}: fresh single-device batch and pinned {table} evidence verified", flush=True)
     return row

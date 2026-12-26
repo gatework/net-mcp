@@ -15,10 +15,6 @@ import (
 	"github.com/gatework/netops/operator"
 )
 
-type collectionProgress interface {
-	WithCollectionProgress(ctx context.Context, batch func(int, int), published func(string, string, string)) context.Context
-}
-
 // Generated evidence identifiers contain no credentials, target names or device output.
 var evidenceID = regexp.MustCompile("^[A-Za-z0-9]{16,64}$")
 
@@ -60,9 +56,7 @@ func observeWork(ctx context.Context, req *mcp.CallToolRequest, op operator.Oper
 			}
 		}
 	}
-	if native, ok := any(op).(collectionProgress); ok {
-		ctx = native.WithCollectionProgress(ctx, work.batch, work.published)
-	}
+	ctx = op.WithCollectionProgress(ctx, work.batch, work.published)
 	if op.Effect == "watch" {
 		ctx = job.Observe(ctx, work.round)
 	}
@@ -135,8 +129,12 @@ func (w *workProgress) round(run job.Run) {
 }
 
 func (w *workProgress) interrupted(op string) *mcp.CallToolResult {
+	return w.failed(op, "interrupted")
+}
+
+func (w *workProgress) failed(op, code string) *mcp.CallToolResult {
 	if w == nil {
-		return failure(op, "interrupted")
+		return failure(op, code)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -153,5 +151,5 @@ func (w *workProgress) interrupted(op string) *mcp.CallToolResult {
 	if w.rounds > 0 {
 		evidence = append(evidence, map[string]any{"completed_rounds": w.rounds})
 	}
-	return failureWithEvidence(op, "interrupted", evidence)
+	return failureWithEvidence(op, code, evidence)
 }

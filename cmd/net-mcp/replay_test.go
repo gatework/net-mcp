@@ -87,6 +87,11 @@ func TestStdioPinnedModel(t *testing.T) {
 	args["collection_id"] = rows[0].(map[string]any)["collection_id"]
 	members := call("fabric_members", args, "ok")["result"].(map[string]any)["members"].([]any)
 	args["device_key"] = members[0].(map[string]any)["device_key"]
+	rebuilt := call("fabric_reproject", args, "partial")
+	rowsPage := rebuilt["result"].(map[string]any)
+	if rowsPage["parser_version"] != "fabric.observation/1" || rowsPage["total"] != float64(2) || len(rebuilt["evidence"].([]any)) != 2 {
+		t.Fatalf("missing rebuilt evidence: %v", rebuilt)
+	}
 	first := call("fabric_model", args, "ok")
 	page := first["result"].(map[string]any)
 	if page["total"] != float64(2) || page["next_offset"] != float64(1) || len(first["evidence"].([]any)) != 2 {
@@ -109,7 +114,7 @@ func TestStdioPinnedModel(t *testing.T) {
 	call("fabric_model", args, "partial")
 }
 
-// Changes to the input, output or permission of one of the four evidence
+// Changes to the input, output or permission of one of the evidence
 // operations require reviewing the published binding for that operation.
 func TestReviewedReplayAccess(t *testing.T) {
 	t.Parallel()
@@ -121,6 +126,8 @@ func TestReviewedReplayAccess(t *testing.T) {
 		}
 		expected[module+".refresh"] = "collect"
 	}
+	expected["fabric.reproject"] = "read"
+	expected["wireless.reproject"] = "read"
 	expected["baseline.model"] = "sensitive_read"
 	for _, module := range httpModules {
 		for _, op := range module.operations("fixture", "artifacts") {

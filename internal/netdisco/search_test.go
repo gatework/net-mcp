@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -54,6 +55,12 @@ func TestSearchConstraints(t *testing.T) {
 	reject(search, args{"limit": 1, "matchall": true})
 	reject(search, args{"q": "sw", "ip": "192.0.2.10"})
 	reject(search, args{"q": "0"})
+	reject(search, args{"q": " 0 "})
+	reject(search, args{"q": " false "})
+	reject(search, args{"name": "false"})
+	reject(search, args{"models": []string{"false"}})
+	reject(search, args{"vendors": []string{"lab", " "}})
+	reject("netdisco.device.neighbors", args{"device": "192.0.2.10", "vlan": 0})
 	reject(search, args{"name": "0", "vendor": "test"})
 	reject(search, args{"vendors": []string{"0"}})
 	reject(search, args{"layers": []string{"2", "8"}})
@@ -120,9 +127,9 @@ func TestScopedSearchBudget(t *testing.T) {
 				}
 				rows := make([]args, count)
 				for i := range rows {
-					rows[i] = args{"ip": "192.0.2.11", "name": "private"}
+					rows[i] = args{"ip": fmt.Sprintf("2001:db8::%x", offset+i+1), "name": "private"}
 					if i < visible {
-						rows[i] = args{"ip": "192.0.2.10", "name": "visible"}
+						rows[i] = args{"ip": []string{"192.0.2.10", "192.0.2.99"}[i], "name": "visible"}
 						if tc.reason == "bytes" {
 							rows[i]["model"] = strings.Repeat("x", 64<<10)
 						}
@@ -143,7 +150,7 @@ func TestScopedSearchBudget(t *testing.T) {
 			if err := json.Unmarshal([]byte(doc), &got); err != nil {
 				t.Fatal(err)
 			}
-			if requests.Load() != 5 || got.Result.Count != tc.count || got.Result.Truncated != (tc.reason != "") || got.Result.Reason != tc.reason || strings.Contains(doc, "private") || strings.Contains(doc, "192.0.2.11") {
+			if requests.Load() != 5 || got.Result.Count != tc.count || got.Result.Truncated != (tc.reason != "") || got.Result.Reason != tc.reason || strings.Contains(doc, "private") || strings.Contains(doc, "2001:db8:") {
 				t.Fatalf("%d requests: %s", requests.Load(), doc)
 			}
 		})
@@ -153,10 +160,10 @@ func TestScopedSearchBudget(t *testing.T) {
 func TestArchivedNodeSearch(t *testing.T) {
 	t.Parallel()
 	const (
-		active   = `{"ip":"198.51.100.1","mac":"a","router_ip":"192.0.2.10","vrf":"","active":true}`
-		archived = `{"ip":"198.51.100.1","mac":"b","router_ip":"192.0.2.10","vrf":"blue","active":false}`
-		hidden   = `{"ip":"198.51.100.1","mac":"c","router_ip":"192.0.2.11","vrf":"internal","active":false}`
-		nbt      = `{"ip":"198.51.100.1","mac":"d","nbname":"old","nbuser":"private","active":false}`
+		active   = `{"ip":"198.51.100.1","mac":"02:00:00:00:00:01","router_ip":"192.0.2.10","vrf":"","active":true}`
+		archived = `{"ip":"198.51.100.1","mac":"02:00:00:00:00:02","router_ip":"192.0.2.10","vrf":"blue","active":false}`
+		hidden   = `{"ip":"198.51.100.1","mac":"02:00:00:00:00:03","router_ip":"192.0.2.11","vrf":"internal","active":false}`
+		nbt      = `{"ip":"198.51.100.1","mac":"02:00:00:00:00:04","nbname":"old","nbuser":"private","active":false}`
 	)
 	r, scoped := registry(t, func(w http.ResponseWriter, req *http.Request) {
 		query := req.URL.Query()
@@ -291,10 +298,10 @@ func TestTypedSearchArguments(t *testing.T) {
 	type filter string
 	r, ctx := registry(t, func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query()
-		if q.Get("name") != "sw" || !slices.Equal(q["vendor"], []string{"0", "lab"}) {
+		if q.Get("name") != "sw" || q.Has("model") || !slices.Equal(q["vendor"], []string{"0", "lab"}) {
 			t.Errorf("validated arguments lost on the wire: %v", q)
 		}
-		_, _ = io.WriteString(w, `[{"ip":"192.0.2.10"},{"ip":"192.0.2.10"}]`)
+		_, _ = io.WriteString(w, `[{"ip":"192.0.2.10"},{"ip":"192.0.2.99"}]`)
 	})
 	for _, limit := range []any{int64(1), json.Number("1e0")} {
 		doc := call(ctx, t, r, "device.search", args{
@@ -308,21 +315,31 @@ func TestTypedSearchArguments(t *testing.T) {
 
 func TestSearchValidatesWholePage(t *testing.T) {
 	t.Parallel()
+	rows := make([]string, 101)
+	for i := range rows {
+		rows[i] = fmt.Sprintf(`{"ip":"2001:db8::%x"}`, i+1)
+	}
 	const (
 		device = `{"ip":"192.0.2.10"}`
-		node   = `{"switch":"192.0.2.10","vlan":"0100","mac":"02:00:00:00:00:01"}`
+		node   = `{"switch":"192.0.2.10","vlan":"0100","port":"Gi1","mac":"02:00:00:00:00:01"}`
 	)
 	for _, tc := range []struct {
 		name, id string
 		in       args
 		rows     string
 	}{
+		{"missing sighting VLAN", "device.nodes", args{"device": "192.0.2.10", "limit": 1},
+			node + `,{"switch":"192.0.2.10","port":"Gi1","mac":"02:00:00:00:00:02"}`},
+		{"missing tag flag", "device.port_vlans", args{"device": "192.0.2.10"},
+			`{"ip":"192.0.2.10","port":"Gi1","vlan":100,"native":true}`},
 		{"mismatched VLAN", "vlan.nodes", args{"vlan": 100, "limit": 1},
 			node + "," + node + `,{"switch":"192.0.2.10","vlan":"101"}`},
 		{"malformed IP", "device.search", args{"q": "sw", "limit": 1},
-			device + "," + device + `,{"ip":"invalid"}`},
+			device + `,{"ip":"192.0.2.99"},{"ip":"invalid"}`},
+		{"duplicate canonical address", "device.search", args{"q": "sw", "limit": 1},
+			device + `,{"ip":"::ffff:192.0.2.10"}`},
 		{"oversized page", "device.search", args{"q": "sw", "limit": 1},
-			strings.Repeat(device+",", 100) + device},
+			strings.Join(rows, ",")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -334,5 +351,26 @@ func TestSearchValidatesWholePage(t *testing.T) {
 				t.Fatalf("partial result for an invalid page: %v, %v", doc, err)
 			}
 		})
+	}
+}
+
+func TestSearchRejectsDuplicateAcrossPages(t *testing.T) {
+	t.Parallel()
+	r, ctx := registry(t, func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Query().Get("offset") == "100" {
+			_, _ = io.WriteString(w, `[{"ip":"::ffff:192.0.2.10"}]`)
+			return
+		}
+		rows := []args{{"ip": "192.0.2.10"}}
+		for i := range 99 {
+			rows = append(rows, args{"ip": fmt.Sprintf("2001:db8::%x", i+1)})
+		}
+		if err := json.NewEncoder(w).Encode(rows); err != nil {
+			t.Error(err)
+		}
+	})
+	doc, err := r.Call(ctx, "netdisco.device.search", args{"q": "sw"}, operator.Grants{"collect": true})
+	if doc != nil || !errors.Is(err, operator.ErrResult) {
+		t.Fatalf("partially accepted duplicate identity, err=%v", err)
 	}
 }

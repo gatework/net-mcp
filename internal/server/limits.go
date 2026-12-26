@@ -203,17 +203,9 @@ func deviceKeys(devices []device.Device) []string {
 
 type reservedAddressesKey struct{}
 
-type addressSelection interface {
-	FreezeAddresses(ctx context.Context, addresses []netip.Addr) (context.Context, bool)
-}
-
 // Exact positive addresses give the admission layer a finite upper bound.
 // An arbitrary selector, a native lookup, or an old provider retains fleet exclusivity.
 func freezeAddressSelection(ctx context.Context, op operator.Operation, args map[string]any) context.Context {
-	native, ok := any(op).(addressSelection)
-	if !ok {
-		return ctx
-	}
 	selected, err := selectors(args, "select")
 	if err != nil || len(selected) == 0 {
 		return ctx
@@ -229,7 +221,7 @@ func freezeAddressSelection(ctx context.Context, op operator.Operation, args map
 		addresses = append(addresses, addr)
 		keys = append(keys, addr.String())
 	}
-	frozen, ok := native.FreezeAddresses(ctx, addresses)
+	frozen, ok := op.FreezeAddresses(ctx, addresses)
 	if !ok {
 		return ctx
 	}

@@ -146,6 +146,8 @@ func queryFailure(id string, err error) (object, error) {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return nil, err
+	case errors.Is(err, sdk.ErrInvalidArgument):
+		return nil, operator.ErrArguments
 	case errors.Is(err, sdk.ErrInvalidResponse):
 		return nil, operator.ErrResult
 	case errors.Is(err, sdk.ErrResponseTooLarge):

@@ -28,6 +28,27 @@
 
 托管服务要求四域各自的完整环境权限。查询使用 `read`，基线模型另要求 `sensitive_read`，刷新使用 `collect`。带站点或设备限制的身份不开放完整环境视图。模型无命令正文、配置原文和凭据。IP、MAC 等标识符仍需按运维数据处理。
 
+## 按原始回执重新解析
+
+`fabric.reproject` 和 `wireless.reproject` 均要求环境读取权限，只接受当前环境内固定的批次、设备键、表和分页参数。完整目录直接调用 `fabric_reproject` 或 `wireless_reproject`。紧凑目录可使用下面的调用。
+
+```json
+{"name":"netops_operation_read","arguments":{"operation":"fabric.reproject","arguments":{"collection_id":"BATCH","device_key":"KEY","table":"segments","limit":20}}}
+```
+
+| 领域 | 默认表 | 其他表 | 解析契约 |
+|---|---|---|---|
+| Fabric | `segments` | `bindings`、`peers` | `fabric.observation/1` |
+| 无线 | `bindings` | `aps` | `wireless.observation/1` |
+
+只在当前查询中解析命令回执，不写库、不连接设备。记录 `result.parser_version`、`result.observations`、`evidence` 和 `issues`。缺逐命令证明可见 `receipt_unverified`，维度与证明不能对应可见 `projection_unverified`。身份、命令或正文摘要冲突会拒绝读取。后续页沿用原批次和同一解析操作。需要新证据时，另行授权并使用带选择器的 `.refresh`。
+
+## 服务资源和故障
+
+HTTP 与 stdio 的 `tools/call` 共享服务连接池，最多 16 个连接，每个管理地址 2 个。每次调用单独分配 5 分钟时限，已有更短期限仍有效。后台监听与启动它的调用共用同一时限和额度。客户端仍可提前取消监听。工具发现不会消耗采集预算。
+
+单命令终端上限默认 64 MiB。请求累计采集上限为每管理地址 128 MiB、所有地址合计 256 MiB。操作注册表累计允许 32 MiB 的 JSON 结果，含嵌套操作。此限制不涵盖 MCP 信封、协议内重复展示、文件传输或 JSON 编码的瞬时内存。遇到 `limit_exceeded`，先核对已提交的批次 ID，再缩小目标范围或分页。中断和超限均不能证明已发生的写入已撤销。
+
 ## 调用示例
 
 以下是统一端点的 `tools/call` 参数。将示例中的 ID 和设备键替换成上一步返回值。

@@ -1,6 +1,6 @@
 # Netdisco 接入与验收
 
-net-mcp v0.6.1 使用 [go-netdisco v0.3.1](https://github.com/gatework/go-netdisco/releases/tag/v0.3.1)，见[版本与迁移说明](migration.md)。网关只连接配置指定的 Netdisco 安装和租户。网关最低 Go 版本为 1.27。未指定 `--netdisco-config` 时，默认目录和个人会话不会连接 Netdisco。
+网关使用 [go-netdisco v0.4.0](https://github.com/gatework/go-netdisco/releases/tag/v0.4.0)，见[版本与迁移说明](migration.md)。网关只连接配置指定的 Netdisco 安装和租户。网关最低 Go 版本为 1.27。未指定 `--netdisco-config` 时，默认目录和个人会话不会连接 Netdisco。
 
 ## 先接通只读查询
 
@@ -78,7 +78,7 @@ net-mcp token issue --actor noc --module netdisco --permission online_read --ttl
 
 [完整操作矩阵](netdisco-coverage.md)标出每项上游请求、SDK 方法、网关操作、权限和验证用例。完整配置可注册 74 个查询工具，其中 35 个是具名报表操作。SSID 汇总和明细共用上游路径，空字符串仍表示明细。定位和端口问题汇总复用现有路由。登录、登出由服务端负责。非默认报表由 SDK 的 `Reports.List` 和 `Reports.Run[T]` 独立调用。
 
-下表列出六个既有工具。新增 `device.*` 与 `port.*` 查询使用同样的管理地址和原始端口名。`device.neighbors` 只输出可见节点地址及两端可见的连接，列表分别应用条数限制，共享结果字节预算。`port.search` 支持文字、MAC、数字 VLAN 查询。`vlan.search` 可按编号或名称搜索。`node.search` 支持 IP、前缀、MAC、名称和历史记录。路由来源不明的 IP 关联、没有可见归属的 NetBIOS 与无线观测仅在全环境授权下返回。`node.search`、终端枚举、端口日志元数据和 SSID 明细等操作需要 `sensitive_read`。
+下表列出六个既有工具。新增 `device.*` 与 `port.*` 查询使用同样的管理地址和原始端口名。`device.neighbors` 只输出可见节点地址及两端可见的连接，列表分别应用条数限制，共享结果字节预算。可选的拓扑 VLAN 取值为 1–4095，不限制 VLAN 时省略该字段。`port.search` 支持文字、MAC、数字 VLAN 查询。`vlan.search` 可按编号或名称搜索。`node.search` 支持 IP、前缀、MAC、名称和历史记录。路由来源不明的 IP 关联、没有可见归属的 NetBIOS 与无线观测仅在全环境授权下返回。`node.search`、终端枚举、端口日志元数据和 SSID 明细等操作需要 `sensitive_read`。
 
 `netdisco.statistics`、全局报表、队列状态与后台列表、用户列表要求相应的全环境授权。设备受限的 `queue.jobs` 必须显式指定 `device`。任务原始载荷、操作日志正文、令牌提示和凭据不进入结果。
 

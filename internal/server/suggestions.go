@@ -144,15 +144,7 @@ func (r *catalogRegistry) stdioSuggestion(grants operator.Grants, row map[string
 // Always render CLI arguments from the same validated operation and scope as
 // the structured action. Never forward a provider-supplied argument vector.
 func renderSuggestion(row map[string]any, op operator.Operation, args map[string]any) bool {
-	renderer, ok := any(op).(interface {
-		CommandLine(args map[string]any) ([]string, error)
-	})
-	if !ok {
-		// Linked older declarations may not support CLI rendering.
-		delete(row, "cli")
-		return true
-	}
-	argv, err := renderer.CommandLine(args)
+	argv, err := op.CommandLine(args)
 	if err != nil {
 		return false
 	}

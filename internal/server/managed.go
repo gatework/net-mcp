@@ -17,7 +17,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/device"
+
+	failurecode "github.com/gatework/netops/failure"
 	"github.com/gatework/netops/operator"
 )
 
@@ -66,18 +67,13 @@ type Managed struct {
 
 // NewManaged compiles every schema before admitting any requests.
 func NewManaged(module, version, inventory, policy string, ops []operator.Operation, ceiling map[string]bool, store *security.Store, logger *slog.Logger, limits *Limits, middleware ...mcp.Middleware) (*Managed, error) {
-	rules := accessDeclarations(module, ops)
+	rules := make(map[string]access, len(ops))
 	ops = addManagedChanges(slices.Clone(ops), store, policy, ceiling, limits)
 	for i, op := range ops {
 		ops[i].InputSchema = managedInputSchema(op.InputSchema)
-		if src, ok := any(op).(interface{ ManagedAccess() (string, string) }); ok {
-			p, s := src.ManagedAccess()
-			if p == "" {
-				delete(rules, op.ID)
-			}
-			if p != "" && s != "" {
-				rules[op.ID] = access{p, s}
-			}
+		permission, scope := op.ManagedAccess()
+		if permission != "" && scope != "" {
+			rules[op.ID] = access{permission, scope}
 		}
 	}
 	r, err := newCatalogRegistry(ops)
@@ -228,8 +224,8 @@ func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.Call
 		resultStart := time.Now()
 		defer func() { resultTime = time.Since(resultStart) }()
 		reply, status := managedResult(ctx, op, args, doc, err, m.registry, func(row map[string]any) bool { return m.projectSuggestion(ctx, id, row) })
-		if status == "interrupted" && err != nil {
-			reply = progress.interrupted(op.ID)
+		if err != nil && (status == "interrupted" || status == "limit_exceeded") {
+			reply = progress.failed(op.ID, status)
 		}
 		return reply, status
 	})
@@ -248,6 +244,8 @@ func managedResult(ctx context.Context, op operator.Operation, args, doc map[str
 		switch {
 		case invalidArguments(err):
 			code = "invalid_arguments"
+		case failurecode.Primary(err) == failurecode.CodeLimit:
+			code = string(failurecode.CodeLimit)
 		case errors.Is(err, operator.ErrResult):
 			code = "invalid_result"
 		case errors.Is(err, errRateLimited):
@@ -346,14 +344,10 @@ func allowedSuggestion(v any, allow func(map[string]any) bool) bool {
 	return ok && allow(row)
 }
 
-type deviceFilter interface {
-	WithDeviceAuthorization(ctx context.Context, allow func(string, device.Device) bool) context.Context
-}
-
 func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[string]any, visible []operator.Operation) (map[string]any, error) {
 	if op.ID == "netops.describe" {
 		var scoped bool
-		ctx, scoped = projectCatalog(ctx, op, visible)
+		ctx, scoped = op.ProjectCatalog(ctx, visible)
 		if !scoped {
 			doc, err := describeVisible(visible, args)
 			if err != nil {
@@ -384,15 +378,4 @@ func describeVisible(visible []operator.Operation, args map[string]any) (map[str
 		result = visible[index]
 	}
 	return map[string]any{"schema": "netops.describe.v1", "status": "ok", "generated": time.Now().UTC(), "result": result, "issues": []any{}, "next_actions": []any{}, "evidence": []any{}}, nil
-}
-
-// Older suites have the v1 exact-or-full contract. Newer declarations opt in
-// to scoped native discovery so their pagination and filters remain intact.
-func projectCatalog(ctx context.Context, op operator.Operation, visible []operator.Operation) (context.Context, bool) {
-	if native, ok := any(op).(interface {
-		ProjectCatalog(ctx context.Context, visible []operator.Operation) (context.Context, bool)
-	}); ok {
-		return native.ProjectCatalog(ctx, visible)
-	}
-	return ctx, false
 }

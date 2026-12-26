@@ -76,9 +76,13 @@ func stdioHandler(registry *catalogRegistry, op operator.Operation, grants opera
 			if err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 				return progress.interrupted(op.ID), "interrupted"
 			}
-			return managedResult(ctx, op, args, result, err, registry, func(row map[string]any) bool {
+			reply, status := managedResult(ctx, op, args, result, err, registry, func(row map[string]any) bool {
 				return registry.stdioSuggestion(grants, row)
 			})
+			if err != nil && status == "limit_exceeded" {
+				reply = progress.failed(op.ID, status)
+			}
+			return reply, status
 		})
 		return reply, nil
 	}

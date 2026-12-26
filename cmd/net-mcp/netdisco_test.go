@@ -146,7 +146,7 @@ func TestNetdiscoHTTP(t *testing.T) {
 		case "/api/v1/search/device":
 			_, _ = io.WriteString(w, `[{"ip":"192.0.2.11"},{"ip":"192.0.2.10","name":"west","log":"private"},{"ip":"192.0.2.12"}]`)
 		case "/api/v1/object/device/192.0.2.10/port/Gi1/0/1/active_nodes_with_age":
-			_, _ = io.WriteString(w, `[{"mac":"02:00:00:00:00:01","switch":"192.0.2.10","port":"Gi1/0/1"}]`)
+			_, _ = io.WriteString(w, `[{"mac":"02:00:00:00:00:01","switch":"192.0.2.10","port":"Gi1/0/1","vlan":"100"}]`)
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 		}

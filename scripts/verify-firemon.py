@@ -332,13 +332,38 @@ def cloud_comparison(client, binary, env, directory, artifacts):
     actual = client.call("firemon_search", args)["result"]
     for field in ("decision", "matched_policies", "matched_traffic", "baseline"):
         require(actual[field] == expected[field], f"cloud search differs in {field}")
-    planned = client.call("firemon_search_plan", {**args, "export": True})
+    # An exception to an explicit deny needs separate approval. This MCP
+    # operation cannot authorize one or export an executable plan for it.
+    blocked = client.call("firemon_search_plan", {**args, "export": True})
+    conflict = blocked["result"]
+    require(blocked["status"] == "needs_review" and conflict["decision"] == expected["decision"]
+            and conflict["decision"].get("matches") == ["lab-deny-office"] and conflict.get("review")
+            and not any(conflict.get(k) for k in ("artifact", "forward", "rollback")) and not blocked["artifacts"],
+            "explicit cloud denial did not stop design and export")
+
+    # Outside the denied group the default permits HTTPS. Request an
+    # explicit policy for that flow to exercise the approved export path.
+    request = {**args, "src": "198.51.100.2", "require-explicit": True, "export": True}
+    planned = client.call("firemon_search_plan", request)
+    result = planned["result"]
+    require(planned["status"] == "findings" and result["decision"].get("default") is True
+            and result["decision"]["verdict"] == "allowed" and result["baseline"] == expected["baseline"],
+            "cloud plan did not identify the need for an explicit policy")
     paths = planned["artifacts"]
-    package, = [p for p in paths if p.endswith(".cloudplan")]
-    script, = [p for p in paths if p.endswith(".fw") and not p.endswith(".rollback.fw")]
-    require(any(p.endswith(".rollback.fw") for p in paths), "missing cloud rollback script")
+    package = result["artifact"]
+    base = package.removesuffix(".cloudplan")
+    script, rollback = base + ".fw", base + ".rollback.fw"
+    require(package.endswith(".cloudplan") and sorted(paths) == sorted([package, script, rollback]),
+            "cloud export did not contain exactly the plan and its two companion scripts")
+    order = json.loads((artifacts / package).read_bytes())
+    require(order["intent"] == {"source": request["src"], "destination": request["dst"],
+                                "service": request["service"], "action": "accept", "require_explicit": True}
+            and (artifacts / script).read_text() == order["forward"] == result["forward"]
+            and (artifacts / rollback).read_text() == order["rollback"] == result["rollback"],
+            "cloud plan or companion scripts changed the requested scope")
     review = client.call("firemon_change_cloud_review", {"plan-file": package, "reviewed-script": script})
-    require(review["status"] == "ok" and review["result"]["digest"], "cloud plan replay failed")
+    require(review["status"] == "ok" and review["result"]["digest"] == order["digest"] == Path(base).name,
+            "cloud plan replay changed the exported digest")
     verify = client.call("firemon_order_verify", {"file": package})
     require(verify["status"] == "needs_review", "cloud order missing execution evidence was accepted")
     hybrid = {"device-config": "backups/LAB-192.0.2.30.txt", "cloud-snapshot": "cloud.json",

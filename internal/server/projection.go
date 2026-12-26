@@ -103,9 +103,6 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 		}
 	}
 	switch a.Scope {
-	case "device_filter":
-		_, ok := any(op).(deviceFilter)
-		return ok
 	case "cross_module":
 		return fullCoverage(key, a.Permission)
 	case "diagnostic_sources":

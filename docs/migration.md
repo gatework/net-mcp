@@ -1,5 +1,11 @@
 # Netdisco 接入迁移
 
+## 升级到 go-netdisco v0.4.0
+
+- `netdisco_device_search` 不接受空白筛选值、单值 `"false"` 或首尾带空白的模糊查询 `" 0 "`。查询最多扫描五页，每页一百台。已扫描的结果如有重复管理地址，包括同一地址的 IPv4 映射形式，网关会拒绝整次查询。
+- `netdisco_device_neighbors` 的 `vlan` 改为 1–4095。省略字段即可不限制 VLAN。节点导入仍允许 VLAN 0。
+- 更新测试夹具时为每条终端记录提供完整 MAC、交换机地址、端口及数字 VLAN 文本，端口 VLAN 关系还须包含 `native` 和 `egress_tag`。活跃标记缺失时仍表示未知。详见 [SDK 迁移说明](https://github.com/gatework/go-netdisco/blob/v0.4.0/docs/migration.md)。
+
 ## 从 net-mcp v0.6.0 升级到 v0.6.1
 
 网关使用 [go-netdisco v0.3.1](https://github.com/gatework/go-netdisco/blob/v0.3.1/docs/migration.md)。工具 ID 和审批记录格式不变。检查已保存的参数与结果处理逻辑。
