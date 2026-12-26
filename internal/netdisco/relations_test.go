@@ -34,7 +34,7 @@ func TestAttributedRelations(t *testing.T) {
 		case "/api/v1/object/device/192.0.2.10/ports":
 			data = `[{"ip":"192.0.2.11","port":"private"}]`
 		case "/api/v1/object/vlan/100/nodes":
-			data = `[{"switch":"192.0.2.11","mac":"private","vlan":"100"},{"switch":"192.0.2.10","mac":"private","vlan":"200"},{"switch":"192.0.2.10","mac":"visible","vlan":"0100","port_remote_ip":"private"}]`
+			data = `[{"switch":"192.0.2.11","mac":"private","vlan":"100"},{"switch":"192.0.2.10","mac":"visible","vlan":"0100","port_remote_ip":"private"}]`
 		case "/api/v1/search/node":
 			if q.Get("archived") != "false" || q.Has("partial") {
 				t.Error(q)

@@ -80,7 +80,10 @@ func (s *Service) portRelations() []operator.Operation {
 		}),
 		portRelation(s, "last_node", "查询该端口最近发现的终端。", p.LastNode, func(_ scope, ref sdk.PortRef, r sdk.LastNode) (sighting, bool) { return sightingAt(ref, r.Node) }),
 		portRows(s, "node_history", "查询端口历史及当前 MAC 记录。", p.Nodes, sightingAt),
-		portRows(s, "active_nodes", "查询端口活跃 MAC 和时间范围。", p.ActiveNodes, sightingAt),
+		portRows(s, "active_nodes", "查询端口活跃 MAC 和时间范围。", p.ActiveNodes, func(ref sdk.PortRef, r sdk.Node) (sighting, bool) {
+			row, ok := sightingAt(ref, r)
+			return row, ok && !inactive(r)
+		}),
 		portRows(s, "nodes_with_age", "查询含观测时长的端口历史和当前 MAC。", p.NodesWithAge, func(ref sdk.PortRef, r sdk.NodeWithAge) (sighting, bool) {
 			row, ok := sightingAt(ref, r.Node)
 			row.Age = r.TimeLastAge
@@ -106,11 +109,20 @@ type sighting struct {
 	Manufacturer *string `json:"manufacturer,omitempty"`
 }
 
+func inactive(r sdk.Node) bool {
+	return r.Active != nil && !*r.Active
+}
+
+func manufacturerName(m *sdk.Manufacturer) *string {
+	if m == nil {
+		return nil
+	}
+	return m.Company
+}
+
 func nodeRow(r sdk.Node) sighting {
 	out := sighting{MAC: r.MAC, Device: r.Switch, Port: r.Port, VLAN: r.VLAN, Active: r.Active, First: r.TimeFirst, Last: r.TimeLast, Uplink: r.PortIsUplink}
-	if r.Manufacturer != nil {
-		out.Manufacturer = r.Manufacturer.Company
-	}
+	out.Manufacturer = manufacturerName(r.Manufacturer)
 	return out
 }
 

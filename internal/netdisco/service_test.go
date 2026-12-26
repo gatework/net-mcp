@@ -181,3 +181,33 @@ func TestConfigurationBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestQueueWindowRejectsWrongDevice(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		q := req.URL.Query()
+		if q.Get("device") != "192.0.2.10" || q.Get("limit") != "2" {
+			t.Error(q)
+		}
+		_, _ = io.WriteString(w, `[{"job":3,"device":"192.0.2.10","action":"discover"},{"job":2,"device":"192.0.2.11","action":"private"}]`)
+	}))
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "inventory.yaml")
+	if err := os.WriteFile(path, []byte(inventory), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "environment: lab\nurl: " + srv.URL + "\nread_token: fixture-reader\nread_username: reader\nmanagement:\n  admin_read: {username: admin, token: fixture-admin}\n"
+	s, err := netdisco.NewManaged([]byte(cfg), "lab", path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := operator.NewRegistry(s.Operations())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped := operator.Operation{}.WithDeviceAuthorization(t.Context(), func(_ string, d device.Device) bool { return d.Site == "west" })
+	doc, err := r.Call(scoped, "netdisco.queue.jobs", args{"device": "192.0.2.10", "limit": 1}, operator.Grants{"collect": true})
+	if !errors.Is(err, operator.ErrResult) || doc != nil {
+		t.Fatalf("mismatched queue window reported as complete: %v", err)
+	}
+}

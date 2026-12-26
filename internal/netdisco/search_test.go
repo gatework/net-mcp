@@ -53,6 +53,19 @@ func TestSearchConstraints(t *testing.T) {
 	const search = "netdisco.device.search"
 	reject(search, args{"limit": 1, "matchall": true})
 	reject(search, args{"q": "sw", "ip": "192.0.2.10"})
+	reject(search, args{"q": "0"})
+	reject(search, args{"name": "0", "vendor": "test"})
+	reject(search, args{"vendors": []string{"0"}})
+	reject(search, args{"layers": []string{"2", "8"}})
+	reject(search, args{"vendors": []any{}})
+	reject(search, args{"name": 123})
+	reject(search, args{"unknown": "sw"})
+	op, _ := r.Lookup(search)
+	for _, mac := range []string{"bad", "00:00:00:00:00:00"} {
+		if _, err := op.Invoke(ctx, args{"mac": mac}); !errors.Is(err, operator.ErrArguments) {
+			t.Errorf("invalid MAC: %v", err)
+		}
+	}
 	for _, key := range []string{"name", "location", "dns", "description", "mac", "model", "vendor", "models", "vendors", "os", "os_ver", "layers"} {
 		var value any = "test"
 		if slices.Contains([]string{"models", "vendors", "os", "os_ver", "layers"}, key) {
@@ -65,7 +78,7 @@ func TestSearchConstraints(t *testing.T) {
 		reject("netdisco.queue.jobs", args{key: "0"})
 	}
 	for _, in := range []args{
-		{"q": "sw", "limit": 1, "matchall": false}, {"ip": "192.0.2.10", "matchall": false},
+		{"vendors": []string{"0", "lab"}}, {"q": "sw", "limit": 1, "matchall": false}, {"ip": "192.0.2.10", "matchall": false},
 		{"ip": "192.0.2.10", "vendor": "test"}, {"ip": "192.0.2.10", "name": "sw", "matchall": true},
 		{"name": "sw", "vendors": []string{"test"}, "matchall": false},
 	} {
@@ -194,5 +207,132 @@ func TestNodeSearchUnknownBinding(t *testing.T) {
 	}
 	if strings.Contains(doc, `"vrf"`) {
 		t.Fatalf("unknown VRF reported as the default: %s", doc)
+	}
+}
+
+func TestNodeSearchManufacturerScope(t *testing.T) {
+	t.Parallel()
+	r, _ := registry(t, func(w http.ResponseWriter, req *http.Request) {
+		q := req.URL.Query()
+		if q.Get("show_vendor") != "true" {
+			t.Errorf("wrong vendor request %v", q)
+		}
+		const visible = `{"ip":"198.51.100.1","mac":"02:00:00:00:00:01","router_ip":"192.0.2.10","vrf":"","manufacturer":{"company":"Vendor A","range":"private"}}`
+		if q.Get("q") == "sensor" {
+			_, _ = io.WriteString(w, `{"macs":[`+visible+`,
+				{"ip":"198.51.100.2","mac":"02:00:00:00:00:02","router_ip":"192.0.2.11","vrf":"","manufacturer":{"company":"private"}}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"ips":[`+visible+`],
+			"netbios":[{"mac":"02:00:00:00:00:01","nbname":"host","manufacturer":{"company":"Vendor B","range":"private"}}],
+			"wireless":[{"mac":"02:00:00:00:00:01","ssid":"lab","manufacturer":{"company":"Vendor C","range":"private"}}]}`)
+	})
+	for _, tc := range []struct {
+		name, query string
+		full        bool
+		want        string
+	}{
+		{"scoped address", "sensor", false, "Vendor A"},
+		{"scoped MAC", "02:00:00:00:00:01", false, "Vendor A"},
+		{"global NetBIOS", "02:00:00:00:00:01", true, "Vendor B"},
+		{"global wireless", "02:00:00:00:00:01", true, "Vendor C"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := operator.Operation{}.WithDeviceAuthorization(t.Context(), func(module string, d device.Device) bool {
+				return module == "netdisco" && (tc.full || d.Site == "west")
+			})
+			doc := call(ctx, t, r, "node.search", args{"q": tc.query, "show_vendor": true})
+			if !strings.Contains(doc, tc.want) || strings.Contains(doc, "private") || (!tc.full && (strings.Contains(doc, "Vendor B") || strings.Contains(doc, "Vendor C"))) {
+				t.Errorf("vendor projection: %s", doc)
+			}
+		})
+	}
+}
+
+func TestInactiveSightings(t *testing.T) {
+	t.Parallel()
+	r, ctx := registry(t, func(w http.ResponseWriter, req *http.Request) {
+		rows := `[{"switch":"192.0.2.10","port":"Gi1","mac":"02:00:00:00:00:01","vlan":"100","active":false}]`
+		if req.URL.Path == "/api/v1/search/node" {
+			rows = `{"sightings":` + rows + "}"
+		}
+		_, _ = io.WriteString(w, rows)
+	})
+	for _, tc := range []struct {
+		name string
+		in   args
+	}{
+		{"port.nodes", args{"device": "192.0.2.10", "port": "Gi1"}},
+		{"port.active_nodes", args{"device": "192.0.2.10", "port": "Gi1"}},
+		{"device.nodes", args{"device": "192.0.2.10", "active_only": true}},
+		{"vlan.nodes", args{"vlan": 100, "active_only": true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			doc, err := r.Call(ctx, "netdisco."+tc.name, tc.in, operator.Grants{"collect": true})
+			if !errors.Is(err, operator.ErrResult) || doc != nil {
+				t.Errorf("inactive row accepted for active lookup: %v", err)
+			}
+		})
+	}
+	doc := call(ctx, t, r, "node.locate", args{"mac": "02:00:00:00:00:01"})
+	if !strings.Contains(doc, `"results":[]`) || strings.Contains(doc, "netdisco.port.get") {
+		t.Fatalf("inactive sighting became an actionable location: %s", doc)
+	}
+	history := call(ctx, t, r, "vlan.nodes", args{"vlan": 100, "active_only": false})
+	if !strings.Contains(history, `"active":false`) {
+		t.Fatal("explicit history lookup lost inactive row")
+	}
+}
+
+func TestTypedSearchArguments(t *testing.T) {
+	t.Parallel()
+	type filter string
+	r, ctx := registry(t, func(w http.ResponseWriter, req *http.Request) {
+		q := req.URL.Query()
+		if q.Get("name") != "sw" || !slices.Equal(q["vendor"], []string{"0", "lab"}) {
+			t.Errorf("validated arguments lost on the wire: %v", q)
+		}
+		_, _ = io.WriteString(w, `[{"ip":"192.0.2.10"},{"ip":"192.0.2.10"}]`)
+	})
+	for _, limit := range []any{int64(1), json.Number("1e0")} {
+		doc := call(ctx, t, r, "device.search", args{
+			"name": filter("sw"), "vendors": []filter{"0", "lab"}, "limit": limit,
+		})
+		if !strings.Contains(doc, `"count":1`) || !strings.Contains(doc, `"truncated_by":"count"`) {
+			t.Errorf("limit %T ignored: %s", limit, doc)
+		}
+	}
+}
+
+func TestSearchValidatesWholePage(t *testing.T) {
+	t.Parallel()
+	const (
+		device = `{"ip":"192.0.2.10"}`
+		node   = `{"switch":"192.0.2.10","vlan":"0100","mac":"02:00:00:00:00:01"}`
+	)
+	for _, tc := range []struct {
+		name, id string
+		in       args
+		rows     string
+	}{
+		{"mismatched VLAN", "vlan.nodes", args{"vlan": 100, "limit": 1},
+			node + "," + node + `,{"switch":"192.0.2.10","vlan":"101"}`},
+		{"malformed IP", "device.search", args{"q": "sw", "limit": 1},
+			device + "," + device + `,{"ip":"invalid"}`},
+		{"oversized page", "device.search", args{"q": "sw", "limit": 1},
+			strings.Repeat(device+",", 100) + device},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r, ctx := registry(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, "["+tc.rows+"]")
+			})
+			doc, err := r.Call(ctx, "netdisco."+tc.id, tc.in, operator.Grants{"collect": true})
+			if !errors.Is(err, operator.ErrResult) || doc != nil {
+				t.Fatalf("partial result for an invalid page: %v, %v", doc, err)
+			}
+		})
 	}
 }

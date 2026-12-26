@@ -1,5 +1,14 @@
 # Netdisco 接入迁移
 
+## 从 net-mcp v0.6.0 升级到 v0.6.1
+
+网关使用 [go-netdisco v0.3.1](https://github.com/gatework/go-netdisco/blob/v0.3.1/docs/migration.md)。工具 ID 和审批记录格式不变。检查已保存的参数与结果处理逻辑。
+
+- `netdisco_device_search` 拒绝单值 `"0"`，例如 `{"q":"0"}` 或 `{"vendors":["0"]}`。上游可能丢弃这些条件并返回所有设备。不要在收到参数错误后删除条件重试。多值精确筛选 `{"vendors":["0","lab"]}` 仍可用。`mac` 须为非零 48 位地址，`layers` 使用 `"1"` 到 `"7"`。
+- `netdisco_device_nodes` 和 `netdisco_vlan_nodes` 默认查询活跃终端。若需历史记录，显式传 `{"vlan":100,"active_only":false}` 等参数。端口历史使用 `netdisco_port_node_history`。
+- 复核收到 `correlation=unavailable` 时保留原回执，稍后用相同的 `change_id` 只重试复核。缺少 `remaining_jobs` 时剩余数量未知。
+- 令牌签发期间撤权会阻止本机交付。签发成功但无法领取时先核对审计与账号状态，必要时发起独立撤销审批。
+
 ## 从 net-mcp v0.5.0 升级到 v0.6.0
 
 保留现有六个查询 ID、单设备重新发现 ID、审批命令和历史回执。Go 最低版本仍为 1.27。服务未配置 Netdisco 时行为保持不变。更新前备份私有配置，停服务后在原环境启动新版本，沿用原有 SQLite 安全库。无需更改表结构。

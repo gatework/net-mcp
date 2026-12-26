@@ -95,7 +95,7 @@ func (s *Service) nodes(ctx context.Context, a scope, args object) (object, erro
 	}
 	p := newPage[activeNode](args)
 	for _, row := range rows {
-		if addr(row.Switch) != ref.Device() || row.Port != ref.Name() {
+		if !atPort(ref, row.Switch, row.Port) || inactive(row.Node) {
 			return nil, operator.ErrResult
 		}
 		p.add(activeNode{MAC: row.MAC, VLAN: row.VLAN, TimeLast: row.TimeLast, Age: row.TimeLastAge})

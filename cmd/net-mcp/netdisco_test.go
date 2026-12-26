@@ -234,7 +234,11 @@ func TestNetdiscoStdio(t *testing.T) {
 		t.Fatal(names)
 	}
 	ndCall(t, session, "netdisco_device_get", ndArgs{"device": "192.0.2.10"}, "ok")
-	ndCall(t, session, "netdisco_device_get", ndArgs{"device": "192.0.2.11"}, "error")
+	denied := ndCall(t, session, "netdisco_device_get", ndArgs{"device": "192.0.2.11"}, "error")
+	issues := denied["issues"].([]any)
+	if len(issues) != 1 || issues[0].(ndArgs)["code"] != "permission_denied" {
+		t.Fatalf("unexpected scope denial: %v", issues)
+	}
 	ndCall(t, session, "netdisco_device_get", ndArgs{"device": "not-an-ip"}, "error")
 	ndCall(t, session, "netdisco_device_search", ndArgs{"q": "sw", "vendor": "Acme"}, "error")
 }

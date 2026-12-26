@@ -7,7 +7,7 @@ require (
 	github.com/gatework/baseline v0.15.0
 	github.com/gatework/fabric v0.21.0
 	github.com/gatework/firemon v0.22.0
-	github.com/gatework/go-netdisco v0.3.0
+	github.com/gatework/go-netdisco v0.3.1
 	github.com/gatework/netops v0.24.0
 	github.com/gatework/netops-cli v0.7.0
 	github.com/gatework/swtele v0.18.0

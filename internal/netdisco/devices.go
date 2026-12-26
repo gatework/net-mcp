@@ -2,8 +2,11 @@ package netdisco
 
 import (
 	"context"
+	"encoding/hex"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 
 	sdk "github.com/gatework/go-netdisco"
 	"github.com/gatework/netops/operator"
@@ -54,12 +57,19 @@ func (s *Service) device(ctx context.Context, a scope, args object) (object, err
 }
 
 func deviceSearchInput() object {
-	props := object{"q": text(128), "ip": text(45), "limit": listLimit(), "matchall": object{"type": "boolean", "default": true}}
+	props := object{"q": nonzeroText(128), "ip": nonzeroText(45), "limit": listLimit(), "matchall": object{"type": "boolean", "default": true}}
 	var filters []any
 	for _, key := range []string{"name", "location", "dns", "description", "mac", "model", "vendor", "models", "vendors", "os", "os_ver", "layers"} {
-		props[key] = text(128)
+		props[key] = nonzeroText(128)
 		if slices.Contains([]string{"models", "vendors", "os", "os_ver", "layers"}, key) {
-			props[key] = object{"type": "array", "items": text(128), "minItems": 1, "maxItems": 16}
+			item := text(128)
+			if key == "layers" {
+				item["pattern"] = "^0*[1-7]$"
+			}
+			props[key] = object{
+				"type": "array", "items": item, "minItems": 1, "maxItems": 16,
+				"not": object{"const": []string{"0"}},
+			}
 		}
 		filters = append(filters, object{"required": []string{key}})
 	}
@@ -77,20 +87,57 @@ func deviceSearchInput() object {
 	return schema
 }
 
+func validDeviceFilter(args object, key string) bool {
+	switch key {
+	case "q", "ip", "name", "location", "dns", "description", "model", "vendor":
+		s := value(args, key)
+		return s != "0" && validQuery(s)
+	case "mac":
+		raw := value(args, key)
+		var mac net.HardwareAddr
+		var err error
+		if len(raw) == 12 {
+			mac, err = hex.DecodeString(raw)
+		} else {
+			mac, err = net.ParseMAC(raw)
+		}
+		return err == nil && len(mac) == 6 && mac.String() != "00:00:00:00:00:00"
+	case "models", "vendors", "os", "os_ver", "layers":
+		values := stringList(args, key)
+		if len(values) == 0 || len(values) == 1 && values[0] == "0" {
+			return false
+		}
+		for _, v := range values {
+			if !validQuery(v) {
+				return false
+			}
+			if key == "layers" {
+				n, err := strconv.ParseUint(v, 10, 8)
+				if err != nil || n < 1 || n > 7 {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func deviceConditions(args object) (sdk.DeviceSearchOptions, error) {
 	conditions := 0
-	for key, v := range args {
-		if key == "limit" || key == "matchall" {
+	for key := range args {
+		switch key {
+		case "limit":
 			continue
-		}
-		conditions++
-		if str, ok := v.(string); ok && !validQuery(str) {
-			return sdk.DeviceSearchOptions{}, operator.ErrArguments
-		}
-		for _, str := range stringList(args, key) {
-			if !validQuery(str) {
+		case "matchall":
+			if optBool(args, key) == nil {
 				return sdk.DeviceSearchOptions{}, operator.ErrArguments
 			}
+		default:
+			if !validDeviceFilter(args, key) {
+				return sdk.DeviceSearchOptions{}, operator.ErrArguments
+			}
+			conditions++
 		}
 	}
 	if conditions == 0 || (conditions > 1 && args["q"] != nil) {
@@ -132,10 +179,16 @@ func (s *Service) search(ctx context.Context, a scope, args object) (object, err
 		if err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			ip := addr(row.IP)
-			if a.permits(ip) && (opts.IP == "" || ip.String() == opts.IP) && !p.add(describe(row.Device)) {
-				break
+		if len(rows) > pageSize {
+			return nil, operator.ErrResult
+		}
+		for i := range rows {
+			ip := addr(rows[i].IP)
+			if !ip.IsValid() {
+				return nil, operator.ErrResult
+			}
+			if !p.Truncated && a.permits(ip) && (opts.IP == "" || ip.String() == opts.IP) {
+				p.add(describe(rows[i].Device))
 			}
 		}
 		if p.Truncated || len(rows) < pageSize {

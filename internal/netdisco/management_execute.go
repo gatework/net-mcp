@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
+	"io"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 
 	sdk "github.com/gatework/go-netdisco"
@@ -79,7 +82,10 @@ func (s *Service) preflight(ctx context.Context, r managementReview, client *sdk
 func (s *Service) fieldState(ctx context.Context, r managementReview) (bool, error) {
 	ip := addr(r.IP)
 	d, err := s.reader.Devices.Get(ctx, ip)
-	if err != nil || addr(d.IP) != ip {
+	if err != nil {
+		return false, err
+	}
+	if addr(d.IP) != ip {
 		return false, operator.ErrDenied
 	}
 	fields := d.CustomFields
@@ -89,7 +95,10 @@ func (s *Service) fieldState(ctx context.Context, r managementReview) (bool, err
 			return false, operator.ErrArguments
 		}
 		port, err := s.reader.Ports.Get(ctx, ref)
-		if err != nil || !atPort(ref, port.IP, port.Port) {
+		if err != nil {
+			return false, err
+		}
+		if !atPort(ref, port.IP, port.Port) {
 			return false, operator.ErrDenied
 		}
 		fields = port.CustomFields
@@ -243,6 +252,25 @@ func (r *managementReview) jobMatcher() func(sdk.Job) bool {
 	}
 }
 
+// Only a supplemental read may be unavailable. Authorization failures and
+// contradictory results still fail verification, and no write is retried.
+func observationFailure(ctx context.Context, err error) (any, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	upstream, hasStatus := errors.AsType[*sdk.HTTPError](err)
+	_, transport := errors.AsType[*url.Error](err)
+	unavailable := transport || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, context.DeadlineExceeded)
+	if hasStatus {
+		status := upstream.StatusCode
+		unavailable = status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
+	}
+	if !unavailable {
+		return nil, err
+	}
+	return queueEvidence{Correlation: "unavailable", Candidates: []jobCandidate{}}, nil
+}
+
 // ObserveManagement reports current, bounded evidence without retrying a write.
 func (s *Service) ObserveManagement(ctx context.Context, review, receipt string) (any, error) {
 	var r managementReview
@@ -259,7 +287,7 @@ func (s *Service) ObserveManagement(ctx context.Context, review, receipt string)
 	case netdiscochange.ActionQueueDelete:
 		rows, err := c.Queue.Jobs(ctx, sdk.JobFilter{Device: r.IP, Action: i.Action, Backend: i.Backend, Limit: new(jobLimit)})
 		if err != nil {
-			return nil, err
+			return observationFailure(ctx, err)
 		}
 		for _, row := range rows {
 			if addr(field(row.Device)) != addr(r.IP) || i.Action != "" && field(row.Action) != i.Action || i.Backend != "" && field(row.Backend) != i.Backend {
@@ -271,7 +299,7 @@ func (s *Service) ObserveManagement(ctx context.Context, review, receipt string)
 	case netdiscochange.ActionFieldWrite:
 		ok, err := s.fieldState(ctx, r)
 		if err != nil {
-			return nil, err
+			return observationFailure(ctx, err)
 		}
 		e.Matches = &ok
 	case netdiscochange.ActionTokenIssue, netdiscochange.ActionTokenRevoke:
@@ -289,7 +317,11 @@ func (s *Service) ObserveManagement(ctx context.Context, review, receipt string)
 			e.Matches = new(u.TokenHint == nil)
 		}
 	case netdiscochange.ActionMACSuck, netdiscochange.ActionARPNip, netdiscochange.ActionImportNodes, netdiscochange.ActionImportARPs:
-		return s.observeJobs(ctx, addr(r.IP), receipt, c, r.jobAction(), r.Writer, r.jobMatcher())
+		data, err := s.observeJobs(ctx, addr(r.IP), receipt, c, r.jobAction(), r.Writer, r.jobMatcher())
+		if err != nil {
+			return observationFailure(ctx, err)
+		}
+		return data, nil
 	case netdiscochange.ActionDiscover, netdiscochange.ActionUnset:
 		return nil, operator.ErrDenied
 	}
