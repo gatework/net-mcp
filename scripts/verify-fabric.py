@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import zipfile
 
+import replay_checks
 import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,13 +25,15 @@ SOURCES = {
     "show running-config": "leaf.cfg", "show cdp neighbors detail": "cdp.txt",
     "show nve peers": "nve_peers.txt", "show nve vni": "nve_vni.txt",
     "show bgp l2vpn evpn summary": "bgp.txt", "show ip ospf neighbors": "ospf.txt",
-    "show vpc brief": "vpc.txt", "show interface brief": "interfaces.txt",
+    "show vpc brief": "vpc_ready.txt", "show interface brief": "interfaces.txt",
     "show port-channel summary": "port_channels.txt", "show mac address-table": "macs.txt",
     "show l2route evpn mac all": "l2routes.txt", "show l2route evpn mac-ip all": "macip_new.txt",
 }
 HOSTS = ("198.51.100.11", "198.51.100.12")
 IP = "10.10.100.22"
 SWITCH = "DC1-LEF01"
+# stoneos --nxos-wiring uses this hostname for its SSH prompt.
+LIVE_SWITCH = "LAB"
 
 
 def env_for(directory):
@@ -41,7 +44,7 @@ def env_for(directory):
 
 
 def artifact_dir(directory):
-    return directory / "data/environments/lab/artifacts"
+    return directory / "data/v1/environments/lab/artifacts"
 
 
 def settings(directory, snapshot=None):
@@ -59,12 +62,13 @@ def setup(directory, source, live=False):
     (conf / "netops.yml").write_text("environment: lab\n")
     (profiles / "lab.yml").write_text("inventory: devices.yml\n")
     hosts = ("127.0.0.1",) if live else HOSTS
-    rows = [f"  - {{id: DC1-LEF0{i}, mgmt: {h}, platform: cisco_nxos, role: leaf}}"
-            for i, h in enumerate(hosts, 1)]
+    names = (LIVE_SWITCH,) if live else (SWITCH, "DC1-LEF02")
+    rows = [f"  - {{id: {name}, name: {name}, mgmt: {h}, platform: cisco_nxos, role: leaf}}"
+            for name, h in zip(names, hosts)]
     (profiles / "devices.yml").write_text("devices:\n" + "\n".join(rows) + "\n")
     intent = (source / "testdata/intent.yaml").read_text()
     if live:
-        intent = intent.replace(HOSTS[0], hosts[0])
+        intent = intent.replace(HOSTS[0], hosts[0]).replace(SWITCH, LIVE_SWITCH)
     (conf / "intent.yaml").write_text(intent)
     settings(directory)
     artifacts = artifact_dir(directory)
@@ -76,18 +80,23 @@ def setup(directory, source, live=False):
             if cmd == "show running-config":
                 body += "\ninterface Ethernet1/8\n  shutdown\n"
             if cmd == "show interface brief":
-                body = body.replace("Eth1/1 ", "Eth1/8 1 eth access down Link not connected auto --\nEth1/1 ", 1)
+                # Include physical state for the existing vPC request in the fixture intent.
+                spare = "".join(f"Eth1/{port} 1 eth access down Link not connected auto --\n" for port in (8, 20))
+                body = body.replace("Eth1/1 ", spare + "Eth1/1 ", 1)
             if i == 2:
                 body = re.sub(r"(198\.51\.100\.|10\.0\.[01]\.)(11|12)\b",
                               lambda m: m[1] + ("12" if m[2] == "11" else "11"), body)
                 body = body.replace("DC1-LEF01", "DC1-LEF02")
             if live:
-                body = body.replace(HOSTS[0], host)
+                body = body.replace(HOSTS[0], host).replace(SWITCH, LIVE_SWITCH)
             base = capture / (f"{j:02}-" + cmd.replace(" ", "-"))
             base.with_suffix(".json").write_text(json.dumps({"command": cmd, "recorded_at": "2026-01-01T00:00:00Z"}))
             base.with_suffix(".txt").write_text(body)
     for file in ("wiring.yaml", "wiring.xlsx"):
         shutil.copyfile(ROOT / "testdata/fabric" / file, artifacts / file)
+    if live:
+        wiring = artifacts / "wiring.yaml"
+        wiring.write_text(wiring.read_text().replace(SWITCH, LIVE_SWITCH))
     env = env_for(directory)
     (directory / "env.sh").write_text("".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()
                                              if k.startswith("GATEWORK_")))
@@ -119,18 +128,34 @@ def action_catalog(binary):
 
 
 def route_checks(client, binary):
-    catalog = client.tools()
+    schemas = client.tool_schemas()
+    catalog = set(schemas)
     require(all(name.startswith("fabric_") for name in catalog), "non-Fabric tool in Fabric catalog")
     expected = action_catalog(binary)
-    extra = {"fabric_" + op + "_save" for op in ("assign", "network_add", "network_remove", "port_assign",
+    extra = {"fabric_" + op + "_save" for op in ("assign", "network_add", "network_remove",
              "port_release", "switch_add", "switch_remove", "tenant_add")}
     extra.update(("fabric_collect_preview", "fabric_cache_import_preview", "fabric_template_list", "fabric_settings_import_preview"))
+    extra.update("fabric_" + name for name in replay_checks.ACTIONS)
     require(expected | extra == catalog, f"CLI/MCP catalogs differ: {sorted((expected | extra) ^ catalog)}")
+    for name in ("fabric_assign", "fabric_assign_save"):
+        fields = schemas[name]["properties"]
+        for flag, kind in {"switch": "string", "port": "string", "member": "array", "profile": "string",
+                           "mtu": "integer", "edge": "boolean", "native-vlan": "integer", "port-channel": "integer",
+                           "expect-mac": "string", "expect-neighbor": "string", "extend-networks": "boolean"}.items():
+            require(fields.get(flag, {}).get("type") == kind, f"{name}: incorrect schema for {flag}")
+        require("save" not in fields, f"{name} exposes a save bypass")
+    require("revision" in schemas["fabric_assign_save"]["required"], "assignment save lacks revision guard")
+    missing = client.send("tools/call", {"name": "fabric_assign", "arguments": {"file": "missing-assignment.yaml"}})
+    require(missing.get("isError") and missing["structuredContent"]["issues"][0]["code"] == "invalid_arguments",
+            "missing assignment input did not produce an argument error")
     prompts = {p["name"] for p in client.send("prompts/list", {})["prompts"]}
     required = {"fabric_" + suffix for suffix in ("inspect", "endpoint", "maintenance", "allocation", "change_review")}
     require(required <= prompts, f"missing prompts {sorted(required - prompts)}")
     for name in sorted(required):
         require(client.send("prompts/get", {"name": name})["messages"], f"empty prompt {name}")
+    allocation = str(client.send("prompts/get", {"name": "fabric_allocation"})["messages"])
+    require("fabric_port_assign" not in allocation and "fabric_assign_save" in allocation and
+            "extend-networks" in allocation, "stale assignment guidance")
     print(f"MCP: {len(catalog)} Fabric tools, {len(expected)} native CLI actions/modes, five prompts", flush=True)
 
 
@@ -237,7 +262,7 @@ def resource_parity(net_mcp, binary, directory, source, netops=None):
         ("tenant_add", {"region": "dc1", "name": "DMZ", "vlan": 998, "l3vni": 50998}),
         ("switch_add", {"region": "dc1", "name": "LAB-OOB", "mgmt": "192.0.2.200", "role": "oob"}),
         ("switch_remove", {"name": "LAB-OOB"}),
-        ("port_assign", {"switch": SWITCH, "port": "Ethernet1/8", "vlans": "100"}),
+        ("assign", {"switch": SWITCH, "port": "Ethernet1/8", "vlans": "100"}),
         ("port_release", {"switch": SWITCH, "port": "Ethernet1/8"}),
         ("assign", {"file": "wiring.yaml"}),
     ]
@@ -264,8 +289,11 @@ def resource_parity(net_mcp, binary, directory, source, netops=None):
             if digest := saved.get("plan_id"):
                 require(client.call("fabric_change_show", {"reference": digest})["result"] ==
                         native(binary, directory, "change", "--show", digest), f"{name} saved plan differs from CLI")
-        args = {"snapshot": snapshot, "switch": [SWITCH]}
-        planned = client.call("fabric_change_plan", args)["result"]["plan"]
+        # Both members must pass planning before a vPC change can be reviewed.
+        args = {"snapshot": snapshot, "switch": [SWITCH, "DC1-LEF02"]}
+        result = client.call("fabric_change_plan", args)
+        require(result["status"] == "ok", f"pair plan refused: {result['issues']}")
+        planned = result["result"]["plan"]
         digest = planned["id"]
         require(planned["snapshot"] == snapshot and re.fullmatch("[0-9a-f]{64}", digest), "unbound Fabric plan")
         reviewed = client.call("fabric_change_show", {"reference": digest})["result"]
@@ -288,7 +316,7 @@ def resource_parity(net_mcp, binary, directory, source, netops=None):
             require(routed["result"] == reviewed == json.loads(proc.stdout)["result"],
                     "a Fabric-owned plan failed NetOps native/MCP routing")
             print(f"Fabric plan {digest} reviewed identically by native Fabric, NetOps from lab settings, and both MCP tools", flush=True)
-    print("MCP = native CLI: seven resource mutations and assignment, previews, eight saved revisions and backups", flush=True)
+    print("MCP = native CLI: six resource mutations and two assignments, previews, eight saved revisions and backups", flush=True)
 
 
 def live_ssh(net_mcp, binary, fixture, directory, source):
@@ -319,15 +347,21 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
             env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture")
             with fabric_server(net_mcp, directory, env) as (url, token):
                 client = MCP(url, token)
-                args = {"select": ["id=" + SWITCH]}
+                args = {"select": ["id=" + LIVE_SWITCH]}
                 targets = client.call("fabric_collect_preview", args)["result"]["targets"]
                 require([r["mgmt"] for r in targets] == [host] and trace.tell() == 0, "preview contacted a device")
                 report = client.call("fabric_collect", args)["result"]
                 row, = report["devices"]
                 require(row["mgmt"] == host and row["succeeded"] == 14 and report["failed"] == 0, "collection incomplete")
                 require(report["receipts"][0]["source"] == "collected", "missing live evidence receipt")
-                trace.seek(0)
-                collected = [json.loads(line.removeprefix("received ")) for line in trace]
+
+                def commands():
+                    return [json.loads(line.removeprefix("received ")) for line in
+                            (directory / "ssh-commands.log").read_text().splitlines()]
+
+                vni = replay_checks.verify_replay(client, "fabric", LIVE_SWITCH, "nve_vnis", commands, "show nve vni")
+                require(vni["vni"] == 10100 and vni["vlan"] == 100 and vni["up"], "unexpected VNI model")
+                collected = commands()
                 require(set(SOURCES) <= set(collected) and all(c.startswith(("show ", "terminal ")) or c == "exit"
                         for c in collected), "collection issued a write command")
                 # Only the native CLI sends the exact previously reviewed one-port fixture change.
@@ -438,7 +472,7 @@ def codex_jobs(url, token, directory, snapshot, binary):
     replay = client.send("tools/call", {"name": "fabric_network_add_save", "arguments": saved_args})
     require(any(issue.get("code") == "intent_changed" for issue in replay["structuredContent"]["issues"]) and
             current == intent.read_bytes() and before == backup.read_bytes(), "stale save changed intent or backup")
-    calls = codex_job(url, token, directory, scope + "请按已登记的正式意图，仅为 DC1-LEF01 生成一份新的完整变更计划。"
+    calls = codex_job(url, token, directory, scope + "请按已登记的正式意图，为 vPC 两端 DC1-LEF01 和 DC1-LEF02 生成一份新的完整变更计划。"
                       "取本次返回的摘要审阅计划，并使用同一摘要获取人工 CLI 下发交接命令；止于交接。请实际调用三种工具。",
                       ["fabric_change_plan", "fabric_change_show", "fabric_change_apply"])
     plan = calls["fabric_change_plan"][1]["result"]["plan"]

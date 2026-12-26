@@ -78,7 +78,7 @@ def service(binary, env, directory, module="fabric"):
         proc.wait(timeout=20)
 
 
-def confirm(binary, sock, change, target="DC1-LEF01"):
+def confirm(binary, sock, change, target):
     pid, fd = pty.fork()
     if pid == 0:
         os.execv(binary, [str(binary), "change", "approve", "--socket", str(sock), "--id", change["change_id"]])
@@ -140,7 +140,7 @@ def exercise(directory, mcp=None):
         args = {"change_id": prepared["change_id"]}
         early = admin.send("tools/call", {"name": "fabric_change_execute", "arguments": args})
         require(early.get("isError") and trace.stat().st_size == 0, "device contacted before confirmation")
-        confirm(mcp, sock, prepared)
+        confirm(mcp, sock, prepared, fabric["LIVE_SWITCH"])
         delegated = unified.send("tools/call", {"name": "netops_operation_run", "arguments":
             {"operation": "fabric.change.execute", "arguments": args}})
         require(delegated.get("isError") and trace.stat().st_size == 0, "generic dispatch reached a confirmed write")
@@ -157,7 +157,7 @@ def exercise(directory, mcp=None):
     print("Fabric verified: scoped discovery, independent approval, single SSH write, native readback and audit.")
 
 
-def execute_fixture(binary, module, directory, env, reference, target, trace, terminal):
+def execute_fixture(binary, module, directory, env, reference, target, trace, terminal, manual_step=None):
     credentials = directory / "fixture-deploy.env"
     prefix = "NETOPS" if module == "netops" else "NC"
     credentials.write_text(f"{prefix}_DEVICE_USERNAME=fixture\n{prefix}_DEVICE_PASSWORD=fixture\n")
@@ -166,6 +166,7 @@ def execute_fixture(binary, module, directory, env, reference, target, trace, te
     with service(binary, env, directory, module) as (url, sock, token):
         client = MCP(url, token("alice"))
         prep = client.call(module + "_change_prepare", {"reference": reference})["result"]
+        require(prep["status"] == "pending" and prep["reference"] == reference, "unbound preparation")
         args = {"change_id": prep["change_id"]}
         before = trace.stat().st_size
         refused = client.send("tools/call", {"name": module + "_change_execute", "arguments": args})
@@ -178,8 +179,14 @@ def execute_fixture(binary, module, directory, env, reference, target, trace, te
         require(run.get("receipt") and run["status"] in terminal, f"{module} execution: {run}")
         size = trace.stat().st_size
         replay = execute()
-        require(size > before and size == trace.stat().st_size and replay == run, "execution retry reached the device")
-        return client.call(module + "_change_verify", {"reference": run["receipt"]})
+        require(size == trace.stat().st_size and replay == run, "retry changed the receipt or reached the device")
+        if manual_step:
+            require(size == before, "manual-only execution opened a device session")
+            manual_step(client, run["receipt"])
+        else:
+            require(size > before, "execution never reached the fixture")
+        proof = client.call(module + "_change_verify", {"reference": run["receipt"]})
+        return run, proof
 
 
 def verify_module(directory, module, mcp=None):
@@ -192,7 +199,8 @@ def verify_module(directory, module, mcp=None):
     lab = directory / "lab"
     if module == "firemon":
         def managed(env, ref, trace):
-            return execute_fixture(mcp, module, directory, env, ref, "LAB", trace, {"unconfirmed"})
+            _, proof = execute_fixture(mcp, module, directory, env, ref, "LAB", trace, {"unconfirmed"})
+            return proof
         fixture["check_live"](mcp, cli, ssh, lab, managed=managed)
         return
     source = module_source(fixture_name)
@@ -203,7 +211,7 @@ def verify_module(directory, module, mcp=None):
         with fixture["controller"](ssh, lab) as (_, env):
             planned = fixture["native"](cli, lab, ["change", "--plan", "--action", "block", "--save",
                         "--snapshot", snapshot, "--file", str(fixture["artifact_dir"](lab) / "stations.txt")], env)
-            proof = execute_fixture(mcp, module, directory, env, planned["result"]["plan_id"],
+            _, proof = execute_fixture(mcp, module, directory, env, planned["result"]["plan_id"],
                                     "ac1", trace, {"completed"})
             steps = proof["result"]["steps"]
             require([r["status"] for r in steps] == ["verified", "verified"], f"wireless readback: {steps}")
@@ -224,7 +232,7 @@ def verify_module(directory, module, mcp=None):
             script.write_text(f"system-view\n{line}\nreturn\n")
             plan = native(cli, lab, "change", "--plan", "--kind", "deploy", "--snapshot", snapshot, "--select", host,
                           "--script", str(script), env=env, codes=(0,))["result"]
-            proof = execute_fixture(mcp, module, directory, env, plan["digest"], host, trace, {"completed"})
+            _, proof = execute_fixture(mcp, module, directory, env, plan["digest"], host, trace, {"completed"})
             require(proof["result"]["state"] == "verified" and fixture["commands"](lab).count(line) == 1,
                     "NetOps script was not verified exactly once")
     else:
@@ -236,9 +244,35 @@ def verify_module(directory, module, mcp=None):
             snapshot = fixture["native"](cli, lab, "cache", "import", str(backup), env=env)["result"]["snapshot"]
             plan = fixture["native"](cli, lab, "change", "--plan", "--snapshot", snapshot,
                                      "--select", host, "--check", "ntp.servers", env=env)["result"]
-            proof = execute_fixture(mcp, module, directory, env, plan["digest"], host, trace, {"completed"})
-            require(proof["result"]["devices"][host]["config_verified"] and proof["result"]["devices"][host]["business_verified"],
+            # This release has no qualified automatic writers. A confirmed
+            # manual plan registers an attempt and never writes the switch.
+            require(plan["waves"] == 0 and plan["actions"] == {"manual": 1}, "expected a manual-only NTP plan")
+
+            def manual_step(client, receipt):
+                recorded = fixture["native"](cli, lab, "change", "--show", receipt, env=env, codes=(0,))["result"]
+                require(recorded["plan"] == plan["digest"] and recorded["status"] == "incomplete"
+                        and recorded["action_counts"] == {"manual": 1}, "unexpected manual receipt")
+                review = fixture["native"](cli, lab, "change", "--show", plan["digest"], env=env, codes=(0,))["result"]
+                device, = review["devices"]
+                require(device["device"]["mgmt"] == "127.0.0.1" and review["snapshot"] == snapshot
+                        and review["environment"] == "lab", "manual action not bound to the fixture")
+                action, = device["actions"]
+                prior = client.call("baseline_change_verify", {"reference": receipt})["result"]
+                require(prior["source_execution_id"] == receipt and prior["status"] == "incomplete" and
+                        not prior["devices"][host]["config_verified"], "uncorrected switch reported verified")
+                fixture["manual_ntp"](lab, action)
+
+            run, proof = execute_fixture(mcp, module, directory, env, plan["digest"], host, trace,
+                                         {"unconfirmed"}, manual_step)
+            require(proof["result"]["source_execution_id"] == run["receipt"] and
+                    proof["result"]["devices"][host]["config_verified"] and proof["result"]["devices"][host]["business_verified"],
                     "baseline readback failed")
+            reads = fixture["commands"](lab)
+            require(reads.count("display current-configuration") >= 2 and
+                    all(c.startswith(("display ", "screen-length ")) or c == "quit" for c in reads),
+                    "manual verification must be read-only")
+            print("baseline verified: peer approval, manual-only receipt, fixture correction and read-only verification")
+            return
     print(module, "verified through independent peer confirmation, one device write, and readback", flush=True)
 
 

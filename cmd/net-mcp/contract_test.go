@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,13 +15,8 @@ import (
 	"github.com/gatework/netops/operator"
 )
 
-// Published providers rely on the reviewed fingerprints; newer providers supply
-// their own managed access declaration. Check every reviewed published binding.
-func TestPublishedAccessBindings(t *testing.T) {
-	t.Parallel()
-	if _, native := any(operator.Operation{}).(interface{ ManagedAccess() (string, string) }); native {
-		t.Skip("linked suite declares managed access")
-	}
+func reviewedAccessRules(t *testing.T) map[string][]string {
+	t.Helper()
 	data, err := os.ReadFile("../../internal/server/reviewed_access.json")
 	if err != nil {
 		t.Fatal(err)
@@ -29,12 +25,26 @@ func TestPublishedAccessBindings(t *testing.T) {
 	if err := json.Unmarshal(data, &rules); err != nil {
 		t.Fatal(err)
 	}
+	return rules
+}
+
+// The routing audit and older providers use the reviewed manifest. Compare it
+// with every native HTTP declaration, including withdrawn or newly added tools.
+func TestPublishedAccessBindings(t *testing.T) {
+	t.Parallel()
+	rules := reviewedAccessRules(t)
 	for _, module := range httpModules {
 		for _, op := range module.operations("fixture", "artifacts") {
-			if rule, reviewed := rules[op.ID]; reviewed && (len(rule) != 3 || server.AccessFingerprint(op) != rule[0]) {
-				t.Errorf("published %s no longer matches its reviewed access declaration", op.ID)
+			permission, scope := op.ManagedAccess()
+			want := []string{server.AccessFingerprint(op), permission, scope}
+			if permission == "" || scope == "" || !slices.Equal(rules[op.ID], want) {
+				t.Errorf("reviewed %s = %v, native declaration = %v", op.ID, rules[op.ID], want)
 			}
+			delete(rules, op.ID)
 		}
+	}
+	for id := range rules {
+		t.Errorf("reviewed access for withdrawn operation %s", id)
 	}
 }
 

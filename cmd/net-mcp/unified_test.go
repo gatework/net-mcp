@@ -62,6 +62,22 @@ func TestUnifiedUsesProjectedCatalogAndNativeAuthorization(t *testing.T) {
 			t.Fatal("missing native scoped pagination", doc)
 		}
 	}
+	// The unified directory spans only the actor's granted domains. Module
+	// endpoints retain their narrower catalogs.
+	detail := map[string]any{"operation": "netops.describe", "arguments": map[string]any{"operation": "wireless.model"}}
+	described := call(admin, read, detail)
+	if described.IsError || described.StructuredContent.(map[string]any)["result"].(map[string]any)["id"] != "wireless.model" {
+		t.Fatal("unified describe did not resolve a visible cross-domain operation", described)
+	}
+	local := fixtureToken(t, socket, "bob", "--module", "netops", "--permission", "read")
+	for _, denied := range []*mcp.CallToolResult{
+		call(session(local.Secret), read, detail),
+		call(testSession(t, base+netopsEndpoint, full.Secret), "netops_describe", detail["arguments"].(map[string]any)),
+	} {
+		if !denied.IsError || !strings.Contains(denied.Content[0].(*mcp.TextContent).Text, "permission_denied") {
+			t.Fatal("module or token exceeded its directory", denied)
+		}
+	}
 	for _, q := range []string{"bam.ip", "firemon.change.execute", "firemon.search.live"} {
 		r := call(restricted, search, map[string]any{"query": q})
 		if len(r.StructuredContent.(map[string]any)["matches"].([]any)) != 0 {

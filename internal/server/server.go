@@ -35,11 +35,16 @@ func New(version string, operations []operator.Operation, grants string) (*mcp.S
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "net-mcp", Version: version}, &mcp.ServerOptions{
 		Instructions: instructions.String(),
-		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		Capabilities: serverCapabilities(),
 	})
+	dir := directory{}
 	for _, op := range registry.Operations() {
+		if ok, _ := allowed.Permits(op.Effect); ok {
+			dir.add(op, nativeName(op.ID), "")
+		}
 		register(server, registry, op, allowed)
 	}
+	dir.register(server)
 	for _, workflow := range workflows {
 		workflow.register(server)
 	}
@@ -62,51 +67,48 @@ func stdioHandler(registry *catalogRegistry, op operator.Operation, grants opera
 			return failure(op.ID, "permission_denied"), nil
 		}
 		args := map[string]any{}
-		if raw := req.Params.Arguments; len(raw) > 0 && (json.Unmarshal(raw, &args) != nil || args == nil) {
-			return validationFailure(op, operator.ErrArguments), nil //nolint:nilerr // Invalid input is an MCP tool result.
+		if raw := req.Params.Arguments; !decodeArguments(raw, &args) {
+			return validationFailure(op, operator.ErrArguments), nil
 		}
-		ctx, progress := observeWork(ctx, req, op, false)
-		result, err := registry.Call(ctx, op.ID, args, grants)
-		if err != nil {
-			switch {
-			case ctx.Err() != nil, errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-				return progress.interrupted(op.ID), nil //nolint:nilerr // Deliver the durable evidence observed before interruption.
-			case invalidArguments(err):
-				return validationFailure(op, err, args), nil
-			case errors.Is(err, operator.ErrDenied):
-				return failure(op.ID, "permission_denied"), nil
-			case errors.Is(err, operator.ErrNotFound):
-				return failure(op.ID, "unknown_operation"), nil
-			case errors.Is(err, operator.ErrResult):
-				return failure(op.ID, "invalid_result"), nil
-			default:
-				return failure(op.ID, "operation_failed"), nil
+		reply, _ := isolateOperation(op.ID, func() (*mcp.CallToolResult, string) {
+			ctx, progress := observeWork(ctx, req, op, false)
+			result, err := registry.Call(ctx, op.ID, args, grants)
+			if err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+				return progress.interrupted(op.ID), "interrupted"
 			}
-		}
-		if idx, ok := ctx.Value(catalogKey{}).(*operationIndex); ok {
-			reply, _ := managedResult(ctx, op, args, result, nil, registry, func(row map[string]any) bool {
-				operation, _ := row["operation"].(string)
-				return idx.available[strings.ReplaceAll(operation, ".", "_")]
+			return managedResult(ctx, op, args, result, err, registry, func(row map[string]any) bool {
+				return registry.stdioSuggestion(grants, row)
 			})
-			return reply, nil
-		}
-		body, err := json.Marshal(result)
-		if err != nil {
-			return failure(op.ID, "invalid_result"), nil //nolint:nilerr // Return the structured tool error without echoing the provider output.
-		}
-		status, _ := result["status"].(string)
-		return response(body, slices.Contains([]string{"error", "invalid", "failed", "interrupted"}, status)), nil
+		})
+		return reply, nil
 	}
+}
+
+// isolateOperation keeps provider panics and runtime.Goexit out of the SDK's
+// request goroutine. Wait for cleanup even on cancellation: a write can still
+// commit, and its admission slot and audit must remain open until it finishes.
+func isolateOperation(id string, run func() (*mcp.CallToolResult, string)) (reply *mcp.CallToolResult, status string) {
+	done := make(chan struct{})
+	go func() {
+		defer func() {
+			_ = recover() // Never log or format a provider's panic value.
+			close(done)
+		}()
+		reply, status = run()
+	}()
+	<-done
+	if reply == nil {
+		return failure(id, "operation_failed"), "operation_failed"
+	}
+	return reply, status
 }
 
 func toolDefinition(op operator.Operation, allowed bool) *mcp.Tool {
 	name := strings.ReplaceAll(op.ID, ".", "_")
-	readOnly := op.Effect == "read" || op.Effect == "operator_cli" ||
-		strings.HasPrefix(op.ID, "netdisco.") && (op.Effect == "collect" || op.Effect == "verify")
 	return &mcp.Tool{
 		Name: name, Title: op.ID, Description: op.Description,
 		InputSchema: op.InputSchema, OutputSchema: wireSchema(op.OutputSchema),
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
+		Annotations: annotations(op),
 		Meta:        mcp.Meta{"gatework.dev/operation": op.ID, "gatework.dev/effect": op.Effect, "gatework.dev/allowed": allowed},
 	}
 }
@@ -145,5 +147,25 @@ func response(document []byte, failed bool) *mcp.CallToolResult {
 	return &mcp.CallToolResult{
 		IsError: failed, StructuredContent: json.RawMessage(document),
 		Content: []mcp.Content{&mcp.TextContent{Text: string(document)}},
+	}
+}
+
+// Reject repeated keys (including escaped equivalents) and malformed Unicode
+// before authorization, schema validation, audit or execution.
+func decodeArguments(raw json.RawMessage, args *map[string]any) bool {
+	return len(raw) == 0 || raw.IsValid() && json.Unmarshal(raw, args) == nil && *args != nil
+}
+
+// resultStatus accepts only public operation outcomes and durable change states.
+// Unknown provider text must never reach the audit journal as a status code.
+func resultStatus(value string) (failed, known bool) {
+	switch value {
+	case "error", "invalid", "failed", "interrupted":
+		return true, true
+	case "ok", "findings", "unknown", "partial", "incomplete", "needs_review", "requires_operator",
+		"pending", "approved", "running", "completed", "verified", "accepted", "unconfirmed":
+		return false, true
+	default:
+		return false, false
 	}
 }

@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"maps"
 	"os"
@@ -24,15 +25,26 @@ import (
 )
 
 func main() {
+	markdown := flag.Bool("markdown", false, "write the functional inventory for this suite")
+	flag.Parse()
 	out := map[string][]string{}
+	bound := map[string]operator.Operation{}
 	for _, catalog := range []func(string, string) []operator.Operation{bam.OperationsForEnvironment, baseline.OperationsForEnvironment, fabric.OperationsForEnvironment, firemon.OperationsForEnvironment, suite.ForEnvironment, swtele.OperationsForEnvironment, wireless.OperationsForEnvironment} {
 		for _, op := range catalog("managed", "artifacts") {
+			if _, exists := bound[op.ID]; exists {
+				panic("duplicate declaration: " + op.ID)
+			}
+			bound[op.ID] = op
 			permission, scope := op.ManagedAccess()
 			if permission == "" || scope == "" {
 				continue
 			}
 			out[op.ID] = []string{server.AccessFingerprint(op), permission, scope}
 		}
+	}
+	if *markdown {
+		inventory(bound)
+		return
 	}
 	lines := make([]string, 0, len(out))
 	for _, id := range slices.Sorted(maps.Keys(out)) {

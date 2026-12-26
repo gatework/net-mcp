@@ -1,0 +1,55 @@
+"""Check the collection and evidence chain against a live loopback fixture."""
+
+ACTIONS = {"refresh", "collections", "members", "model"}
+
+
+def verify_replay(client, module, device, table, commands, probe):
+    def require(ok, message):
+        if not ok:
+            raise RuntimeError(f"{module} replay: {message}")
+
+    def call(action, **args):
+        doc = client.call(f"{module}_{action}", args)
+        require(doc["schema"] == f"{module}.{action}.v1" and doc["status"] == "ok",
+                f"{action} returned {doc['status']} {doc['issues']}")
+        result = doc["result"]
+        require(result["module"] == module and result["environment"] == "lab", f"{action} changed scope")
+        return result, doc["evidence"]
+
+    existing, _ = call("collections", limit=1)
+    before = commands()
+    published, evidence = call("refresh", select=["id=" + device])
+    collection = published["collection_id"]
+    require(collection and evidence == [collection] and
+            all(item["collection_id"] != collection for item in existing["collections"]),
+            "refresh did not publish fresh evidence")
+    after = commands()
+    require(after.count(probe) == before.count(probe) + 1, "expected one fresh device read")
+
+    batches, _ = call("collections", limit=1)
+    latest, = batches["collections"]
+    require(latest["collection_id"] == collection and latest["members"] == 1 and latest["failed"] == 0,
+            "latest batch does not match the refresh")
+    members, evidence = call("members", collection_id=collection)
+    member, = members["members"]
+    key = member["device_key"]
+    require(members["collection_id"] == collection and evidence == [collection] and key and
+            member["device_id"] == device and member["source"] == "collected" and not member.get("failure"),
+            "missing selected device or fresh receipt")
+
+    model, evidence = call("model", collection_id=collection, device_key=key, table=table, limit=1)
+    require(model["collection_id"] == collection and model["device_key"] == key and
+            model["table"] == table and model["source"] == "collected", "model changed scope or source")
+    observations = model["observations"]
+    ids = [obs["observation_id"] for obs in observations]
+    require(0 < len(ids) <= member["observations"] and len(set(ids)) == len(ids) and
+            all(obs["source"] == "collected" and obs["observed_at"] for obs in observations) and
+            all(ids) and evidence == [collection, *ids], "model lacks matching command evidence")
+    require(model["total"] > 0 and model["offset"] == 0 and model["limit"] == 1 and
+            model.get("next_offset") == (1 if model["total"] > 1 else None), "invalid model page")
+    row, = model["rows"]
+    if "observation_id" in row:
+        require(row["observation_id"] in ids, "row detached from model evidence")
+    require(commands() == after, "offline replay contacted the fixture")
+    print(f"{module}: fresh single-device batch and pinned {table} evidence verified", flush=True)
+    return row

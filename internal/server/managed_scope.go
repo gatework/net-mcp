@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/gatework/net-mcp/internal/security"
@@ -14,9 +15,9 @@ import (
 	"github.com/gatework/netops/operator"
 )
 
-func (m *Managed) authorizeArgs(ctx context.Context, id Identity, op operator.Operation, args map[string]any) (context.Context, string) {
+func (m *Managed) authorizeArgs(ctx context.Context, id Identity, op operator.Operation, args map[string]any, visible []operator.Operation) (context.Context, string) {
 	rule := m.access[op.ID]
-	if v, ok := args["operation"]; rule.Scope == "catalog" && ok && !m.visibleReference(id, v) {
+	if v, ok := args["operation"]; rule.Scope == "catalog" && ok && !visibleReference(visible, v) {
 		return ctx, "permission_denied"
 	}
 	// Artifact imports/exports and raw evidence can refer to a shared
@@ -27,13 +28,22 @@ func (m *Managed) authorizeArgs(ctx context.Context, id Identity, op operator.Op
 			return ctx, "permission_denied"
 		}
 	}
-	if v, ok := wireNumber(args["rounds"]); ok && v > 10 {
+	// Reject caller input before inventory expansion can erase invalid fields
+	// or a malformed online call can consume a shared device reservation.
+	if err := m.registry.ValidateArguments(op.ID, args); err != nil {
 		return ctx, "invalid_arguments"
 	}
-	if v, ok := wireNumber(args["parallel"]); ok && (v < 1 || v > 8) {
+	if v, ok := wireNumber(args["rounds"]); ok && v > maxRounds {
 		return ctx, "invalid_arguments"
 	}
-	return m.authorizeScope(ctx, id, op, rule, args)
+	if v, ok := wireNumber(args["parallel"]); ok && (v < 1 || v > maxParallel) {
+		return ctx, "invalid_arguments"
+	}
+	ctx, code := m.authorizeScope(ctx, id, op, rule, args)
+	if code == "" && rule.Scope == "inventory" && m.registry.ValidateArguments(op.ID, args) != nil {
+		return ctx, "invalid_arguments"
+	}
+	return ctx, code
 }
 
 // The RPC decoder uses float64, while persisted evidence preserves json.Number.
@@ -41,6 +51,8 @@ func wireNumber(value any) (float64, bool) {
 	switch n := value.(type) {
 	case float64:
 		return n, true
+	case int:
+		return float64(n), true
 	case json.Number:
 		f, err := n.Float64()
 		if err != nil {
@@ -52,14 +64,11 @@ func wireNumber(value any) (float64, bool) {
 	}
 }
 
-func (m *Managed) visibleReference(id Identity, value any) bool {
+// The exact projected directory is shared with search and describe. A module
+// endpoint supplies only its own operations, the unified endpoint all grants.
+func visibleReference(visible []operator.Operation, value any) bool {
 	name, ok := value.(string)
-	item, found := m.registry.Lookup(name)
-	if !ok || !found || !m.visible(id, item) {
-		return false
-	}
-	_, ok = m.argumentGrants(id).project(item)
-	return ok
+	return ok && slices.ContainsFunc(visible, func(op operator.Operation) bool { return op.ID == name })
 }
 
 func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.Operation, rule access, args map[string]any) (context.Context, string) {

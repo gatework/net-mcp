@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import zipfile
 
+import replay_checks
 import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,7 +42,7 @@ def env_for(directory):
 
 
 def artifacts(directory):
-    return directory / "data/environments/lab/artifacts"
+    return directory / "data/v1/environments/lab/artifacts"
 
 
 def setup(directory, source, live=False):
@@ -427,6 +428,23 @@ def exports(client, directory, ids):
     return ref
 
 
+def manual_ntp(directory, action):
+    # Model the operator's work only on the temporary switch. Leave the plan,
+    # attempt and all evidence untouched for the real read-only verification.
+    target = f"ntp-service unicast-server {NTP}"
+    require(action["status"] == "manual" and action["reason"] == "write_not_qualified" and
+            [cmd["text"] for stage in action["stages"] for cmd in stage["commands"]] == [target],
+            "unexpected manual action")
+    state = directory / "switch"
+    original = (state / "initial.txt").read_text()
+    anchor = " ntp-service enable\n"
+    require(original.count(anchor) == 1 and target not in original, "unexpected initial NTP configuration")
+    for name in ("running.txt", "startup.txt"):
+        require((state / name).read_text() == original, "unqualified apply modified the switch")
+        (state / name).write_text(original.replace(anchor, anchor + f" {target}\n"))
+    (state / "clock.txt").write_text(f"Clock status: synchronized\nReference clock ID: {NTP}\n")
+
+
 def online(binary, cli, directory, fixture, source):
     setup(directory, source, live=True)
     with switch(fixture, directory, source) as (device, env), service(binary, directory, env) as (url, token):
@@ -437,6 +455,9 @@ def online(binary, cli, directory, fixture, source):
         second = call(client, "collect", **{"max-age":"10m"})
         require(second["result"]["receipts"][0]["source"] == "reused" and
                 reads == commands(directory).count("display current-configuration"), "fresh cache performed SSH")
+        row = replay_checks.verify_replay(client, "baseline", HOST, "nac", lambda: commands(directory),
+                                          "display current-configuration")
+        require(row["nac"]["dot1x"] and row["nac"]["mac_auth"], "missing H3C authentication facts")
         snap = call(client, "cache_import", file=initial["result"]["path"])["result"]["snapshot"]
         for name in ("check_live", "report_live", "check_collect", "report_collect", "coverage_live", "survey_live", "explain_live"):
             args = {"select":[HOST]}
@@ -460,15 +481,24 @@ def online(binary, cli, directory, fixture, source):
             out = call(client, name, report=ref, check=["ntp.servers"])
             require(any(r["state"] == "still_open" for r in out["result"]), f"{name} missed original NTP finding")
         plan = call(client, "change_plan", **scope)["result"]
-        require(plan["waves"] == 1 and plan["actions"] == {"ready":1}, "real plan has no ready NTP phase")
+        manual = plan["waves"] == 0 and plan["actions"] == {"manual": 1}
+        require(manual or plan["waves"] == 1 and plan["actions"] == {"ready": 1}, "unexpected NTP plan")
         digest = plan["digest"]
         review = call(client, "change_show", reference=digest)["result"]
         require(review["devices"][0]["device"]["mgmt"] == "127.0.0.1" and
                 review["environment"] == "lab" and review["snapshot"] == snap, "native application must be loopback bound")
         require(call(client, "change_apply", reference=digest)["status"] == "requires_operator", "unexpected MCP deployment")
-        applied = native(cli, directory, "change", "--apply", digest, "--confirm", digest, env=env)["result"]
-        require(applied["status"] == "complete" and applied["devices"][HOST]["business_verified"] and
-                applied["devices"][HOST]["persisted"], f"native NTP remediation failed: {applied}")
+        before = commands(directory)
+        applied = native(cli, directory, "change", "--apply", digest, "--confirm", digest, env=env,
+                         codes=(1,) if manual else (0,))["result"]
+        if manual:
+            require(applied["status"] == "incomplete" and applied["action_counts"] == {"manual": 1} and
+                    commands(directory) == before, "manual apply must only register the attempt")
+            action, = review["devices"][0]["actions"]
+            manual_ntp(directory, action)
+        else:
+            require(applied["status"] == "complete" and applied["devices"][HOST]["business_verified"] and
+                    applied["devices"][HOST]["persisted"], f"native NTP remediation failed: {applied}")
         execution = applied["execution_id"]
         require(re.fullmatch("[0-9a-f]{32}", execution), "invalid issued execution ID")
         mark = len(commands(directory))
@@ -488,7 +518,8 @@ def online(binary, cli, directory, fixture, source):
         failed = call(client, "change_verify", reference=execution)["result"]
         require(failed["status"] == "incomplete" and not failed["devices"].get(HOST, {}).get("config_verified"),
                 "offline switch reported confirmed")
-        print(f"Loopback Comware: SSH collection, max-age reuse, live checks, native NTP apply/save; HTTP verified {execution},"
+        mode = "manual fixture correction" if manual else "native apply/save"
+        print(f"Loopback Comware: SSH collection, max-age reuse, live checks, NTP {mode}; verified {execution},"
               " distinguished clock failure and host unavailable", flush=True)
 
 
@@ -596,7 +627,8 @@ def main():
         stdio(binary,directory)
         with service(binary,directory,env,grants="") as (url,token):
             reader = MCP(url,token)
-            for name, params in (("collect",{}), ("change_plan",{}), ("change_verify",{"reference":"a"*32})):
+            for name, params in (("collect",{}), ("refresh", {"select": ["id=absent"]}),
+                                 ("change_plan",{}), ("change_verify",{"reference":"a"*32})):
                 reader.denied("baseline_" + name, params)
         with service(binary,directory,env) as (url,token):
             client = MCP(url,token)

@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/gatework/netops/bootstrap"
 )
 
 func TestHTTPArtifactPermission(t *testing.T) {
@@ -73,7 +75,8 @@ func TestStdioProductionIsolation(t *testing.T) {
 		t.Fatal("stdio accepted deployment credential source")
 	}
 	t.Setenv("GATEWORK_DEPLOY_ENV_FILE", "")
-	dir := filepath.Join(root, "environments", "another", "tools", "net-mcp")
+	layout := bootstrap.Env{App: "net-mcp", Environ: map[string]string{"GATEWORK_DATA_HOME": root}}
+	dir := layout.ToolDir("another")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}

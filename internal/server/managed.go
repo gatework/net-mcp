@@ -67,8 +67,9 @@ type Managed struct {
 // NewManaged compiles every schema before admitting any requests.
 func NewManaged(module, version, inventory, policy string, ops []operator.Operation, ceiling map[string]bool, store *security.Store, logger *slog.Logger, limits *Limits, middleware ...mcp.Middleware) (*Managed, error) {
 	rules := accessDeclarations(module, ops)
-	ops = addManagedChanges(ops, store, policy, ceiling, limits)
-	for _, op := range ops {
+	ops = addManagedChanges(slices.Clone(ops), store, policy, ceiling, limits)
+	for i, op := range ops {
+		ops[i].InputSchema = managedInputSchema(op.InputSchema)
 		if src, ok := any(op).(interface{ ManagedAccess() (string, string) }); ok {
 			p, s := src.ManagedAccess()
 			if p == "" {
@@ -98,16 +99,19 @@ func (m *Managed) view(p *projection) *mcp.Server {
 	visible, available := p.visible, p.available
 	v := mcp.NewServer(&mcp.Implementation{Name: "net-mcp", Version: m.version}, &mcp.ServerOptions{
 		Instructions: "使用当前目录中的工具。查询结果须注明证据范围。配置下发须在管理主机确认具体计划。" + routingGuidance(available),
-		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		Capabilities: serverCapabilities(),
 	})
+	dir := directory{}
 	for _, op := range visible {
 		a := m.access[op.ID]
+		dir.add(op, nativeName(op.ID), a.Permission)
 		tool := toolDefinition(op, true)
 		tool.Meta["gatework.dev/permission"] = a.Permission
 		v.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return m.call(ctx, op, req, visible, available)
+			return m.call(ctx, op, req, visible)
 		})
 	}
+	dir.register(v)
 	for _, g := range guides {
 		if !strings.HasPrefix(g.anchor, m.module+".") {
 			continue
@@ -162,7 +166,7 @@ func (m *Managed) record(ctx context.Context, id Identity, op, decision, code st
 	return err
 }
 
-func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.CallToolRequest, visible []operator.Operation, available map[string]bool) (*mcp.CallToolResult, error) {
+func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.CallToolRequest, visible []operator.Operation) (*mcp.CallToolResult, error) {
 	start := time.Now()
 	id, ok := caller(ctx)
 	if !ok {
@@ -173,10 +177,10 @@ func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.Call
 	switch {
 	case !m.visible(id, op) || m.store.Active(ctx, id.Token) != nil:
 		code = "permission_denied"
-	case len(req.Params.Arguments) > 0 && (json.Unmarshal(req.Params.Arguments, &args) != nil || args == nil):
+	case !decodeArguments(req.Params.Arguments, &args):
 		code = "invalid_arguments"
 	default:
-		ctx, code = m.authorizeArgs(ctx, id, op, args)
+		ctx, code = m.authorizeArgs(ctx, id, op, args, visible)
 	}
 	if code == "" {
 		release, err := m.admit(ctx, op, args)
@@ -209,25 +213,30 @@ func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.Call
 	if err := m.record(ctx, id, op.ID, "started", "", 0); err != nil {
 		return failure(op.ID, "audit_unavailable"), nil
 	}
-	ctx, progress := observeWork(ctx, req, op, true)
 	nativeStart := time.Now()
-	doc, err := m.invoke(ctx, op, args, visible)
-	// Only link identities returned by the authorized journal. Never trust
-	// an arbitrary change_id from the request when attributing an audit.
-	if err == nil && m.access[op.ID].Scope == "change" {
-		result, _ := doc["result"].(map[string]any)
-		id.changeID, _ = result["change_id"].(string)
-		id.receipt, _ = result["receipt"].(string)
-	}
-	resultStart := time.Now()
-	reply, status := managedResult(ctx, op, args, doc, err, m.registry, func(row map[string]any) bool { return m.projectSuggestion(ctx, id, row) })
-	if status == "interrupted" && err != nil {
-		reply = progress.interrupted(op.ID)
-	}
-	resultTime := time.Since(resultStart)
+	var resultTime time.Duration
+	reply, status := isolateOperation(op.ID, func() (*mcp.CallToolResult, string) {
+		ctx, progress := observeWork(ctx, req, op, true)
+		doc, err := m.invoke(ctx, op, args, visible)
+		// Only link identities returned by the authorized journal. Never trust
+		// an arbitrary change_id from the request when attributing an audit.
+		if err == nil && m.access[op.ID].Scope == "change" {
+			result, _ := doc["result"].(map[string]any)
+			id.changeID, _ = result["change_id"].(string)
+			id.receipt, _ = result["receipt"].(string)
+		}
+		resultStart := time.Now()
+		defer func() { resultTime = time.Since(resultStart) }()
+		reply, status := managedResult(ctx, op, args, doc, err, m.registry, func(row map[string]any) bool { return m.projectSuggestion(ctx, id, row) })
+		if status == "interrupted" && err != nil {
+			reply = progress.interrupted(op.ID)
+		}
+		return reply, status
+	})
+	nativeTime := time.Since(nativeStart) - resultTime
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err = m.record(logCtx, id, op.ID, "finished", status, time.Since(start), slog.Int64("native_us", resultStart.Sub(nativeStart).Microseconds()), slog.Int64("result_us", resultTime.Microseconds())); err != nil {
+	if err := m.record(logCtx, id, op.ID, "finished", status, time.Since(start), slog.Int64("native_us", nativeTime.Microseconds()), slog.Int64("result_us", resultTime.Microseconds())); err != nil {
 		return failure(op.ID, "audit_unavailable"), nil
 	}
 	return reply, nil
@@ -266,9 +275,16 @@ func managedResult(ctx context.Context, op operator.Operation, args, doc map[str
 	if err = decoder.Decode(&clean); err != nil {
 		return failure(op.ID, "invalid_result"), "invalid_result"
 	}
+	status, _ := clean["status"].(string)
+	failed, known := resultStatus(status)
+	if !known {
+		return failure(op.ID, "invalid_result"), "invalid_result"
+	}
 	// Call already validated the native result. A scope projection can
 	// remove required fields or rewrite arguments, so recheck those results.
-	if op.Effect != "operator_cli" && cleanSuggestions(clean, allow) {
+	// Discovery descriptors contain schemas whose property names (for
+	// example next_action) describe a field rather than an actual action.
+	if op.Effect != "operator_cli" && op.ID != "netops.describe" && cleanSuggestions(clean, allow) {
 		if err := registry.ValidateResult(op.ID, clean); err != nil {
 			return failure(op.ID, "invalid_result"), "invalid_result"
 		}
@@ -279,8 +295,7 @@ func managedResult(ctx context.Context, op operator.Operation, args, doc map[str
 	if err != nil {
 		return failure(op.ID, "invalid_result"), "invalid_result"
 	}
-	status, _ := doc["status"].(string)
-	reply := response(body, slices.Contains([]string{"error", "invalid", "failed", "interrupted"}, status))
+	reply := response(body, failed)
 	addCatalogActions(ctx, reply, clean, args)
 	return reply, status
 }
@@ -300,7 +315,12 @@ func cleanSuggestions(value any, allow func(map[string]any) bool) (projected boo
 			switch k {
 			case "next_actions":
 				a, ok := v.([]any)
-				if ok && len(a) != 0 {
+				if !ok && v != nil {
+					delete(node, k)
+					projected = true
+					continue
+				}
+				if len(a) != 0 {
 					// The projector may also rewrite rows that it allows.
 					projected = true
 					v = slices.DeleteFunc(a, func(x any) bool { return !allowedSuggestion(x, allow) })

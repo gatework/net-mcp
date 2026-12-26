@@ -36,6 +36,10 @@ var domainNames = map[string][]string{
 }
 
 var actionTerms = map[string]string{
+	"collections":   "查采集批次 列表 历史批次 固定批次 分页",
+	"members":       "批次成员 设备键 采集失败 观测数量",
+	"model":         "结构化 领域建模 批次模型 离线 观测表",
+	"refresh":       "刷新 只读补采 新批次",
 	"snapshot.list": "配置快照 已导入快照 快照列表 快照清单 最近一次",
 	"snapshot.show": "快照详情 快照成员 观测时间",
 	"capacity":      "容量 剩余资源 剩余多少 利用率 用满",
@@ -70,6 +74,7 @@ var taskTerms = map[string]string{
 	"firemon.search":          "访问排障 为什么被拒绝 是否放行 访问策略 源目的",
 	"firemon.order.verify":    "复核整单 工单复核",
 	"netops.locate":           "跨模块定位 历史观测 IP MAC 综合定位 两边位置证据",
+	"netops.diagnose":         "终端接入排障 认证失败 授权 VLAN 无线关联 接口故障 基线诊断",
 	"netops.path":             "跨域路径 两端路径 端到端路径 跨模块路径",
 	"netops.check":            "环境巡检 综合巡检 跨模块巡检 采集检查结果",
 	"netops.inventory.list":   "环境设备清单 列出资产 设备列表",
@@ -220,26 +225,7 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 			scores[p.id] += float64(p.weight) * idf
 		}
 	}
-	// Concrete domain cues and the requested evidence source outweigh incidental
-	// terms in a long provider description. Ambiguous names keep competing hits.
-	domains := make(map[string]bool)
-	for module, names := range domainNames {
-		domains[module] = slices.ContainsFunc(names, func(n string) bool { return strings.Contains(q, n) })
-	}
-	mixed := strings.Contains(q, "有线") && strings.Contains(q, "无线")
-	if mixed {
-		domains = map[string]bool{"netops": true}
-	}
-	online := requestedOnline(q)
-	for id := range scores {
-		module, _, _ := strings.Cut(id, ".")
-		if domains[module] {
-			scores[id] = scores[id]*1.8 + 14
-		}
-		if !online && idx.byID[id].op.Effect != "read" {
-			scores[id] *= 0.7
-		}
-	}
+	domains := idx.weightIntent(q, scores)
 	type ranked struct {
 		id    string
 		score float64
@@ -259,22 +245,69 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 	}
 	if len(ranks) == 0 {
 		result.Clarification = "要查询哪个设备、数据来源或运维事项？"
-	} else if len(ranks) > 1 && ranks[0].score == ranks[1].score {
-		result.Clarification = "需要哪一种数据来源或操作？"
+	} else if len(ranks) > 1 {
+		first, _, _ := strings.Cut(ranks[0].id, ".")
+		second, _, _ := strings.Cut(ranks[1].id, ".")
+		// ID order breaks ties for display only. Ask before choosing between
+		// close results from different sources when no source was specified.
+		if ranks[0].score == ranks[1].score || first != second && !domains[first] && !domains[second] && ranks[1].score >= 0.9*ranks[0].score {
+			result.Clarification = "需要哪一种数据来源或操作？"
+		}
 	}
 	return result
 }
 
-func requestedOnline(q string) bool {
-	for _, negative := range []string{"离线", "不要刷新", "不要采集", "不要联网", "不用实时", "仅查", "只看历史"} {
-		if strings.Contains(q, negative) {
-			return false
+func explicitlyOffline(q string) bool {
+	for _, phrase := range []string{"离线查询", "离线查看", "离线复查", "离线回放", "固定批次", "只看历史", "仅用已有", "不要刷新", "不要采集", "不要联网", "不访问设备", "不联网"} {
+		if strings.Contains(q, phrase) {
+			return true
 		}
 	}
-	for _, word := range []string{"实时", "在线", "刷新", "采集"} {
+	return false
+}
+
+func requestedOnline(q string) bool {
+	if strings.Contains(q, "不用实时") || strings.Contains(q, "仅查") {
+		return false
+	}
+	for _, word := range []string{"实时", "在线", "刷新", "补采", "采集"} {
 		if strings.Contains(q, word) {
 			return true
 		}
 	}
 	return false
+}
+
+func (idx *operationIndex) weightIntent(q string, scores map[string]float64) map[string]bool {
+	// Concrete domain cues and the requested evidence source outweigh incidental
+	// terms in a long provider description. Ambiguous names keep competing hits.
+	domains := make(map[string]bool)
+	for module, names := range domainNames {
+		domains[module] = slices.ContainsFunc(names, func(n string) bool { return strings.Contains(q, n) })
+	}
+	mixed := strings.Contains(q, "有线") && strings.Contains(q, "无线")
+	if mixed {
+		domains = map[string]bool{"netops": true}
+	}
+	offline := explicitlyOffline(q)
+	online := !offline && requestedOnline(q)
+	// "采集批次" is a noun, so boost refresh only for an explicit request.
+	refresh := online && (strings.Contains(q, "刷新") || strings.Contains(q, "补采"))
+	for id := range scores {
+		if offline && idx.byID[id].op.Effect != "read" {
+			delete(scores, id)
+			continue
+		}
+		module, _, _ := strings.Cut(id, ".")
+		if domains[module] {
+			scores[id] = scores[id]*1.8 + 14
+		}
+		if refresh && strings.HasSuffix(id, ".refresh") {
+			scores[id] *= 2
+		}
+		if !online && idx.byID[id].op.Effect != "read" {
+			scores[id] *= 0.7
+		}
+	}
+	return domains
 }

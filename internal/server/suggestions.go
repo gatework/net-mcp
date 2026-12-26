@@ -53,14 +53,13 @@ func (m *Managed) projectSuggestion(ctx context.Context, id Identity, row map[st
 		return false
 	}
 	name := strings.ReplaceAll(operation, ".", "_")
-	if err := target.registry.ValidateArguments(operation, bound); err != nil {
-		return false
+	var visible []operator.Operation
+	if target.access[operation].Scope == "catalog" {
+		if p := target.projection(id); p != nil {
+			visible = p.visible
+		}
 	}
-	_, code := target.authorizeArgs(ctx, id, op, bound)
-	if code != "" {
-		return false
-	}
-	if err := target.registry.ValidateArguments(operation, bound); err != nil {
+	if _, code := target.authorizeArgs(ctx, id, op, bound, visible); code != "" {
 		return false
 	}
 	nativeArgs := maps.Clone(bound)
@@ -74,18 +73,8 @@ func (m *Managed) projectSuggestion(ctx context.Context, id Identity, row map[st
 		}
 		cliArgs := maps.Clone(nativeArgs)
 		cliArgs["environment"] = m.environment
-		if renderer, ok := any(source).(interface {
-			CommandLine(args map[string]any) ([]string, error)
-		}); ok {
-			argv, err := renderer.CommandLine(cliArgs)
-			if err != nil {
-				return false
-			}
-			row["cli"] = argv
-		} else {
-			// Older declarations cannot re-render an argv after device scoping.
-			// Preserve the authorized structured action and omit that argv.
-			delete(row, "cli")
+		if !renderSuggestion(row, source, cliArgs) {
+			return false
 		}
 	}
 	if hasHTTP {
@@ -122,4 +111,51 @@ func suggestionArgs(row map[string]any, environment, operation, path string) (bo
 		}
 	}
 	return bound, args, hasHTTP, true
+}
+
+// The full stdio list includes disabled tools for compatibility. An action,
+// including one embedded in evidence, must actually be callable in the session.
+func (r *catalogRegistry) stdioSuggestion(grants operator.Grants, row map[string]any) bool {
+	id, _ := row["operation"].(string)
+	op, ok := r.Lookup(id)
+	if !ok {
+		return false
+	}
+	if permitted, err := grants.Permits(op.Effect); err != nil || !permitted {
+		return false
+	}
+	args, ok := row["arguments"].(map[string]any)
+	if !ok && row["arguments"] != nil || r.ValidateArguments(id, args) != nil {
+		return false
+	}
+	if _, present := row["http"]; present {
+		module, _, _ := strings.Cut(id, ".")
+		env, _ := args["environment"].(string)
+		if _, _, _, valid := suggestionArgs(row, env, id, "/mcp/"+module); !valid {
+			return false
+		}
+	}
+	if _, present := row["cli"]; present {
+		return renderSuggestion(row, op, args)
+	}
+	return true
+}
+
+// Always render CLI arguments from the same validated operation and scope as
+// the structured action. Never forward a provider-supplied argument vector.
+func renderSuggestion(row map[string]any, op operator.Operation, args map[string]any) bool {
+	renderer, ok := any(op).(interface {
+		CommandLine(args map[string]any) ([]string, error)
+	})
+	if !ok {
+		// Linked older declarations may not support CLI rendering.
+		delete(row, "cli")
+		return true
+	}
+	argv, err := renderer.CommandLine(args)
+	if err != nil {
+		return false
+	}
+	row["cli"] = argv
+	return true
 }

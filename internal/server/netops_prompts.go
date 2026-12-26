@@ -1,6 +1,6 @@
 package server
 
-const netopsRouting = " 跨模块离线定位用 netops_locate，两端路径用 netops_path，巡检用 netops_check。需要复查特定采集时传 collection。报告返回的来源、证据标识和缺测项。issues 或 next_actions 提示缺证时，离线请求到此结束。"
+const netopsRouting = " 终端接入排障用 netops_diagnose，保留候选和缺证，不自动补采。跨模块离线定位用 netops_locate，两端路径用 netops_path，巡检用 netops_check。需要复查特定采集时传 collection。报告返回的来源、证据标识和缺测项。issues 或 next_actions 提示缺证时，离线请求到此结束。"
 
 var netopsWorkflows = []workflowPrompt{
 	{"netops_locate_evidence", "从历史观测定位终端", "target", "目标 IP 或 MAC", "用 netops_locate 查询完整 IP 或 MAC。按来源说明登记记录和设备观测，列出返回的采集 ID、接口及观测时间。保留多个候选、过期证据和证据缺口。"},

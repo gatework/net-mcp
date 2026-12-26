@@ -1,10 +1,5 @@
 include standard.mk
 
-# Use the developer's workspace when testing co-developed suite modules.
-ifneq ($(wildcard go.work),)
-export GOWORK := $(CURDIR)/go.work
-endif
-
 .PHONY: build build-local check-local
 build:
 	$(GO) build -trimpath -o bin/net-mcp ./cmd/net-mcp

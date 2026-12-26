@@ -16,7 +16,11 @@ import (
 	"github.com/gatework/netops/operator"
 )
 
-const maxTargets = 64
+const (
+	maxTargets  = 64
+	maxRounds   = 10
+	maxParallel = 8
+)
 
 var errRateLimited = errors.New("managed: rate limited")
 
@@ -49,7 +53,7 @@ func (l *Limits) acquire(ctx context.Context, keys []string, write bool, rounds 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(keys) > maxTargets || rounds < 1 || rounds > 10 {
+	if len(keys) > maxTargets || rounds < 1 || rounds > maxRounds {
 		return nil, errRateLimited
 	}
 	keys = slices.Clone(keys)
@@ -176,7 +180,7 @@ func (m *Managed) admit(ctx context.Context, op operator.Operation, args map[str
 		}
 	}
 	rounds := 1
-	if n, ok := args["rounds"].(float64); ok && n >= 1 && n <= 10 {
+	if n, ok := args["rounds"].(float64); ok && n >= 1 && n <= maxRounds {
 		rounds = int(n)
 	}
 	if addresses, ok := ctx.Value(reservedAddressesKey{}).([]string); ok {

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the pinned Go modules and exercise seven domains over stdio and named-token HTTP."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ DOMAINS = ("netops", "fabric", "wireless", "swtele", "baseline", "firemon", "bam
 # uncovered routes are enumerated in the report. Other domains cover every tool.
 SCENARIOS = {
     "firemon": ["search", "search_plan", "collect", "change_verify", "change_apply", "order_verify", "change_cloud_review"],
-    "bam": ["ip", "ip_refresh", "dns_zone_list", "dns_zone_list_refresh", "ipam_network_list_refresh", "deploy_submit"],
+    "bam": ["ip", "ip_refresh", "dns_zone_list", "dns_zone_list_refresh", "ipam_network_list_refresh", "host", "host_resume", "deploy"],
 }
 
 
@@ -52,20 +53,30 @@ def verify(args, work):
                     command += ["--ssh-fixture", binary / "stoneos"]
                 if name in ("bam", "fabric"):
                     command += ["--netops", binary / "netops"]
-            coverage, catalogs = {}, {}
-            for transport in ("http", "stdio"):
+            def exercise(transport):
+                directory = Path(recording) / name / transport
+                directory.mkdir(parents=True)
                 trace = work / f"{name}.{transport}.jsonl"
                 trace.write_text("")  # A previous invocation cannot satisfy this run.
                 trace.chmod(0o600)
                 env = {**os.environ, "GATEWORK_VERIFY_TRACE": str(trace), "GATEWORK_VERIFY_TRANSPORT": transport,
-                       "EXPECT_RECORD_DIR": recording, "PYTHONDONTWRITEBYTECODE": "1"}
+                       "EXPECT_RECORD_DIR": str(directory), "PYTHONDONTWRITEBYTECODE": "1"}
                 print(f"Verifying {name} over {transport}", flush=True)
                 subprocess.run([sys.executable, *command, "--net-mcp", binary / "net-mcp"], check=True, cwd=ROOT, env=env)
                 required = [name + "_" + suffix for suffix in SCENARIOS.get(name, [])]
-                subprocess.run([binary / "routecheck", name, trace, *required], check=True)
-                catalogs[transport] = {row["tool"] for line in trace.read_text().splitlines()
-                                       if (row := json.loads(line)).get("schema") and row["tool"].startswith(name + "_")}
-                coverage[transport] = outcomes(name, trace)
+                checked = subprocess.check_output([binary / "routecheck", name, trace, *required], text=True)
+                print(f"{transport} {checked.strip()}", flush=True)
+                catalog = {
+                    row["tool"] for line in trace.read_text().splitlines()
+                    if (row := json.loads(line)).get("schema") and row["tool"].startswith(name + "_")
+                }
+                return transport, catalog, outcomes(name, trace)
+
+            coverage, catalogs = {}, {}
+            with ThreadPoolExecutor(max_workers=2 if args.parallel_transports else 1) as pool:
+                for transport, catalog, observed in pool.map(exercise, ("http", "stdio")):
+                    catalogs[transport] = catalog
+                    coverage[transport] = observed
             report = compare(name, catalogs, coverage)
             report["unexercised"] = {t: sorted(catalogs[t] - set(coverage[t])) for t in catalogs}
             (work / (name + ".routes.json")).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
@@ -111,6 +122,7 @@ def compare(name, catalogs, by_transport):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--domains", nargs="+", choices=DOMAINS, default=DOMAINS)
+    parser.add_argument("--parallel-transports", action="store_true", help="run isolated stdio and HTTP fixtures concurrently")
     parser.add_argument("--output", type=Path, help="retain the per-domain JSONL fixture evidence and binaries")
     args = parser.parse_args()
     if args.output:
