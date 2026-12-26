@@ -28,13 +28,15 @@ const (
 )
 
 type config struct {
-	Environment string           `yaml:"environment"`
-	URL         string           `yaml:"url"`
-	Tenant      string           `yaml:"tenant"`
-	ReadToken   string           `yaml:"read_token"`
-	Inventory   string           `yaml:"inventory"`
-	Scope       []string         `yaml:"scope"`
-	Discovery   *discoveryConfig `yaml:"discovery"`
+	ReadUsername string            `yaml:"read_username"`
+	Management   *managementConfig `yaml:"management"`
+	Environment  string            `yaml:"environment"`
+	URL          string            `yaml:"url"`
+	Tenant       string            `yaml:"tenant"`
+	ReadToken    string            `yaml:"read_token"`
+	Inventory    string            `yaml:"inventory"`
+	Scope        []string          `yaml:"scope"`
+	Discovery    *discoveryConfig  `yaml:"discovery"`
 }
 
 type discoveryConfig struct {
@@ -44,8 +46,9 @@ type discoveryConfig struct {
 	TenantBodyVerified   bool   `yaml:"tenant_body_verified"`
 }
 
-// Service owns separate read and discovery clients for a fixed installation and tenant.
+// Service owns independent read, discovery and management clients for a fixed installation and tenant.
 type Service struct {
+	management  management
 	reader      *sdk.Client
 	writer      *sdk.Client
 	environment string
@@ -71,6 +74,9 @@ func NewManaged(data []byte, environment, inventoryPath string, discover bool) (
 	if err != nil {
 		return nil, err
 	}
+	if err := s.configureManagement(cfg); err != nil {
+		return nil, err
+	}
 	d := cfg.Discovery
 	if !discover || d == nil || !d.SingleDeviceVerified || inventoryPath == "" || cfg.Tenant != "" && !d.TenantBodyVerified {
 		return s, nil
@@ -93,7 +99,7 @@ func NewPersonal(data []byte) (*Service, error) {
 		return nil, err
 	}
 	sel, err := device.ParseSelection(cfg.Scope, nil)
-	if err != nil || len(cfg.Scope) == 0 || !filepath.IsAbs(cfg.Inventory) || cfg.Discovery != nil {
+	if err != nil || len(cfg.Scope) == 0 || !filepath.IsAbs(cfg.Inventory) || cfg.Discovery != nil || cfg.Management != nil {
 		return nil, errors.New("netdisco: stdio requires local inventory, scope and read credentials only")
 	}
 	s, err := newReader(cfg, cfg.Inventory)
@@ -142,7 +148,7 @@ func newReader(cfg config, path string) (*Service, error) {
 
 func client(cfg config, token string, write bool) (*sdk.Client, error) {
 	opts := []sdk.Option{sdk.WithAPIKey(token), sdk.WithTenant(cfg.Tenant), sdk.WithTimeout(queryTimeout), sdk.WithResponseLimit(upstreamLimit)}
-	if write && cfg.Tenant != "" && cfg.Discovery.TenantBodyVerified {
+	if write && cfg.Tenant != "" {
 		opts = append(opts, sdk.WithTenantBodyWrites())
 	}
 	c, err := sdk.New(cfg.URL, opts...)
@@ -172,6 +178,9 @@ func (s *Service) scope(ctx context.Context) (scope, error) {
 	}
 	inv, err := inventory.ReadFile(ctx, s.inventory)
 	if err != nil {
+		if ctx.Err() != nil {
+			return scope{}, ctx.Err()
+		}
 		return scope{}, operator.ErrDenied
 	}
 	a := scope{allowed: make(map[netip.Addr]bool)}

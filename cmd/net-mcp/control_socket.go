@@ -16,10 +16,12 @@ import (
 	"time"
 
 	"github.com/gatework/net-mcp/internal/security"
+	"github.com/gatework/net-mcp/internal/server"
 	"github.com/gatework/netops/store/disk"
 )
 
 type controlRequest struct {
+	Output string `json:"-"`
 	Action string
 	ID     string
 	Digest string
@@ -39,6 +41,7 @@ type controlReply struct {
 }
 
 type controlServer struct {
+	issue           server.TokenIssuer
 	store           *security.Store
 	policyPath      string
 	environment     string
@@ -47,7 +50,7 @@ type controlServer struct {
 
 // The socket directory must be provisioned by the service owner. It may be
 // searchable by local operators; it must never give them write access.
-func startControl(ctx context.Context, path string, store *security.Store, policyPath string, ttl time.Duration) (func(), error) {
+func startControl(ctx context.Context, path string, store *security.Store, policyPath string, ttl time.Duration, issue server.TokenIssuer) (func(), error) {
 	if !filepath.IsAbs(path) || ttl <= 0 {
 		return nil, errors.New("invalid control socket path or confirmation TTL")
 	}
@@ -70,7 +73,7 @@ func startControl(ctx context.Context, path string, store *security.Store, polic
 	if err := os.Chmod(path, 0666); err != nil { //nolint:gosec // This is a peer-authenticated socket in a protected directory.
 		return nil, errors.Join(err, listener.Close(), lock.Close())
 	}
-	srv := controlServer{store: store, policyPath: policyPath, environment: policy.Environment(), confirmationTTL: ttl}
+	srv := controlServer{store: store, policyPath: policyPath, environment: policy.Environment(), confirmationTTL: ttl, issue: issue}
 	run, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -148,11 +151,28 @@ func (s controlServer) handle(ctx context.Context, conn *net.UnixConn) {
 	if err := dec.Decode(&request); err != nil {
 		return
 	}
-	reply, err := s.call(ctx, strconv.FormatUint(uint64(uid), 10), request)
+	actor := strconv.FormatUint(uint64(uid), 10)
+	ctx = security.WithRequestID(ctx, rand.Text())
+	reply, err := s.call(ctx, actor, request)
 	if err != nil {
 		reply = controlReply{Error: err.Error()}
 	}
-	_ = json.NewEncoder(conn).Encode(reply) //nolint:gosec // Issuance returns the new bearer once to the authorized management client.
+	s.writeReply(ctx, conn, actor, request, reply)
+}
+
+// Issuance and delivery have different failure modes. A socket error after a
+// grant cannot roll back the grant or make the approval reusable.
+func (s controlServer) writeReply(ctx context.Context, w io.Writer, uid string, r controlRequest, reply controlReply) {
+	err := json.NewEncoder(w).Encode(reply) //nolint:gosec // The authorized local peer receives its bearer once.
+	if err == nil || r.Action != "change.issue-token" || reply.Secret == "" {
+		return
+	}
+	audit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	_ = s.store.Record(audit, security.Event{
+		Actor: "uid-" + uid, Operation: r.Action, Decision: "delivery_failed",
+		Module: "netdisco", ChangeID: r.ID,
+	})
 }
 
 func peerUID(conn *net.UnixConn) (uint32, error) {
@@ -169,7 +189,6 @@ func peerUID(conn *net.UnixConn) (uint32, error) {
 }
 
 func (s controlServer) call(ctx context.Context, uid string, r controlRequest) (controlReply, error) {
-	ctx = security.WithRequestID(ctx, rand.Text())
 	reply, err := s.dispatch(ctx, uid, r)
 	operation := "control.unknown"
 	switch r.Action {
@@ -178,12 +197,17 @@ func (s controlServer) call(ctx context.Context, uid string, r controlRequest) (
 			return reply, nil
 		} // successful mutations already journal the peer atomically.
 		operation = r.Action
-	case "audit.list", "audit.show", "audit.export", "token.list", "change.review":
+	case "audit.list", "audit.show", "audit.export", "token.list", "change.review", "change.issue-token":
 		operation = r.Action
 	}
 	e := security.Event{Actor: "uid-" + uid, Operation: operation, Decision: "read"}
 	if err != nil {
 		e.Decision = "denied"
+	}
+	if r.Action == "change.issue-token" && err == nil {
+		e.ChangeID = r.ID
+		e.Module = "netdisco"
+		e.Decision = "issued"
 	}
 	if reply.Change != nil {
 		e.ChangeID = reply.Change.ID
@@ -201,7 +225,7 @@ func (s controlServer) dispatch(ctx context.Context, uid string, r controlReques
 	if err != nil || policy.Environment() != s.environment {
 		return controlReply{}, errors.New("control policy unavailable")
 	}
-	if r.Action == "change.review" || r.Action == "change.approve" {
+	if r.Action == "change.review" || r.Action == "change.approve" || r.Action == "change.issue-token" {
 		return s.change(ctx, policy, uid, r)
 	}
 	if !policy.Maintainer(uid) {
@@ -244,8 +268,18 @@ func (s controlServer) change(ctx context.Context, policy *security.Policy, uid 
 		return controlReply{}, errors.New("change unavailable")
 	}
 	t, err := s.store.Token(ctx, change.TokenID)
-	if err != nil || !t.ExpiresAt.After(time.Now()) || !policy.Permits(t, change.Plan.Module, change.Plan.Action, change.Plan.Devices) {
+	if err != nil || !t.ExpiresAt.After(time.Now()) || !policy.Permits(t, change.Plan.Module, change.Plan.Permission(), change.Plan.Devices) {
 		return controlReply{}, errors.New("change unavailable")
+	}
+	if r.Action == "change.issue-token" {
+		if s.issue == nil || change.Plan.Module != "netdisco" || change.Plan.Action != "token_issue" || change.Status != "approved" {
+			return controlReply{}, errors.New("change unavailable")
+		}
+		secret, err := s.issue(ctx, t, r.ID)
+		if err != nil {
+			return controlReply{}, errors.New("service token unavailable; inspect the change before any new request")
+		}
+		return controlReply{Secret: secret}, nil
 	}
 	if r.Action == "change.approve" {
 		return controlReply{}, s.store.Approve(ctx, r.ID, actor, uid, r.Digest, s.confirmationTTL)

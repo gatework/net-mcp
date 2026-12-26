@@ -7,7 +7,7 @@ require (
 	github.com/gatework/baseline v0.15.0
 	github.com/gatework/fabric v0.21.0
 	github.com/gatework/firemon v0.22.0
-	github.com/gatework/go-netdisco v0.2.0
+	github.com/gatework/go-netdisco v0.3.0
 	github.com/gatework/netops v0.24.0
 	github.com/gatework/netops-cli v0.7.0
 	github.com/gatework/swtele v0.18.0
@@ -85,8 +85,8 @@ require (
 	github.com/xuri/nfp v0.0.2-0.20250530014748-2ddeb826f9a9 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect
-	golang.org/x/crypto v0.59.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/term v0.48.0 // indirect

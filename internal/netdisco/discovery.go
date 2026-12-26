@@ -12,12 +12,13 @@ import (
 	"strings"
 
 	sdk "github.com/gatework/go-netdisco"
+	"github.com/gatework/net-mcp/internal/netdiscochange"
 	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/inventory"
 	"github.com/gatework/netops/operator"
 )
 
 type changeInfo struct {
+	DeletedJobs *int64         `json:"deleted_jobs,omitempty"`
 	ChangeID    string         `json:"change_id,omitempty"`
 	Status      string         `json:"status"`
 	Reference   string         `json:"reference,omitempty"`
@@ -57,8 +58,8 @@ func (s *Service) ChangeOperations(call func(ctx context.Context, operation, ref
 			route("verify", "复核本人的发现请求、候选队列记录及最近发现时间。候选记录无法证明作业归属。", "verify", byID))
 	}
 	return operator.DeclareAccess(ops, []operator.AccessGroup{
-		{Effect: "deploy", Permission: "discover", Scope: "change", Names: "change.prepare change.execute"},
-		{Effect: "verify", Permission: "discover", Scope: "change", Names: "change.verify"},
+		{Effect: "deploy", Permission: netdiscochange.ActionDiscover.Permission(), Scope: "change", Names: "change.prepare change.execute"},
+		{Effect: "verify", Permission: netdiscochange.ActionDiscover.Permission(), Scope: "change", Names: "change.verify"},
 	})
 }
 
@@ -72,13 +73,9 @@ func (s *Service) Review(ctx context.Context, reference string) (string, []devic
 	if !ok || key == "" || s.inventory == "" {
 		return "", nil, "", operator.ErrDenied
 	}
-	inv, err := inventory.ReadFile(ctx, s.inventory)
+	d, err := s.resolveDevice(ctx, id)
 	if err != nil {
-		return "", nil, "", operator.ErrDenied
-	}
-	d, found := inv.Lookup(id)
-	if !found || !d.Mgmt.IsValid() || d.Mgmt.Zone() != "" || d.Mgmt.IsUnspecified() || d.Mgmt.IsMulticast() {
-		return "", nil, "", operator.ErrDenied
+		return "", nil, "", err
 	}
 	body, err := json.MarshalIndent(object{"action": "discover", "request_id": key, "environment": s.environment,
 		"installation": s.endpoint, "tenant": s.tenant, "device_id": d.ID, "device": d.Mgmt.String(),
@@ -93,39 +90,50 @@ const jobLimit = 100
 
 // Baseline is recorded in an opaque, unique local receipt before the POST.
 // The upstream API has neither a client idempotency key nor a returned job ID.
-func (s *Service) baseline(ctx context.Context, ip netip.Addr) (string, error) {
+func (s *Service) baseline(ctx context.Context, ip netip.Addr, client *sdk.Client, action string) (string, error) {
 	d, err := s.reader.Devices.Get(ctx, ip)
 	if err != nil || addr(d.IP) != ip {
 		return "", operator.ErrDenied
 	}
-	jobs, err := s.writer.Queue.Jobs(ctx, sdk.JobFilter{Device: ip.String(), Action: "discover", Limit: new(jobLimit)})
+	jobs, err := client.Queue.Jobs(ctx, sdk.JobFilter{Device: ip.String(), Action: action, Limit: new(jobLimit)})
 	if err != nil {
 		return "", err
 	}
 	var last int64
 	for _, j := range jobs {
-		if addr(field(j.Device)) != ip || field(j.Action) != "discover" || j.Job <= 0 {
+		if addr(field(j.Device)) != ip || field(j.Action) != action || j.Job <= 0 {
 			return "", operator.ErrResult
 		}
 		switch field(j.Status) {
 		case "done", "failed", "info", "error":
 			last = max(last, j.Job)
 		default:
-			return "", errors.New("netdisco: existing discovery not terminal")
+			return "", errors.New("netdisco: existing job not terminal")
 		}
 	}
 	// Older running workers also have status "queued". Do not miss one
 	// merely because newer records filled the bounded history window.
 	if len(jobs) >= jobLimit {
-		active, err := s.writer.Queue.Jobs(ctx, sdk.JobFilter{Device: ip.String(), Action: "discover", Status: "queued", Limit: new(1)})
+		active, err := client.Queue.Jobs(ctx, sdk.JobFilter{Device: ip.String(), Action: action, Status: "queued", Limit: new(1)})
 		if err != nil {
 			return "", err
 		}
 		if len(active) != 0 {
-			return "", errors.New("netdisco: existing discovery not terminal")
+			return "", errors.New("netdisco: existing job not terminal")
 		}
 	}
-	return rand.Text() + "." + strconv.FormatInt(last, 10) + "." + stampDigest(d.LastDiscover), nil
+	return rand.Text() + "." + strconv.FormatInt(last, 10) + "." + stampDigest(jobTimestamp(d, action)), nil
+}
+
+func jobTimestamp(d sdk.Device, action string) *string {
+	switch action {
+	case "macsuck":
+		return d.LastMACSuck
+	case "arpnip":
+		return d.LastARPNip
+	default:
+		return d.LastDiscover
+	}
 }
 
 func stampDigest(stamp *string) string {
@@ -139,7 +147,7 @@ func (s *Service) Submit(ctx context.Context, ip netip.Addr, record func(string)
 	if !s.Ready() || record == nil {
 		return "", "failed", operator.ErrDenied
 	}
-	receipt, err := s.baseline(ctx, ip)
+	receipt, err := s.baseline(ctx, ip, s.writer, "discover")
 	if err != nil {
 		return "", "failed", err
 	}
@@ -158,6 +166,9 @@ func (s *Service) Submit(ctx context.Context, ip netip.Addr, record func(string)
 }
 
 type queueEvidence struct {
+	LastCollection   *string        `json:"last_collection,omitempty"`
+	Matches          *bool          `json:"matches,omitempty"`
+	RemainingJobs    *int           `json:"remaining_jobs,omitempty"`
 	Correlation      string         `json:"correlation"`
 	Candidates       []jobCandidate `json:"candidates"`
 	LastDiscover     *string        `json:"last_discover"`
@@ -175,15 +186,19 @@ type jobCandidate struct {
 // Observe reports evidence only. Even a single newer job belonging to this
 // account may have been scheduled independently.
 func (s *Service) Observe(ctx context.Context, ip netip.Addr, receipt string) (any, error) {
+	return s.observeJobs(ctx, ip, receipt, s.writer, "discover", s.username, nil)
+}
+
+func (s *Service) observeJobs(ctx context.Context, ip netip.Addr, receipt string, client *sdk.Client, action, account string, match func(sdk.Job) bool) (any, error) {
 	parts := strings.Split(receipt, ".")
-	if !s.Ready() || len(parts) != 3 {
+	if client == nil || len(parts) != 3 {
 		return nil, operator.ErrDenied
 	}
 	last, err := strconv.ParseInt(parts[1], 10, 64)
 	if err != nil || last < 0 {
 		return nil, operator.ErrResult
 	}
-	jobs, err := s.writer.Queue.Jobs(ctx, sdk.JobFilter{Device: ip.String(), Action: "discover", Username: s.username, Limit: new(jobLimit)})
+	jobs, err := client.Queue.Jobs(ctx, sdk.JobFilter{Device: ip.String(), Action: action, Username: account, Limit: new(jobLimit)})
 	if err != nil {
 		return nil, err
 	}
@@ -195,9 +210,13 @@ func (s *Service) Observe(ctx context.Context, ip netip.Addr, receipt string) (a
 		return nil, operator.ErrResult
 	}
 	out := queueEvidence{Candidates: []jobCandidate{}, Correlation: "none", LastDiscover: d.LastDiscover,
-		TimestampChanged: stampDigest(d.LastDiscover) != parts[2], WindowFull: len(jobs) >= jobLimit}
+		TimestampChanged: stampDigest(jobTimestamp(d, action)) != parts[2], WindowFull: len(jobs) >= jobLimit}
+	if action != "discover" {
+		out.LastDiscover = nil
+		out.LastCollection = jobTimestamp(d, action)
+	}
 	for _, j := range jobs {
-		if addr(field(j.Device)) != ip || field(j.Action) != "discover" || field(j.Username) != s.username || j.Job <= last {
+		if addr(field(j.Device)) != ip || field(j.Action) != action || field(j.Username) != account || j.Job <= last || match != nil && !match(j) {
 			continue
 		}
 		if len(out.Candidates) >= jobLimit {

@@ -45,6 +45,8 @@ type access struct{ Permission, Scope string }
 
 // Managed is the compiled catalog for a single module in one environment.
 type Managed struct {
+	// IssueNetdiscoToken is wired only to the authenticated management socket.
+	IssueNetdiscoToken         TokenIssuer
 	limits                     *Limits
 	middleware                 []mcp.Middleware
 	module, version, inventory string

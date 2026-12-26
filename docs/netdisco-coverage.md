@@ -1,0 +1,97 @@
+# Netdisco 2.117002 操作与授权矩阵
+
+此表与 [79 项独立上游清单](../testdata/netdisco/operations-2.117002.json) 一起由 `TestNetdiscoCoverage` 检查。清单取自 go-netdisco v0.2.0 的同名上游快照。多种业务行为可以共用一个 HTTP 路径。操作列省略 `netdisco.` 前缀，模块端点的工具名将句点替换为下划线。
+
+`device_filter` 逐设备核对来源，`environment` 要求无设备限制。个人目录只包含 `device_filter` 范围的 `online_read` 查询。变更行列出准备操作，另有同名前缀的执行与复核操作。签发只有准备和复核，执行由管理主机完成。所有管理入口都需要显式配置。控制流程见[接入与验收](netdisco.md)。
+
+| HTTP | SDK | 操作 | 权限 | 范围 | 验证 |
+| --- | --- | --- | --- | --- | --- |
+| `GET /api/v1/statistics` | `Client.Statistics` | `statistics` | `online_read` | `environment` | `TestNetdiscoIntegration` |
+| `POST /login` | `Auth.Login` | `-` | `internal` | `session` | `TestIntegration` |
+| `GET /logout` | `Auth.Logout` | `-` | `internal` | `session` | `TestIntegration` |
+| `GET /api/v1/object/device/{ip}` | `Devices.Get` | `device.get` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `PUT /api/v1/object/device/{ip}/arps` | `Devices.ImportARPs` | `import_arps.change.prepare` | `netdisco_import` | `change` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/device_ips` | `Devices.IPs` | `device.ips` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `DELETE /api/v1/object/device/{ip}/jobs` | `Devices.DeleteJobs` | `queue_delete.change.prepare` | `netdisco_queue_delete` | `change` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/modules` | `Devices.Modules` | `device.modules` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/neighbors` | `Devices.Neighbors` | `device.neighbors` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/nodes` | `Nodes.OnDevice` | `device.nodes` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `PUT /api/v1/object/device/{ip}/nodes` | `Devices.ImportNodes` | `import_nodes.change.prepare` | `netdisco_import` | `change` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}` | `Ports.Get` | `port.get` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/active_nodes` | `Ports.ActiveNodes` | `port.active_nodes` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/active_nodes_with_age` | `Ports.ActiveNodesWithAge` | `port.nodes` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/agg_master` | `Ports.AggregateMaster` | `port.aggregate_master` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/last_node` | `Ports.LastNode` | `port.last_node` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/logs` | `Ports.Logs` | `port.logs` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/neighbor` | `Ports.Neighbor` | `port.neighbor` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/nodes` | `Ports.Nodes` | `port.node_history` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/nodes_with_age` | `Ports.NodesWithAge` | `port.nodes_with_age` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/port_vlans` | `Ports.PortVLANs` | `port.port_vlans` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/power` | `Ports.Power` | `port.power` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/properties` | `Ports.Properties` | `port.properties` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/ssid` | `Ports.SSIDs` | `port.ssids` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/vlans` | `Ports.VLANs` | `port.vlans` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port/{port}/wireless` | `Ports.Wireless` | `port.wireless` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/port_vlans` | `Devices.PortVLANs` | `device.port_vlans` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/ports` | `Devices.Ports` | `device.ports` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/power_modules` | `Devices.PowerModules` | `device.power_modules` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/powered_ports` | `Devices.PoweredPorts` | `device.powered_ports` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/ssids` | `Devices.SSIDs` | `device.ssids` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/vlans` | `Devices.VLANs` | `device.vlans` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/device/{ip}/wireless_ports` | `Devices.WirelessPorts` | `device.wireless_ports` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/object/vlan/{vlan}/nodes` | `Nodes.InVLAN` | `vlan.nodes` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/search/device` | `Devices.Search` | `device.search` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/search/node` | `Nodes.Search` | `node.locate` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/search/node` | `Nodes.Search` | `node.search` | `sensitive_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/search/port` | `Ports.Search` | `port.search` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/search/vlan` | `VLANs.Search` | `vlan.search` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/report/device/deviceaddrnodns` | `Reports.DeviceAddressesWithoutDNS` | `report.device.deviceaddrnodns` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/device/devicebylocation` | `Reports.DevicesByLocation` | `report.device.devicebylocation` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/device/devicednsmismatch` | `Reports.DeviceDNSMismatches` | `report.device.devicednsmismatch` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/device/deviceinventory` | `Reports.DeviceInventory` | `report.device.deviceinventory` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/device/devicemultipleaddresses` | `Reports.DevicesWithMultipleAddresses` | `report.device.devicemultipleaddresses` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/device/devicepoestatus` | `Reports.DevicePoEStatus` | `report.device.devicepoestatus` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/device/devicesharedaddresses` | `Reports.SharedDeviceAddresses` | `report.device.devicesharedaddresses` | `online_read` | `environment` | `TestReportOperations` |
+| `GET /api/v1/report/device/devicesmissingmodeloros` | `Reports.DevicesMissingModelOrOS` | `report.device.devicesmissingmodeloros` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/device/portutilization` | `Reports.PortUtilization` | `report.device.portutilization` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/device/recentlyaddeddevices` | `Reports.RecentlyAddedDevices` | `report.device.recentlyaddeddevices` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/ip/duplicateprivatenetworks` | `Reports.DuplicatePrivateNetworks` | `report.ip.duplicateprivatenetworks` | `online_read` | `environment` | `TestReportOperations` |
+| `GET /api/v1/report/ip/ipinventory` | `Reports.IPInventory` | `report.ip.ipinventory` | `sensitive_read` | `environment` | `TestReportOperations` |
+| `GET /api/v1/report/ip/subnets` | `Reports.SubnetUtilization` | `report.ip.subnets` | `online_read` | `environment` | `TestReportOperations` |
+| `GET /api/v1/report/node/nodemultiips` | `Reports.NodesWithMultipleIPs` | `report.node.nodemultiips` | `sensitive_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/node/nodesdiscovered` | `Reports.DiscoveredNodes` | `report.node.nodesdiscovered` | `sensitive_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/port/duplexmismatch` | `Reports.DuplexMismatches` | `report.port.duplexmismatch` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/port/duplexmismatch` | `Reports.DuplexMismatches` | `port.issues` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/report/port/halfduplex` | `Reports.HalfDuplexPorts` | `report.port.halfduplex` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/port/portadmindown` | `Reports.AdministrativelyDownPorts` | `report.port.portadmindown` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/port/portblocking` | `Reports.BlockingPorts` | `report.port.portblocking` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/port/portblocking` | `Reports.BlockingPorts` | `port.issues` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/report/port/portmultinodes` | `Reports.PortsWithMultipleNodes` | `report.port.portmultinodes` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/port/portserrordisabled` | `Reports.ErrorDisabledPorts` | `report.port.portserrordisabled` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/port/portserrordisabled` | `Reports.ErrorDisabledPorts` | `port.issues` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/report/port/portssid` | `Reports.SSIDSummary` | `report.port.portssid.summary` | `sensitive_read` | `environment` | `TestReportOperations` |
+| `GET /api/v1/report/port/portssid` | `Reports.SSIDPorts` | `report.port.portssid.detail` | `sensitive_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/port/portswithmostvlans` | `Reports.PortsWithMostVLANs` | `report.port.portswithmostvlans` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/port/portvlanmismatch` | `Reports.VLANMismatches` | `report.port.portvlanmismatch` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/port/portvlanmismatch` | `Reports.VLANMismatches` | `port.issues` | `online_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `GET /api/v1/report/vlan/devicevlancount` | `Reports.DeviceVLANCount` | `report.vlan.devicevlancount` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/vlan/vlaninventory` | `Reports.VLANInventory` | `report.vlan.vlaninventory` | `online_read` | `environment` | `TestReportOperations` |
+| `GET /api/v1/report/vlan/vlanmultiplenames` | `Reports.VLANMultipleNames` | `report.vlan.vlanmultiplenames` | `online_read` | `environment` | `TestReportOperations` |
+| `GET /api/v1/report/vlan/vlansneverconfigured` | `Reports.VLANsNeverConfigured` | `report.vlan.vlansneverconfigured` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/vlan/vlansonlyuplinks` | `Reports.VLANsOnlyOnUplinks` | `report.vlan.vlansonlyuplinks` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/vlan/vlansunused` | `Reports.UnusedVLANs` | `report.vlan.vlansunused` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/wireless/apchanneldist` | `Reports.APChannelDistribution` | `report.wireless.apchanneldist` | `online_read` | `environment` | `TestReportOperations` |
+| `GET /api/v1/report/wireless/apclients` | `Reports.APClients` | `report.wireless.apclients` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/wireless/apradiochannelpower` | `Reports.APRadioChannelPower` | `report.wireless.apradiochannelpower` | `online_read` | `device_filter` | `TestReportOperations` |
+| `GET /api/v1/report/wireless/ssidinventory` | `Reports.SSIDInventory` | `report.wireless.ssidinventory` | `sensitive_read` | `environment` | `TestReportOperations` |
+| `GET /api/v1/queue/backends` | `Queue.Backends` | `queue.backends` | `netdisco_queue_read` | `environment` | `TestNetdiscoIntegration` |
+| `DELETE /api/v1/queue/jobs` | `Queue.Delete` | `queue_delete.change.prepare` | `netdisco_queue_delete` | `change` | `TestNetdiscoIntegration` |
+| `GET /api/v1/queue/jobs` | `Queue.Jobs` | `queue.jobs` | `netdisco_queue_read` | `device_filter` | `TestNetdiscoIntegration` |
+| `POST /api/v1/queue/jobs` | `Queue.Submit` | `change.prepare` | `discover` | `change` | `TestNetdiscoIntegration` |
+| `POST /api/v1/queue/jobs` | `Queue.Submit` | `macsuck.change.prepare` | `netdisco_collect` | `change` | `TestNetdiscoIntegration` |
+| `POST /api/v1/queue/jobs` | `Queue.Submit` | `arpnip.change.prepare` | `netdisco_collect` | `change` | `TestNetdiscoIntegration` |
+| `POST /api/v1/queue/jobs` | `Queue.Submit` | `field_write.change.prepare` | `netdisco_field_write` | `change` | `TestNetdiscoIntegration` |
+| `GET /api/v1/queue/status` | `Queue.Status` | `queue.status` | `netdisco_queue_read` | `environment` | `TestNetdiscoIntegration` |
+| `POST /api/v1/user` | `Users.IssueToken` | `token_issue.change.prepare` | `netdisco_token_issue` | `change` | `TestNetdiscoIntegration` |
+| `POST /api/v1/user` | `Users.RevokeToken` | `token_revoke.change.prepare` | `netdisco_token_revoke` | `change` | `TestNetdiscoIntegration` |
+| `GET /api/v1/users` | `Users.List` | `user.list` | `netdisco_user_read` | `environment` | `TestNetdiscoIntegration` |

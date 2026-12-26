@@ -9,11 +9,11 @@ import (
 // A shared projection contains only descriptors. Calls always evaluate actual
 // device selectors, even when callers have the same discovery privileges.
 type CatalogAccess struct {
-	some [len(modules)]uint16
-	all  [len(modules)]uint16
+	some [len(modules)]uint32
+	all  [len(modules)]uint32
 }
 
-const _ uint16 = 1 << (len(permissions) - 1)
+const _ uint32 = 1 << (len(permissions) - 1)
 
 // Allows reports discovery authorization for one reviewed module and operation permission.
 // An unbounded operation requires permission across the entire module.
@@ -26,14 +26,14 @@ func (a *CatalogAccess) Allows(module, permission string, unbounded bool) bool {
 	if unbounded {
 		mask = a.all[i]
 	}
-	return mask&(uint16(1)<<j) != 0
+	return mask&(uint32(1)<<j) != 0
 }
 
 func (a *CatalogAccess) add(g grant) {
 	for i, m := range modules {
 		for j, p := range permissions {
 			if g.permits(m, p) {
-				bit := uint16(1) << j
+				bit := uint32(1) << j
 				a.some[i] |= bit
 				if len(g.Scope) == 0 {
 					a.all[i] |= bit
@@ -49,13 +49,17 @@ func (p *Policy) CatalogAccess(t Token) CatalogAccess {
 		return CatalogAccess{}
 	}
 	a := p.access[t.Actor]
-	var mask uint16
+	var mask uint32
 	if len(t.Limits.Permissions) == 0 {
-		mask = ^uint16(0)
+		for i, permission := range permissions {
+			if !explicitNetdisco(permission) {
+				mask |= uint32(1) << i
+			}
+		}
 	} else {
 		for _, name := range t.Limits.Permissions {
 			if i := slices.Index(permissions[:], name); i >= 0 {
-				mask |= uint16(1) << i
+				mask |= uint32(1) << i
 			}
 		}
 	}

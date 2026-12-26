@@ -90,7 +90,8 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 	}
 	switch a.Scope {
 	case "change":
-		return slices.ContainsFunc(strings.Split(a.Permission, "|"), func(p string) bool { return m.ceiling[p] && key.Allows(m.module, p, false) })
+		global := m.module == "netdisco" && strings.HasPrefix(a.Permission, "netdisco_token_")
+		return slices.ContainsFunc(strings.Split(a.Permission, "|"), func(p string) bool { return m.ceiling[p] && key.Allows(m.module, p, global) })
 	case "environment", "cross_module", "path_sources", "inventory", "catalog", "device_filter", "receipt":
 	default:
 		return false

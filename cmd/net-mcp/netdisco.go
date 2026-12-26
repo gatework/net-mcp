@@ -26,24 +26,30 @@ func (o serveOptions) netdiscoCatalog(version, inventory string, ceiling map[str
 		return nil, fmt.Errorf("net-mcp: %w", err)
 	}
 	ops := service.Operations()
+	digest := sha256.Sum256(data)
+	check := func() error {
+		current, err := security.ReadPrivateConfig(o.netdiscoConfig)
+		if err != nil || sha256.Sum256(current) != digest {
+			return security.ErrDenied
+		}
+		return nil
+	}
+
 	if ceiling["discover"] {
 		if inventory == "" {
 			return nil, errors.New("net-mcp: discovery requires a managed inventory")
 		}
-		digest := sha256.Sum256(data)
-		check := func() error {
-			current, err := security.ReadPrivateConfig(o.netdiscoConfig)
-			if err != nil || sha256.Sum256(current) != digest {
-				return security.ErrDenied
-			}
-			return nil
-		}
 		handler := server.DiscoveryHandler(service, store, o.policy, ceiling, limits, check)
 		ops = append(ops, service.ChangeOperations(handler)...)
 	}
+	call, issue := server.NetdiscoManagement(service, store, o.policy, ceiling, limits, digest, check)
+	ops = append(ops, service.ManagementOperations(call)...)
 	catalog, err := server.NewManaged("netdisco", version, inventory, o.policy, ops, ceiling, store, logger, limits, cancelWithHTTPRequest)
 	if err != nil {
 		return nil, fmt.Errorf("net-mcp: Netdisco catalog: %w", err)
+	}
+	if ceiling["netdisco_token_issue"] {
+		catalog.IssueNetdiscoToken = issue
 	}
 	return catalog, nil
 }
@@ -57,7 +63,7 @@ func personalNetdisco(ctx context.Context, version, path string) error {
 	if err != nil {
 		return fmt.Errorf("net-mcp: %w", err)
 	}
-	// Only the five Netdisco observation handlers are linked here. Never
+	// Only scoped, ordinary Netdisco observation handlers are linked here. Never
 	// elevate the full suite's collection grants to enable a personal read.
 	srv, err := server.New(version, service.Operations(), "collect")
 	if err != nil {

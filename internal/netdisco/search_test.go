@@ -1,0 +1,198 @@
+package netdisco_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/gatework/net-mcp/internal/netdisco"
+	"github.com/gatework/netops/device"
+	"github.com/gatework/netops/operator"
+)
+
+// Check both the schema advertised to MCP clients and the provider when
+// invoked directly. Neither may silently broaden an invalid filter.
+func TestSearchConstraints(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("invalid search reached upstream")
+		_, _ = io.WriteString(w, "[]")
+	}))
+	defer srv.Close()
+	cfg := strings.ReplaceAll(config, "https://netdisco.invalid", srv.URL) + "read_username: reader\nmanagement:\n  admin_read: {username: admin, token: fixture-admin}\n"
+	s, err := netdisco.NewManaged([]byte(cfg), "lab", "inventory", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := operator.NewRegistry(s.Operations())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := operator.Operation{}.WithDeviceAuthorization(t.Context(), func(string, device.Device) bool { return true })
+	reject := func(id string, in args) {
+		t.Helper()
+		op, ok := r.Lookup(id)
+		if !ok {
+			t.Fatal("missing operation", id)
+		}
+		if err := r.ValidateArguments(id, in); !errors.Is(err, operator.ErrArguments) {
+			t.Errorf("%s schema accepted %v: %v", id, in, err)
+		}
+		if _, err := op.Invoke(ctx, in); !errors.Is(err, operator.ErrArguments) {
+			t.Errorf("%s handler accepted %v: %v", id, in, err)
+		}
+	}
+	const search = "netdisco.device.search"
+	reject(search, args{"limit": 1, "matchall": true})
+	reject(search, args{"q": "sw", "ip": "192.0.2.10"})
+	for _, key := range []string{"name", "location", "dns", "description", "mac", "model", "vendor", "models", "vendors", "os", "os_ver", "layers"} {
+		var value any = "test"
+		if slices.Contains([]string{"models", "vendors", "os", "os_ver", "layers"}, key) {
+			value = []string{"test"}
+		}
+		reject(search, args{"q": "sw", key: value})
+		reject(search, args{"ip": "192.0.2.10", "matchall": false, key: value})
+	}
+	for _, key := range []string{"device", "action", "backend", "port", "status", "username", "userip"} {
+		reject("netdisco.queue.jobs", args{key: "0"})
+	}
+	for _, in := range []args{
+		{"q": "sw", "limit": 1, "matchall": false}, {"ip": "192.0.2.10", "matchall": false},
+		{"ip": "192.0.2.10", "vendor": "test"}, {"ip": "192.0.2.10", "name": "sw", "matchall": true},
+		{"name": "sw", "vendors": []string{"test"}, "matchall": false},
+	} {
+		if err := r.ValidateArguments(search, in); err != nil {
+			t.Errorf("rejected valid device search %v: %v", in, err)
+		}
+	}
+	if err := r.ValidateArguments("netdisco.queue.jobs", args{"port": "00"}); err != nil {
+		t.Error("non-zero filter rejected", err)
+	}
+}
+
+func TestScopedSearchBudget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                     string
+		lastPage, visible, count int
+		reason                   string
+	}{
+		{"full hidden", 100, 0, 0, "scan_budget"},
+		{"full visible", 100, 1, 1, "scan_budget"},
+		{"short hidden", 99, 0, 0, ""},
+		{"short visible", 99, 1, 1, ""},
+		{"visible limit first", 100, 2, 1, "count"},
+		{"byte limit first", 100, 1, 0, "bytes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var requests atomic.Int32
+			r, ctx := registry(t, func(w http.ResponseWriter, req *http.Request) {
+				offset := int(requests.Add(1)-1) * 100
+				q := req.URL.Query()
+				if q.Get("q") != "sw" || q.Get("limit") != "100" || q.Get("offset") != strconv.Itoa(offset) {
+					t.Error(q)
+				}
+				count, visible := 100, 0
+				if offset == 400 {
+					count, visible = tc.lastPage, tc.visible
+				}
+				rows := make([]args, count)
+				for i := range rows {
+					rows[i] = args{"ip": "192.0.2.11", "name": "private"}
+					if i < visible {
+						rows[i] = args{"ip": "192.0.2.10", "name": "visible"}
+						if tc.reason == "bytes" {
+							rows[i]["model"] = strings.Repeat("x", 64<<10)
+						}
+					}
+				}
+				if err := json.NewEncoder(w).Encode(rows); err != nil {
+					t.Error(err)
+				}
+			})
+			doc := call(ctx, t, r, "device.search", args{"q": "sw", "limit": 1})
+			var got struct {
+				Result struct {
+					Count     int    `json:"count"`
+					Truncated bool   `json:"truncated"`
+					Reason    string `json:"truncated_by"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(doc), &got); err != nil {
+				t.Fatal(err)
+			}
+			if requests.Load() != 5 || got.Result.Count != tc.count || got.Result.Truncated != (tc.reason != "") || got.Result.Reason != tc.reason || strings.Contains(doc, "private") || strings.Contains(doc, "192.0.2.11") {
+				t.Fatalf("%d requests: %s", requests.Load(), doc)
+			}
+		})
+	}
+}
+
+func TestArchivedNodeSearch(t *testing.T) {
+	t.Parallel()
+	const (
+		active   = `{"ip":"198.51.100.1","mac":"a","router_ip":"192.0.2.10","vrf":"","active":true}`
+		archived = `{"ip":"198.51.100.1","mac":"b","router_ip":"192.0.2.10","vrf":"blue","active":false}`
+		hidden   = `{"ip":"198.51.100.1","mac":"c","router_ip":"192.0.2.11","vrf":"internal","active":false}`
+		nbt      = `{"ip":"198.51.100.1","mac":"d","nbname":"old","nbuser":"private","active":false}`
+	)
+	r, scoped := registry(t, func(w http.ResponseWriter, req *http.Request) {
+		query := req.URL.Query()
+		if query.Get("archived") != "true" {
+			t.Error(query)
+		}
+		if query.Get("q") == "198.51.100.1" {
+			_, _ = io.WriteString(w, `{"macs":[`+active+","+archived+","+hidden+","+nbt+`]}`)
+		} else {
+			_, _ = io.WriteString(w, `{"ips":[`+active+","+archived+","+hidden+`],"netbios":[`+nbt+`]}`)
+		}
+	})
+	full := operator.Operation{}.WithDeviceAuthorization(t.Context(), func(string, device.Device) bool { return true })
+	for _, query := range []string{"198.51.100.1", "02:00:00:00:00:01"} {
+		for _, ctx := range []context.Context{scoped, full} {
+			doc := call(ctx, t, r, "node.search", args{"q": query, "archived": true})
+			var got struct {
+				Result struct {
+					Rows []args `json:"results"`
+				} `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(doc), &got); err != nil {
+				t.Fatal(err)
+			}
+			rows := got.Result.Rows
+			if len(rows) < 2 || rows[0]["active"] != true || rows[0]["vrf"] != "" || rows[1]["active"] != false || rows[1]["vrf"] != "blue" || strings.Contains(doc, "private") {
+				t.Errorf("incorrect IP/VRF projection: %s", doc)
+			}
+			if ctx == scoped {
+				if len(rows) != 2 || strings.Contains(doc, "internal") || strings.Contains(doc, "old") {
+					t.Errorf("hidden binding exposed: %s", doc)
+				}
+			} else if len(rows) != 4 || rows[3]["kind"] != "netbios" || rows[3]["active"] != false || rows[3]["vrf"] != nil {
+				t.Errorf("incorrect NetBIOS projection: %s", doc)
+			}
+		}
+	}
+}
+
+func TestNodeSearchUnknownBinding(t *testing.T) {
+	t.Parallel()
+	r, ctx := registry(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"macs":[{"ip":"198.51.100.1","mac":"02:00:00:00:00:01","router_ip":"192.0.2.10","vrf":null,"active":null}]}`)
+	})
+	doc := call(ctx, t, r, "node.search", args{"q": "198.51.100.1", "archived": true})
+	if !strings.Contains(doc, `"kind":"address"`) || strings.Contains(doc, `"active"`) {
+		t.Fatalf("unknown activity is not an archived binding: %s", doc)
+	}
+	if strings.Contains(doc, `"vrf"`) {
+		t.Fatalf("unknown VRF reported as the default: %s", doc)
+	}
+}

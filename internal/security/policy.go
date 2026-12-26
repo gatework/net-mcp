@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gatework/netops/device"
@@ -44,7 +45,9 @@ type policyRules struct {
 var (
 	identifier  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,127}$`)
 	modules     = [...]string{"netops", "fabric", "wireless", "swtele", "baseline", "firemon", "bam", "netdisco"}
-	permissions = [...]string{"read", "online_read", "sensitive_read", "collect", "plan", "verify", "operator_cli", "deploy", "rollback", "save", "watch", "cancel", "discover"}
+	permissions = [...]string{"read", "online_read", "sensitive_read", "collect", "plan", "verify", "operator_cli", "deploy", "rollback", "save", "watch", "cancel", "discover",
+		"netdisco_queue_read", "netdisco_user_read", "netdisco_collect", "netdisco_import",
+		"netdisco_field_write", "netdisco_queue_delete", "netdisco_token_issue", "netdisco_token_revoke"}
 	// ErrDenied reports invalid credentials, insufficient authority or a failed confirmation.
 	ErrDenied = errors.New("security: permission denied")
 	// ErrUnavailable reports an unavailable credential database.
@@ -80,9 +83,16 @@ func (p *Policy) Actor(uid string) (string, bool) { actor, ok := p.rules.Users[u
 // HasActor checks that a named principal has a policy binding.
 func (p *Policy) HasActor(actor string) bool { return len(p.rules.Actors[actor]) > 0 }
 
+func explicitNetdisco(permission string) bool { return strings.HasPrefix(permission, "netdisco_") }
+
+// NetdiscoPermission identifies opt-in Netdisco capabilities at the deployment boundary.
+func NetdiscoPermission(permission string) bool {
+	return explicitNetdisco(permission) && slices.Contains(permissions[:], permission)
+}
+
 func (gr grant) permits(module, permission string) bool {
 	// Newly added discovery authority never follows an existing wildcard admin grant.
-	if permission == "discover" && (module != "netdisco" || !slices.Contains(gr.Permissions, permission)) {
+	if (permission == "discover" || explicitNetdisco(permission)) && (module != "netdisco" || !slices.Contains(gr.Permissions, permission)) {
 		return false
 	}
 	return slices.Contains(gr.Modules, module) && (gr.Role == "admin" || viewerPermission(permission)) &&
@@ -155,6 +165,9 @@ func (p *Policy) validate() error {
 }
 
 func (p *Policy) admitted(t Token, module, permission string) bool {
+	if explicitNetdisco(permission) && !slices.Contains(t.Limits.Permissions, permission) {
+		return false
+	}
 	return !t.Revoked && t.ExpiresAt.After(time.Now()) && t.Environment == p.rules.Environment && slices.Contains(permissions[:], permission) &&
 		(len(t.Limits.Modules) == 0 || slices.Contains(t.Limits.Modules, module)) &&
 		(len(t.Limits.Permissions) == 0 || slices.Contains(t.Limits.Permissions, permission))

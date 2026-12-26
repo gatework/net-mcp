@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gatework/net-mcp/internal/netdiscochange"
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/netops/device"
 	"github.com/gatework/netops/operator"
@@ -26,15 +27,19 @@ type changeProvider interface {
 }
 
 type managedChanges struct {
-	limits      *Limits
-	store       *security.Store
-	policyPath  string
-	ceiling     map[string]bool
-	module      string
-	review      reviewChange
-	execute     executeChange
-	discovery   Discovery
-	checkConfig func() error
+	limits       *Limits
+	store        *security.Store
+	policyPath   string
+	ceiling      map[string]bool
+	module       string
+	review       reviewChange
+	execute      executeChange
+	discovery    Discovery
+	management   Management
+	action       netdiscochange.Action
+	configDigest [32]byte
+	deliver      func(string)
+	checkConfig  func() error
 }
 
 func addManagedChanges(ops []operator.Operation, store *security.Store, policyPath string, ceiling map[string]bool, limits *Limits) []operator.Operation {
@@ -99,6 +104,9 @@ func changeStatus(id string, c security.Change) map[string]any {
 }
 
 func (m managedChanges) inspect(ctx context.Context, token security.Token, reference string) (security.Plan, error) {
+	if m.management != nil {
+		return m.inspectManagement(ctx, token, reference)
+	}
 	review, ds, action, err := m.review(ctx, reference)
 	if err != nil {
 		return security.Plan{}, operator.ErrDenied
@@ -128,7 +136,8 @@ func (m managedChanges) inspect(ctx context.Context, token security.Token, refer
 }
 
 func (m managedChanges) authorize(ctx context.Context, t security.Token, p security.Plan) error {
-	if p.Module != m.module || len(p.Devices) == 0 || !m.ceiling[p.Action] {
+	isUser := m.management != nil && netdiscochange.Action(p.Action).IsAccount()
+	if p.Module != m.module || (len(p.Devices) == 0) != isUser || !m.ceiling[p.Permission()] {
 		return operator.ErrDenied
 	}
 	if err := m.store.Active(ctx, t); err != nil {
@@ -138,7 +147,7 @@ func (m managedChanges) authorize(ctx context.Context, t security.Token, p secur
 	if err != nil {
 		return err
 	}
-	if !policy.Permits(t, m.module, p.Action, p.Devices) {
+	if !policy.Permits(t, m.module, p.Permission(), p.Devices) {
 		return operator.ErrDenied
 	}
 	return nil
@@ -157,7 +166,7 @@ func (m managedChanges) apply(ctx context.Context, t security.Token, id string) 
 	if err != nil {
 		return security.Change{}, err
 	}
-	if old.Actor != t.Actor || old.TokenID != t.ID || old.Plan.Module != m.module {
+	if old.Actor != t.Actor || old.TokenID != t.ID || old.Plan.Module != m.module || m.management != nil && old.Plan.Action != m.action.String() || m.discovery != nil && old.Plan.Action != "discover" {
 		return security.Change{}, operator.ErrDenied
 	}
 	switch old.Status {
@@ -167,7 +176,11 @@ func (m managedChanges) apply(ctx context.Context, t security.Token, id string) 
 	default:
 		return m.existing(ctx, t, old)
 	}
-	p, err := m.inspect(ctx, t, old.Plan.Reference)
+	ref := old.Plan.Reference
+	if m.management != nil {
+		ref = old.Plan.Review
+	}
+	p, err := m.inspect(ctx, t, ref)
 	if err != nil {
 		return security.Change{}, err
 	}
@@ -186,12 +199,18 @@ func (m managedChanges) apply(ctx context.Context, t security.Token, id string) 
 		return m.existing(ctx, t, current)
 	}
 	defer done()
-	release, err := m.limits.acquire(ctx, deviceKeys(p.Devices), true, 1)
+	keys := deviceKeys(p.Devices)
+	if m.management != nil && len(p.Devices) == 0 {
+		keys = []string{"netdisco:" + p.Targets[0]}
+	}
+	release, err := m.limits.acquire(ctx, keys, true, 1)
 	if err != nil {
 		return security.Change{}, err
 	}
 	defer release()
-	if m.discovery != nil {
+	if m.management != nil {
+		err = m.recheckManagement(ctx, t, p)
+	} else if m.discovery != nil {
 		err = m.recheckDiscovery(ctx, t, p)
 	} else {
 		err = security.CheckPrivateFile(os.Getenv("GATEWORK_DEPLOY_ENV_FILE"))
@@ -209,6 +228,9 @@ func (m managedChanges) apply(ctx context.Context, t security.Token, id string) 
 // Read a recorded attempt without requiring an expired native plan for an
 // environment-wide grant. Device-scoped credentials must still resolve its targets.
 func (m managedChanges) existing(ctx context.Context, t security.Token, c security.Change) (security.Change, error) {
+	if m.management != nil {
+		return c, m.recheckManagement(ctx, t, c.Plan)
+	}
 	if m.discovery != nil {
 		if err := m.recheckDiscovery(ctx, t, c.Plan); err != nil {
 			return security.Change{}, err
@@ -234,18 +256,27 @@ func (m managedChanges) existing(ctx context.Context, t security.Token, c securi
 
 func (m managedChanges) dispatch(ctx context.Context, t security.Token, id string, p security.Plan) (security.Change, error) {
 	record := func(receipt string) error {
-		if m.discovery != nil {
-			if err := m.recheckDiscovery(ctx, t, p); err != nil {
-				return err
-			}
-		} else if err := m.authorize(ctx, t, p); err != nil {
+		check := m.authorize
+		if m.management != nil {
+			check = m.recheckManagement
+		} else if m.discovery != nil {
+			check = m.recheckDiscovery
+		}
+		if err := check(ctx, t, p); err != nil {
 			return err
 		}
 		return m.store.AttachReceipt(ctx, id, receipt)
 	}
 	var receipt, status string
 	var runErr error
-	if m.discovery != nil {
+	var deleted *int64
+	if m.management != nil {
+		outcome, err := m.management.ExecuteManagement(ctx, p.Review, record, m.deliver)
+		receipt, status, deleted, runErr = outcome.Receipt, outcome.Status.String(), outcome.DeletedJobs, err
+		if err == nil && !outcome.ValidFor(m.action) {
+			status, deleted = netdiscochange.StatusUnconfirmed.String(), nil
+		}
+	} else if m.discovery != nil {
 		receipt, status, runErr = m.discovery.Submit(ctx, p.Devices[0].Mgmt, record)
 	} else {
 		receipt, status, runErr = m.execute(ctx, p.Reference, t.Actor, p.Digest, record)
@@ -263,10 +294,19 @@ func (m managedChanges) dispatch(ctx context.Context, t security.Token, id strin
 		if receipt != "" || runErr == nil {
 			status = "unconfirmed"
 		}
-	} else if runErr != nil || receipt != current.Receipt || ctx.Err() != nil {
+	} else if runErr != nil || receipt != current.Receipt {
+		status = "unconfirmed"
+	} else if ctx.Err() != nil && (m.module != "netdisco" || status != "accepted" && status != "verified") {
+		// A canceled reply cannot invalidate an acknowledged Netdisco
+		// write. Retain deletion counts for later inspection.
 		status = "unconfirmed"
 	}
-	if err = m.store.Finish(cleanup, id, status, current.Receipt); err != nil {
+	if deleted != nil && status == "accepted" {
+		err = m.store.FinishDeletion(cleanup, id, current.Receipt, *deleted)
+	} else {
+		err = m.store.Finish(cleanup, id, status, current.Receipt)
+	}
+	if err != nil {
 		return security.Change{}, err
 	}
 	return m.store.Change(cleanup, id)

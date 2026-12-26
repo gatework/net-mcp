@@ -57,7 +57,11 @@ func (s *Service) issues(ctx context.Context, a scope, args object) (object, err
 	if p.Count == 0 {
 		return observation(p), nil
 	}
-	return portObservation(p, p.Rows[0].Device, p.Rows[0].Port), nil
+	first := p.Rows[0]
+	if target.IsValid() && target != addr(first.Device) {
+		return portObservation(p, first.PeerDevice, first.PeerPort), nil
+	}
+	return portObservation(p, first.Device, first.Port), nil
 }
 
 func (s *Service) report(ctx context.Context, kind string, add func(portIssue) bool) error {

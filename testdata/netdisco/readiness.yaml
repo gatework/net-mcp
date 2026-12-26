@@ -1,0 +1,6 @@
+# SDK v0.2.0 has no startup grace period. A cold volume can take over a
+# minute to sync both databases. Keep the SDK's actual readiness probe.
+services:
+  postgres:
+    healthcheck:
+      start_period: 90s

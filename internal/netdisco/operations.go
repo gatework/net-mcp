@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	sdk "github.com/gatework/go-netdisco"
@@ -43,12 +44,11 @@ func value(args object, key string) string {
 type query func(context.Context, scope, object) (object, error)
 
 // Operations returns the native, credential-free query catalog. Personal
-// catalogs deliberately omit enumeration even when started with extra grants.
+// catalogs expose only ordinary reads that can be filtered by inventory.
 func (s *Service) Operations() []operator.Operation {
 	node := input(object{"ip": text(45), "mac": text(17), "limit": listLimit()})
 	node["oneOf"] = []any{object{"required": []string{"ip"}}, object{"required": []string{"mac"}}}
-	search := input(object{"name": text(128), "ip": text(45), "vendor": text(128), "model": text(128), "limit": listLimit()})
-	search["anyOf"] = []any{object{"required": []string{"name"}}, object{"required": []string{"ip"}}, object{"required": []string{"vendor"}}, object{"required": []string{"model"}}}
+	search := deviceSearchInput()
 	port := func() object {
 		return input(object{"device": text(45), "port": text(256), "limit": listLimit()}, "device", "port")
 	}
@@ -56,7 +56,7 @@ func (s *Service) Operations() []operator.Operation {
 	issues := input(object{"kind": kinds, "device": text(45), "limit": listLimit()}, "kind")
 	ops := []operator.Operation{
 		s.read("node.locate", "在 Netdisco 用一个精确 IP 或 MAC 定位终端，保留多位置、时间及上联标记。", node, operator.ResultSchemaFor[page[location]](), s.locate),
-		s.read("device.search", "按名称、管理 IP、厂商或型号筛选 Netdisco 设备，多个条件同时匹配。", search, operator.ResultSchemaFor[page[deviceInfo]](), s.search),
+		s.read("device.search", "用 q 或指定名称、管理 IP、厂商等条件筛选 Netdisco 设备，二者互斥。默认同时匹配。管理 IP 与其他条件组合时必须同时匹配。", search, operator.ResultSchemaFor[page[deviceInfo]](), s.search),
 		s.read("device.get", "按管理 IP 查询 Netdisco 设备及最近发现、MAC 和 ARP 采集时间。", input(object{"device": text(45)}, "device"), operator.ResultSchemaFor[deviceInfo](), s.device),
 		s.read("port.get", "按管理 IP 和原始接口名查询 Netdisco 端口状态、速率、双工、PVID 和 VLAN 成员。", port(), operator.ResultSchemaFor[portInfo](), s.port),
 		s.read("port.issues", "查 Netdisco 错误禁用、STP 阻塞、双工或 VLAN 不一致报表，可按设备 IP 筛选。", issues, operator.ResultSchemaFor[page[portIssue]](), s.issues),
@@ -64,10 +64,22 @@ func (s *Service) Operations() []operator.Operation {
 	if s.personal == nil {
 		ops = append(ops, s.read("port.nodes", "列出 Netdisco 指定端口活跃终端的完整 MAC、VLAN 和观测时间。", port(), operator.ResultSchemaFor[page[activeNode]](), s.nodes))
 	}
-	return operator.DeclareAccess(ops, []operator.AccessGroup{
+	ops = operator.DeclareAccess(ops, []operator.AccessGroup{
 		{Effect: "collect", Permission: "online_read", Scope: "device_filter", Names: "node.locate device.search device.get port.get port.issues"},
 		{Effect: "collect", Permission: "sensitive_read", Scope: "device_filter", Names: "port.nodes"},
 	})
+	ops = append(ops, s.deviceRelations()...)
+	ops = append(ops, s.portRelations()...)
+	ops = append(ops, s.searchOperations()...)
+	ops = append(ops, s.reportOperations()...)
+	ops = append(ops, s.administrativeReads()...)
+	if s.personal != nil {
+		ops = slices.DeleteFunc(ops, func(op operator.Operation) bool {
+			permission, scope := op.ManagedAccess()
+			return permission != "online_read" || scope != "device_filter"
+		})
+	}
+	return ops
 }
 
 func (s *Service) read(name, description string, in, out object, run query) operator.Operation {
@@ -102,9 +114,13 @@ func queryFailure(id string, err error) (object, error) {
 	var upstream *sdk.HTTPError
 	var code string
 	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return nil, err
+	case errors.Is(err, sdk.ErrIdentityMismatch):
+		return nil, operator.ErrResult
 	case errors.Is(err, sdk.ErrResponseTooLarge):
 		code = "upstream_response_too_large"
-	case errors.As(err, &upstream) && upstream.StatusCode == http.StatusNotFound:
+	case errors.As(err, &upstream) && upstream.StatusCode == http.StatusNotFound && upstream.Unwrap() == nil:
 		code = "not_found"
 	default:
 		return nil, err
@@ -143,6 +159,10 @@ func newPage[T any](args object) page[T] {
 			n = l
 		case float64:
 			n = int(l)
+		case json.Number:
+			if v, err := l.Int64(); err == nil {
+				n = int(v)
+			}
 		}
 	}
 	return page[T]{Rows: []T{}, Limit: n, remaining: maxResult - 4096}
