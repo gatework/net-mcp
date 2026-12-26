@@ -1,6 +1,6 @@
 # Netdisco 接入与验收
 
-net-mcp v0.6.0 使用 [go-netdisco v0.3.0](https://github.com/gatework/go-netdisco/releases/tag/v0.3.0)，见[版本与迁移说明](migration.md)。网关只连接配置指定的 Netdisco 安装和租户。网关最低 Go 版本为 1.27。未指定 `--netdisco-config` 时，默认目录和个人会话不会连接 Netdisco。
+net-mcp v0.6.1 使用 [go-netdisco v0.3.1](https://github.com/gatework/go-netdisco/releases/tag/v0.3.1)，见[版本与迁移说明](migration.md)。网关只连接配置指定的 Netdisco 安装和租户。网关最低 Go 版本为 1.27。未指定 `--netdisco-config` 时，默认目录和个人会话不会连接 Netdisco。
 
 ## 先接通只读查询
 
@@ -95,6 +95,8 @@ net-mcp token issue --actor noc --module netdisco --permission online_read --ttl
 
 `evidence.queried_at` 记录网关查询时刻，`live_device=false`。判断数据新鲜度请看 `time_last`、`last_discover`、`last_macsuck`、`last_arpnip`。上联口上的 MAC 不能单独证明终端直连。
 
+`node.locate` 跳过明确失活的位置。`node.search` 在可见的地址、NetBIOS 和无线记录中仅投影厂商的 `company` 为 `manufacturer`。`show_vendor` 控制上游的厂商查找。指定 VLAN、设备或活跃状态的列表即使截断，也会核对本次响应后续行的归属。上游返回冲突数据时整次查询失败。
+
 列表参数 `limit` 默认 25，最多 100。端口详情中的限制适用于 VLAN 成员。网关只对可见结果计数，按整行截断，检查 `truncated` 和 `truncated_by` 区分条数、字节和扫描预算。单次工具调用预算为 20 秒，每次上游响应最多 8 MiB，查询结果文档最多 64 KiB。设备搜索最多读取五页，每页 100 条。第五页仍满时，即使授权范围内只找到少量结果，也会标明 `scan_budget`。已有条数或字节截断原因优先。IP 定位最多追查八个不同 MAC。上游响应过大时返回 `upstream_response_too_large`。
 
 ## 个人 stdio
@@ -187,6 +189,8 @@ ARP 导入使用 `arps` 数组，每条记录包含 `mac`、`ip` 及可选 `dns`
 
 条件删除仅按动作时走设备路由，包含后台条件时走携带设备过滤器的队列路由。两者都可能移除同一设备上包含其他动作的整条跳过记录。`deleted_jobs` 只统计任务，零也无法证明跳过记录没有变化。网关不支持清空队列。导入 HTTP 确认仅说明已受理，复核依据原始载荷、新作业编号和账号寻找候选记录，不返回载荷。
 
+队列删除、字段写入、采集或导入复核时，若补充读取遇到临时网络错误或上游服务暂不可用，`observation.correlation` 为 `unavailable`。原始回执与已确认的删除数量仍可查。只有实际读取到队列时才返回 `remaining_jobs`。请保留原 `change_id` 稍后复核，避免重复提交。
+
 ### 服务账号令牌
 
 仅管理默认认证库中预先存在、明确列在 `service_accounts` 的仅令牌账号。排除网关自身、管理和端口控制账号、LDAP、RADIUS 及 TACACS 用户。准备和执行均检查当前角色，缺少证据时不提交。上游可能续用现有密钥，令牌签发不保证轮换。`token_acl` 留空时保留已有来源限制。审批内容绑定实际生效的 ACL，执行前再次读取当前策略。签发后核对用户名、有效期类型、ACL 和密钥后缀。撤销后要求令牌提示明确为空。复核中的 `correlation=current_state` 只说明当前账号状态，无法证明某次签发的密钥已交付。取不到账号证据时返回 `unavailable` 并省略 `matches`，保留原执行状态。
@@ -201,7 +205,7 @@ net-mcp change issue-token --id CHANGE_ID --out "$HOME/.netdisco/sensor.key"
 
 3. 由本机密钥管理流程接收权限为 `0600` 的文件。MCP 只提供 `netdisco_token_issue_change_verify`。传输或文件写入中断后，先核对账号状态，无法再次领取原回执。需要撤销时用 `netdisco_token_revoke_change_prepare` 发起独立审批。
 
-令牌由本机 CLI 写入同目录的私有临时文件，完成同步后通过硬链接创建全新的目标文件。审计中的 `issued` 表示已签发。套接字写失败会尝试追加 `delivery_failed`，服务端无法确认 CLI 最终落盘。断连或并发创建目标文件都不会恢复原审批的使用资格。
+令牌由本机 CLI 写入同目录的私有临时文件，完成同步后通过硬链接创建全新的目标文件。签发后、交付前再次检查发起令牌、操作者与本机 UID 的绑定及当前策略。审计中的 `issued` 表示已签发。交付前授权检查失败或套接字写失败会尝试追加 `delivery_failed`。CLI 另行核对输出目录、临时文件与已发布文件的身份和权限，服务端无法确认 CLI 最终落盘。断连或并发创建目标文件都不会恢复原审批的使用资格。
 
 上游账号检查和写入是分开的 HTTP 交互。管理期间避免其他系统并行删除或修改目标账号。审计只记录授权元数据，私有审批库保留审批所需的导入内容和字段值，请保护数据库和备份。
 

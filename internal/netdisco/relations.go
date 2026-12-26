@@ -2,9 +2,7 @@ package netdisco
 
 import (
 	"context"
-	"encoding/json"
 	"net/netip"
-	"strconv"
 
 	sdk "github.com/gatework/go-netdisco"
 	"github.com/gatework/netops/operator"
@@ -16,10 +14,6 @@ func optInt(args object, key string) *int {
 		return new(int(v))
 	case int:
 		return &v
-	case json.Number:
-		if n, err := strconv.Atoi(v.String()); err == nil {
-			return &n
-		}
 	}
 	return nil
 }
@@ -39,9 +33,11 @@ func stringList(args object, key string) []string {
 	case []any:
 		out := make([]string, 0, len(v))
 		for _, item := range v {
-			if name, ok := item.(string); ok {
-				out = append(out, name)
+			name, ok := item.(string)
+			if !ok {
+				return nil
 			}
+			out = append(out, name)
 		}
 		return out
 	}

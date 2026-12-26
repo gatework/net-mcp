@@ -32,6 +32,13 @@ func text(length int) object {
 	return object{"type": "string", "minLength": 1, "maxLength": length}
 }
 
+// Netdisco's Perl filters treat the literal string "0" as absent.
+func nonzeroText(length int) object {
+	schema := text(length)
+	schema["not"] = object{"const": "0"}
+	return schema
+}
+
 func listLimit() object {
 	return object{"type": "integer", "minimum": 1, "maximum": maxLimit, "default": defaultLimit}
 }
@@ -82,6 +89,25 @@ func (s *Service) Operations() []operator.Operation {
 	return ops
 }
 
+// Registry validation uses JSON values, but Invoke receives the original
+// Go arguments. Normalize uncommon inputs (named strings, typed slices,
+// json.Number) so a validated filter cannot silently disappear.
+func readArguments(args object) (object, error) {
+	for _, arg := range args {
+		switch arg.(type) {
+		case string, bool, int, float64, []string:
+			continue
+		}
+		raw, err := json.Marshal(args)
+		var wire object
+		if err != nil || json.Unmarshal(raw, &wire) != nil {
+			return nil, operator.ErrArguments
+		}
+		return wire, nil
+	}
+	return args, nil
+}
+
 func (s *Service) read(name, description string, in, out object, run query) operator.Operation {
 	id := module + "." + name
 	return operator.Operation{ID: id, Description: description, Effect: "collect", InputSchema: in, OutputSchema: out,
@@ -95,6 +121,10 @@ func (s *Service) read(name, description string, in, out object, run query) oper
 				return nil, ctx.Err()
 			}
 			a, err := s.scope(ctx)
+			if err != nil {
+				return nil, err
+			}
+			args, err = readArguments(args)
 			if err != nil {
 				return nil, err
 			}
@@ -116,7 +146,7 @@ func queryFailure(id string, err error) (object, error) {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return nil, err
-	case errors.Is(err, sdk.ErrIdentityMismatch):
+	case errors.Is(err, sdk.ErrInvalidResponse):
 		return nil, operator.ErrResult
 	case errors.Is(err, sdk.ErrResponseTooLarge):
 		code = "upstream_response_too_large"
@@ -153,17 +183,8 @@ type page[T any] struct {
 
 func newPage[T any](args object) page[T] {
 	n := defaultLimit
-	if v, ok := args["limit"]; ok {
-		switch l := v.(type) {
-		case int:
-			n = l
-		case float64:
-			n = int(l)
-		case json.Number:
-			if v, err := l.Int64(); err == nil {
-				n = int(v)
-			}
-		}
+	if limit := optInt(args, "limit"); limit != nil {
+		n = *limit
 	}
 	return page[T]{Rows: []T{}, Limit: n, remaining: maxResult - 4096}
 }

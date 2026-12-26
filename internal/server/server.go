@@ -73,6 +73,8 @@ func stdioHandler(registry *catalogRegistry, op operator.Operation, grants opera
 				return progress.interrupted(op.ID), nil //nolint:nilerr // Deliver the durable evidence observed before interruption.
 			case invalidArguments(err):
 				return validationFailure(op, err, args), nil
+			case errors.Is(err, operator.ErrDenied):
+				return failure(op.ID, "permission_denied"), nil
 			case errors.Is(err, operator.ErrNotFound):
 				return failure(op.ID, "unknown_operation"), nil
 			case errors.Is(err, operator.ErrResult):

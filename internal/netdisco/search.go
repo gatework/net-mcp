@@ -105,7 +105,11 @@ func (s *Service) nodeRows(ctx context.Context, a scope, args object) (object, e
 		return nil, err
 	}
 	p := newPage[sighting](args)
+	activeOnly := opts.ActiveOnly == nil || *opts.ActiveOnly
 	for _, r := range rows {
+		if activeOnly && inactive(r) {
+			return nil, operator.ErrResult
+		}
 		if vlan == nil {
 			if addr(r.Switch) != target {
 				return nil, operator.ErrResult
@@ -113,30 +117,35 @@ func (s *Service) nodeRows(ctx context.Context, a scope, args object) (object, e
 			p.add(nodeRow(r))
 			continue
 		}
-		n, err := strconv.Atoi(r.VLAN)
-		if err != nil || n != *vlan || !a.permits(addr(r.Switch)) {
-			continue
+		n, err := strconv.ParseUint(r.VLAN, 10, 12)
+		if err != nil || int(n) != *vlan {
+			return nil, operator.ErrResult
 		}
-		if !p.add(nodeRow(r)) {
-			break
+		ip := addr(r.Switch)
+		if !ip.IsValid() {
+			return nil, operator.ErrResult
+		}
+		if a.permits(ip) {
+			p.add(nodeRow(r))
 		}
 	}
 	return observation(p), nil
 }
 
 type nodeMatch struct {
-	Kind      string         `json:"kind"`
-	MAC       string         `json:"mac"`
-	Sighting  *sighting      `json:"sighting,omitempty"`
-	IP        string         `json:"ip,omitempty"`
-	DNS       *string        `json:"dns,omitempty"`
-	Router    *string        `json:"router,omitempty"`
-	Active    *bool          `json:"active,omitempty"`
-	VRF       *string        `json:"vrf,omitempty"`
-	Last      *string        `json:"time_last,omitempty"`
-	Interface *interfaceInfo `json:"interface,omitempty"`
-	Name      *string        `json:"name,omitempty"`
-	SSID      string         `json:"ssid,omitempty"`
+	Kind         string         `json:"kind"`
+	Manufacturer *string        `json:"manufacturer,omitempty"`
+	MAC          string         `json:"mac"`
+	Sighting     *sighting      `json:"sighting,omitempty"`
+	IP           string         `json:"ip,omitempty"`
+	DNS          *string        `json:"dns,omitempty"`
+	Router       *string        `json:"router,omitempty"`
+	Active       *bool          `json:"active,omitempty"`
+	VRF          *string        `json:"vrf,omitempty"`
+	Last         *string        `json:"time_last,omitempty"`
+	Interface    *interfaceInfo `json:"interface,omitempty"`
+	Name         *string        `json:"name,omitempty"`
+	SSID         string         `json:"ssid,omitempty"`
 }
 
 func (s *Service) searchNodes(ctx context.Context, a scope, args object) (object, error) {
@@ -171,12 +180,12 @@ func (s *Service) searchNodes(ctx context.Context, a scope, args object) (object
 
 func addIPMatch(p *page[nodeMatch], a scope, r sdk.NodeIPSearchResult) {
 	if a.unrestricted || a.permits(addr(field(r.RouterIP))) {
-		p.add(nodeMatch{Kind: "address", MAC: r.MAC, IP: r.IP, DNS: r.DNS, Router: r.RouterIP, Active: r.Active, VRF: r.VRF, Last: r.TimeLast})
+		p.add(nodeMatch{Kind: "address", Manufacturer: manufacturerName(r.Manufacturer), MAC: r.MAC, IP: r.IP, DNS: r.DNS, Router: r.RouterIP, Active: r.Active, VRF: r.VRF, Last: r.TimeLast})
 	}
 }
 
 func netBIOSMatch(r sdk.NodeNetBIOSSearchResult) nodeMatch {
-	return nodeMatch{Kind: "netbios", MAC: r.MAC, IP: field(r.IP), Name: r.Name, Active: r.Active, Last: r.TimeLast}
+	return nodeMatch{Kind: "netbios", Manufacturer: manufacturerName(r.Manufacturer), MAC: r.MAC, IP: field(r.IP), Name: r.Name, Active: r.Active, Last: r.TimeLast}
 }
 
 func addMACMatches(p *page[nodeMatch], a scope, r *sdk.NodeMACResult) {
@@ -205,7 +214,7 @@ func addMACMatches(p *page[nodeMatch], a scope, r *sdk.NodeMACResult) {
 		}
 	}
 	for _, v := range r.Wireless {
-		if !p.add(nodeMatch{Kind: "wireless", MAC: v.MAC, SSID: v.SSID, Last: v.TimeLast}) {
+		if !p.add(nodeMatch{Kind: "wireless", Manufacturer: manufacturerName(v.Manufacturer), MAC: v.MAC, SSID: v.SSID, Last: v.TimeLast}) {
 			return
 		}
 	}

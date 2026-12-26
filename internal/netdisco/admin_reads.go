@@ -22,7 +22,7 @@ func (s *Service) administrativeReads() []operator.Operation {
 	}
 	if s.management.admin != nil {
 		status := input(object{"since": object{"type": "string", "pattern": "^[0-9]{1,9}[mhd]$"}})
-		jobs := input(object{"device": jobFilter(45), "action": jobFilter(64), "backend": jobFilter(128), "port": jobFilter(256), "status": jobFilter(32), "username": jobFilter(128), "userip": jobFilter(45), "limit": listLimit()})
+		jobs := input(object{"device": nonzeroText(45), "action": nonzeroText(64), "backend": nonzeroText(128), "port": nonzeroText(256), "status": nonzeroText(32), "username": nonzeroText(128), "userip": nonzeroText(45), "limit": listLimit()})
 		ops = append(ops,
 			s.read("queue.status", "查询队列全局计数，可选最近时间窗口。", status, operator.ResultSchemaFor[sdk.QueueStatus](), environmentQuery(s.queueStatus)),
 			s.read("queue.backends", "列出后台跳过记录中的实例。", input(object{"limit": listLimit()}), operator.ResultSchemaFor[page[string]](), environmentQuery(s.backends)),
@@ -80,13 +80,6 @@ type jobSummary struct {
 	Finished *string `json:"finished"`
 }
 
-// Netdisco's Perl filters treat the literal string "0" as absent.
-func jobFilter(length int) object {
-	schema := text(length)
-	schema["not"] = object{"const": "0"}
-	return schema
-}
-
 func (s *Service) queueJobs(ctx context.Context, a scope, args object) (object, error) {
 	for _, filter := range args {
 		if filter == "0" {
@@ -113,11 +106,9 @@ func (s *Service) queueJobs(ctx context.Context, a scope, args object) (object, 
 	}
 	for _, r := range rows {
 		if opts.Device != "" && addr(field(r.Device)).String() != opts.Device {
-			continue
+			return nil, operator.ErrResult
 		}
-		if !p.add(jobSummary{Job: r.Job, Device: r.Device, Port: r.Port, Action: r.Action, Status: r.Status, Backend: r.Backend, Entered: r.Entered, Started: r.Started, Finished: r.Finished}) {
-			break
-		}
+		p.add(jobSummary{Job: r.Job, Device: r.Device, Port: r.Port, Action: r.Action, Status: r.Status, Backend: r.Backend, Entered: r.Entered, Started: r.Started, Finished: r.Finished})
 	}
 	return observation(p), nil
 }

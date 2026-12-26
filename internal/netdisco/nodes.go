@@ -103,6 +103,9 @@ func (s *Service) locate(ctx context.Context, a scope, args object) (object, err
 			return nil, operator.ErrResult
 		}
 		for _, r := range rows.Sightings {
+			if r.Active != nil && !*r.Active {
+				continue
+			}
 			if macAddress(r.MAC) != mac || !a.permits(addr(r.Switch)) || strings.TrimSpace(r.Port) == "" {
 				continue
 			}

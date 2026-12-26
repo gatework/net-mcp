@@ -287,6 +287,20 @@ func receiveServiceToken(ctx context.Context, socket string, r controlRequest) (
 	if reply.Secret == "" {
 		return errors.New("missing service token")
 	}
+	// The open directory survives a rename. Verify that the requested path
+	// still names it before writing, and verify the published inode below.
+	current, err := os.Stat(filepath.Dir(r.Output))
+	if err != nil || !os.SameFile(info, current) || current.Mode().Perm()&0077 != 0 || security.ProtectedParent(r.Output) != nil {
+		return errors.New("token issued but destination changed; inspect the change and revoke before reissuing")
+	}
+	staged, err := f.Stat()
+	if err != nil || !staged.Mode().IsRegular() || staged.Mode().Perm() != 0600 {
+		return errors.New("token issued but staging file is not private; inspect the change and revoke before reissuing")
+	}
+	entry, err := dir.Lstat(temp)
+	if err != nil || !os.SameFile(staged, entry) {
+		return errors.New("token issued but staging file changed; inspect the change and revoke before reissuing")
+	}
 	if _, err = f.WriteString(reply.Secret); err != nil {
 		return errors.Join(err)
 	}
@@ -298,6 +312,10 @@ func receiveServiceToken(ctx context.Context, socket string, r controlRequest) (
 	}
 	if err := dir.Link(temp, name); err != nil {
 		return errors.New("token issued but file publication failed; inspect the change and revoke before reissuing")
+	}
+	published, err := os.Lstat(r.Output)
+	if err != nil || !os.SameFile(staged, published) || published.Mode().Perm() != 0600 {
+		return errors.New("token issued but file identity unconfirmed; inspect the change and revoke before reissuing")
 	}
 	return nil
 }

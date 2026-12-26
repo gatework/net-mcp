@@ -129,21 +129,29 @@ func verifyNetdiscoReads(t *testing.T, base string) *ndFixture {
 	if len(reports) != 35 {
 		t.Fatalf("expected 35 report fixtures, got %d", len(reports))
 	}
-	// Leave capacity for the subsequent approval/verification calls.
+	// Match the entire registered catalog even when -run selects just one
+	// subtest. Only executed calls should spend the request budget.
+	registered := 0
+	for _, tool := range names {
+		if report, ok := strings.CutPrefix(tool, "netdisco_report_"); ok {
+			if _, found := reports[report]; !found {
+				t.Fatalf("no fixture for report %s", report)
+			}
+			registered++
+		}
+	}
+	if registered != len(reports) {
+		t.Fatalf("registered %d of %d report fixtures", registered, len(reports))
+	}
 	budget := rate.NewLimiter(8, 32)
 	for _, tool := range names {
-		if err := budget.Wait(t.Context()); err != nil {
-			t.Fatal(err)
-		}
 		t.Run(tool, func(t *testing.T) {
+			if err := budget.Wait(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 			got := ndCall(t, reader, tool, readFixtureArgs(tool), "ok")
 			if report, ok := strings.CutPrefix(tool, "netdisco_report_"); ok {
-				want, found := reports[report]
-				if !found {
-					t.Fatalf("no fixture for report %s", report)
-				}
-				delete(reports, report)
-				checkReportRow(t, got, want)
+				checkReportRow(t, got, reports[report])
 			}
 			b, _ := json.Marshal(got)
 			for _, sensitive := range []string{"token_hint", "fixture-only-key", "subaction", "pae_authsess_user", "custom_fields", "INFOSTRING", `"serial"`, `"nbuser"`, `"remote_id"`} {
@@ -152,9 +160,6 @@ func verifyNetdiscoReads(t *testing.T, base string) *ndFixture {
 				}
 			}
 		})
-	}
-	if len(reports) != 0 {
-		t.Errorf("missing report tools for %v", reports)
 	}
 	return f
 }

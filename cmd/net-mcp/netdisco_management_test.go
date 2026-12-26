@@ -302,3 +302,134 @@ func TestNetdiscoUnprovenAccount(t *testing.T) {
 	ndCall(t, s, "netdisco_token_revoke_change_prepare", ndArgs{"request_id": "action", "username": "sensor"}, "requires_operator")
 	ndCall(t, s, "netdisco_token_revoke_change_prepare", ndArgs{"request_id": "action", "username": "mcp-user"}, "error")
 }
+
+func TestNetdiscoTokenHandoffAuthorization(t *testing.T) {
+	for _, scenario := range []string{"revoked token", "removed peer", "removed permission"} {
+		t.Run(scenario, func(t *testing.T) {
+			duringPost := make(chan func(), 1)
+			account := &accountFixture{afterPost: func() {
+				select {
+				case update := <-duringPost:
+					update()
+				default:
+					t.Error("duplicate token issuance")
+				}
+			}}
+			f := newAccountFixture(t, account)
+			session := f.privileged(t, "netdisco_token_issue")
+			ref := f.approved(t, session, "token_issue", ndArgs{"username": "sensor", "request_id": "handoff"})
+			id := ref["change_id"].(string)
+			change, err := f.store.Change(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy, err := os.ReadFile(f.policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Change authorization while the one upstream POST is in progress.
+			duringPost <- func() {
+				var err error
+				switch scenario {
+				case "revoked token":
+					err = f.store.Revoke(t.Context(), "fixture", change.TokenID)
+				case "removed peer":
+					binding := fmt.Sprintf("users: {%q: admin}", strconv.Itoa(os.Geteuid()))
+					updated := strings.Replace(string(policy), binding, "users: {}", 1)
+					err = os.WriteFile(f.policy, []byte(updated), 0600)
+				case "removed permission":
+					updated := strings.Replace(string(policy), "netdisco_token_issue,", "", 1)
+					err = os.WriteFile(f.policy, []byte(updated), 0600)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+			}
+			dir, err := os.MkdirTemp("/tmp", "nd-handoff-") //nolint:usetesting // Darwin limits socket paths to 104 bytes.
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			socket := filepath.Join(dir, "control.sock")
+			stop, err := startControl(t.Context(), socket, f.store, f.policy, time.Minute, f.issuer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stop()
+			req := controlRequest{Action: "change.issue-token", ID: id}
+			reply, err := controlRPC(t.Context(), socket, req)
+			if err == nil || reply.Secret != "" {
+				t.Error("delivered secret after authority changed")
+			}
+			stored, err := f.store.Change(t.Context(), id)
+			if err != nil || stored.Status != "verified" {
+				t.Fatalf("lost verified grant: %s %v", stored.Status, err)
+			}
+			if err = os.WriteFile(f.policy, policy, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := controlRPC(t.Context(), socket, req); err == nil || account.posts.Load() != 1 {
+				t.Error("approval reused")
+			}
+			events, err := f.store.Events(t.Context(), security.Filter{ChangeID: id})
+			if err != nil || !slices.ContainsFunc(events, func(e security.Event) bool {
+				return e.Operation == req.Action && e.Decision == "delivery_failed" && e.Module == "netdisco"
+			}) {
+				t.Error("missing delivery failure in change audit", err)
+			}
+		})
+	}
+}
+
+func TestNetdiscoVerifyPreservesDeletionReceipt(t *testing.T) {
+	var deletes, observations atomic.Int32
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodDelete:
+			deletes.Add(1)
+			_, _ = io.WriteString(w, `{"deleted":7}`)
+		case r.URL.Path == "/api/v1/queue/jobs":
+			switch observations.Add(1) {
+			case 1:
+				http.Error(w, "private backend error", http.StatusServiceUnavailable)
+			case 2:
+				http.Error(w, "forbidden", http.StatusForbidden)
+			case 3:
+				_, _ = io.WriteString(w, `[{"job":1,"device":"192.0.2.11","action":"macsuck"}]`)
+			default:
+				_, _ = io.WriteString(w, `[]`)
+			}
+		default:
+			_, _ = io.WriteString(w, `{"ip":"192.0.2.10"}`)
+		}
+	}))
+	defer up.Close()
+	f := ndManagement(t, up.URL)
+	s := f.privileged(t, "netdisco_queue_delete")
+	ref := f.approved(t, s, "queue_delete", ndArgs{"device_id": "sw1", "request_id": "verify", "action": "macsuck"})
+	exec := ndCall(t, s, "netdisco_queue_delete_change_execute", ref, "accepted")["result"].(ndArgs)
+	doc := ndCall(t, s, "netdisco_queue_delete_change_verify", ref, "accepted")
+	result := doc["result"].(ndArgs)
+	obs := result["observation"].(ndArgs)
+	if result["deleted_jobs"] != float64(7) || exec["receipt"] == nil || result["receipt"] != exec["receipt"] || deletes.Load() != 1 {
+		t.Error("verification dropped the durable count or reissued DELETE")
+	}
+	if obs["correlation"] != "unavailable" || obs["remaining_jobs"] != nil {
+		t.Error("invented a queue observation")
+	}
+	raw, _ := json.Marshal(doc)
+	if strings.Contains(string(raw), "private backend error") {
+		t.Error("leaked upstream failure")
+	}
+	// A denial or a contradictory observation cannot count as a temporary outage.
+	const verify = "netdisco_queue_delete_change_verify"
+	ndCall(t, s, verify, ref, "error")
+	ndCall(t, s, verify, ref, "error")
+	after := ndCall(t, s, verify, ref, "accepted")["result"].(ndArgs)
+	if after["receipt"] != exec["receipt"] || after["deleted_jobs"] != float64(7) || deletes.Load() != 1 {
+		t.Error("repeated verification changed the original outcome")
+	}
+	if remaining := after["observation"].(ndArgs)["remaining_jobs"]; remaining != float64(0) {
+		t.Errorf("expected a confirmed empty queue after recovery, got %v", remaining)
+	}
+}

@@ -15,14 +15,18 @@ import (
 )
 
 func TestServiceTokenPublication(t *testing.T) {
-	for _, scenario := range []string{"success", "lost reply", "concurrent creator"} {
+	for _, scenario := range []string{"success", "lost reply", "concurrent creator", "moved directory", "changed permissions"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir, err := os.MkdirTemp("/tmp", "nd-out-") //nolint:usetesting // Darwin unix socket paths are limited to 104 bytes.
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(dir) })
-			path, socket := filepath.Join(dir, "out"), filepath.Join(dir, "sock")
+			keys := filepath.Join(dir, "keys")
+			if err := os.Mkdir(keys, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path, socket := filepath.Join(keys, "out"), filepath.Join(dir, "sock")
 			listener, err := net.Listen("unix", socket)
 			if err != nil {
 				t.Fatal(err)
@@ -49,6 +53,27 @@ func TestServiceTokenPublication(t *testing.T) {
 				if scenario == "lost reply" {
 					return
 				}
+				if scenario == "changed permissions" {
+					files, err := os.ReadDir(keys)
+					if err != nil || len(files) != 1 {
+						t.Error("expected one private staging file")
+						return
+					}
+					if err := os.Chmod(filepath.Join(keys, files[0].Name()), 0644); err != nil {
+						t.Error(err)
+						return
+					}
+				}
+				if scenario == "moved directory" {
+					if err := os.Rename(keys, keys+"-old"); err != nil {
+						t.Error(err)
+						return
+					}
+					if err := os.Mkdir(keys, 0700); err != nil {
+						t.Error(err)
+						return
+					}
+				}
 				if scenario == "concurrent creator" {
 					if err := os.WriteFile(path, []byte("existing"), 0600); err != nil {
 						t.Error(err)
@@ -65,11 +90,17 @@ func TestServiceTokenPublication(t *testing.T) {
 			if (err == nil) != (scenario == "success") || err != nil && strings.Contains(err.Error(), secret) {
 				t.Fatal("unexpected delivery status or leaked secret")
 			}
-			files, readErr := os.ReadDir(dir)
+			if scenario == "moved directory" {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Error("published to a different directory")
+				}
+				keys += "-old"
+			}
+			files, readErr := os.ReadDir(keys)
 			if readErr != nil {
 				t.Fatal(readErr)
 			}
-			if scenario == "lost reply" {
+			if scenario == "lost reply" || scenario == "moved directory" || scenario == "changed permissions" {
 				if len(files) != 0 {
 					t.Fatal("left files after failed issue")
 				}

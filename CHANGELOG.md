@@ -1,5 +1,12 @@
 # 变更记录
 
+## v0.6.1（2026-12-25）
+
+- 升级到 [go-netdisco v0.3.1](https://github.com/gatework/go-netdisco/releases/tag/v0.3.1)，修复共享登录取消后的凭据更新和隐式登录失败时的写入状态判断。
+- 保留工具 ID，拒绝可能悄然扩大设备查询范围的条件。校验整页的设备身份和数量、指定 VLAN、活跃状态及队列所属设备。详见[迁移说明](docs/migration.md)。
+- 终端定位跳过明确失活的观测。终端搜索在现有授权范围内补齐厂商名称。个人 stdio 对越权查询返回 `permission_denied`。
+- 复核时若补充读取暂不可用，保留原回执，标记 `correlation=unavailable`。令牌交付前重新核对权限，CLI 检查输出目录与目标文件身份。
+
 ## v0.6.0（2026-12-25）
 
 - 升级到 [go-netdisco v0.3.0](https://github.com/gatework/go-netdisco/releases/tag/v0.3.0)，直接使用 SDK 的资源归属校验、用户权限校验和可空 VRF。
