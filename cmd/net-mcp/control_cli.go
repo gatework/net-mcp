@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/netops/bootstrap"
 )
 
@@ -25,6 +27,7 @@ net-mcp token revoke --id TOKEN_ID
 net-mcp audit list|export [--actor USER] [--device DEVICE] [--change CHANGE_ID] [--since RFC3339] [--until RFC3339] [--after EVENT_ID]
 net-mcp audit show --id EVENT_ID
 net-mcp change approve --id CHANGE_ID
+net-mcp change issue-token --id CHANGE_ID --out ABSOLUTE_FILE
 所有命令可用 --socket PATH 或 NET_MCP_CONTROL_SOCKET 指定本机管理套接字。
 `
 
@@ -49,6 +52,9 @@ func runControl(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if !filepath.IsAbs(socket) {
 		return errors.New("control socket path must be absolute")
+	}
+	if req.Action == "change.issue-token" {
+		return receiveServiceToken(ctx, socket, req)
 	}
 	if req.Action == "change.approve" {
 		return approveControl(ctx, socket, req, out)
@@ -97,6 +103,9 @@ func parseControl(args []string) (controlRequest, string, error) {
 	case "token.rotate":
 		f.StringVar(&r.ID, "id", "", "token ID")
 		f.DurationVar(&r.TTL, "ttl", 30*24*time.Hour, "new lifetime")
+	case "change.issue-token":
+		f.StringVar(&r.ID, "id", "", "approved change ID")
+		f.StringVar(&r.Output, "out", "", "exclusive token destination")
 	case "token.revoke", "change.approve":
 		f.StringVar(&r.ID, "id", "", "token or change ID")
 	case "audit.list", "audit.export":
@@ -116,7 +125,7 @@ func parseControl(args []string) (controlRequest, string, error) {
 	if err := f.Parse(args[2:]); err != nil {
 		return r, "", fmt.Errorf("management flags: %w", err)
 	}
-	if f.NArg() != 0 || (r.Action == "token.issue" && r.Actor == "") ||
+	if f.NArg() != 0 || (r.Action == "change.issue-token" && (r.ID == "" || !filepath.IsAbs(r.Output))) || (r.Action == "token.issue" && r.Actor == "") ||
 		((r.Action == "token.revoke" || r.Action == "token.rotate" || r.Action == "change.approve") && r.ID == "") ||
 		(r.Action == "audit.show" && r.Filter.ID <= 0) || (r.Action == "audit.list" || r.Action == "audit.export") && (r.Filter.After < 0 || r.Filter.Limit < 1 || r.Filter.Limit > 500) ||
 		(r.Action == "token.rotate" || r.Action == "token.issue") && r.TTL <= 0 {
@@ -237,4 +246,58 @@ func exportControl(ctx context.Context, socket string, r controlRequest, out io.
 			return nil
 		}
 	}
+}
+
+// Reserve a new private file before consuming the one-shot approval. The
+// destination is local to the CLI and never sent to the daemon.
+func receiveServiceToken(ctx context.Context, socket string, r controlRequest) (result error) {
+	if !filepath.IsAbs(r.Output) || filepath.Clean(r.Output) != r.Output || security.ProtectedParent(r.Output) != nil {
+		return errors.New("token destination requires a protected absolute path")
+	}
+	dir, err := os.OpenRoot(filepath.Dir(r.Output))
+	if err != nil {
+		return errors.Join(err)
+	}
+	defer dir.Close()
+	info, err := dir.Stat(".")
+	if err != nil || info.Mode().Perm()&0077 != 0 {
+		return errors.New("token directory must be private")
+	}
+	name := filepath.Base(r.Output)
+	// Check predictable failures before consuming an approval. Only the
+	// final hard link publishes the complete token, without replacement.
+	if _, err := dir.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("token destination must be a new file")
+	}
+	temp := ".net-mcp-token-" + rand.Text()
+	f, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return errors.Join(err)
+	}
+	defer func() {
+		if err := dir.Remove(temp); err != nil {
+			result = errors.Join(result, errors.New("private token staging file cleanup failed"))
+		}
+	}()
+	defer f.Close()
+	reply, err := controlRPC(ctx, socket, r)
+	if err != nil {
+		return err
+	}
+	if reply.Secret == "" {
+		return errors.New("missing service token")
+	}
+	if _, err = f.WriteString(reply.Secret); err != nil {
+		return errors.Join(err)
+	}
+	if err = f.Sync(); err != nil {
+		return errors.Join(err)
+	}
+	if err = f.Close(); err != nil {
+		return errors.Join(err)
+	}
+	if err := dir.Link(temp, name); err != nil {
+		return errors.New("token issued but file publication failed; inspect the change and revoke before reissuing")
+	}
+	return nil
 }

@@ -35,7 +35,7 @@ func TestControlPeerLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	stop, err := startControl(t.Context(), path, store, cfg, 10*time.Minute)
+	stop, err := startControl(t.Context(), path, store, cfg, 10*time.Minute, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

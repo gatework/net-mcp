@@ -1,0 +1,46 @@
+# Netdisco 接入迁移
+
+## 从 net-mcp v0.5.0 升级到 v0.6.0
+
+保留现有六个查询 ID、单设备重新发现 ID、审批命令和历史回执。Go 最低版本仍为 1.27。服务未配置 Netdisco 时行为保持不变。更新前备份私有配置，停服务后在原环境启动新版本，沿用原有 SQLite 安全库。无需更改表结构。
+
+- 既有 `online_read`、`sensitive_read` 授权对应的可见查询增加。升级前核对管理员的全环境读取范围，尤其是全局统计、地址清单和无线报表。个人 stdio 目录仅增加能按清单过滤的普通读取。
+- 如需管理操作，先按[接入说明](netdisco.md#受控管理操作)配置专用账号和允许的目标，再明确授予对应权限。八项管理权限均要求服务上限、角色策略和令牌逐项列出。旧令牌即使没有权限限制也无法直接使用这些新权限。
+- 新变更绑定配置摘要、发起身份和完整参数。重启后配置或设备身份改变会阻止按旧审批执行。先核对原回执和远端状态。已进入执行阶段的请求禁止直接重放。
+- 切回旧版本前先处理未完成的变更并导出必要审计记录。停用新增权限，撤销专用网关令牌，从策略和连接配置移除新增字段，再启动旧版本。旧版无法执行新操作的审批记录。保留数据库以便核对历史。
+
+## 设备查询迁移
+
+工具 ID 仍为 `netdisco_device_search`。检查已保存的请求、提示模板和自动化参数。上游会忽略与显式条件混用的 `q`。网关将 IP 作为精确设备约束，不能表达 IP 与其他条件的并集。以下两种组合现在会在请求上游前被拒绝。
+
+| 原参数 | 保留意图的调用方式 |
+| --- | --- |
+| `{"q":"edge","vendor":"lab"}` | 模糊搜索传 `{"q":"edge"}`。按名称和厂商取交集传 `{"name":"edge","vendor":"lab","matchall":true}`。 |
+| `{"ip":"192.0.2.10","vendor":"lab","matchall":false}` | 交集改为 `"matchall":true`。并集分别传 `{"ip":"192.0.2.10"}` 和 `{"vendor":"lab"}`，先检查各自截断标志，再按 IP 去重。 |
+
+`matchall` 在网关默认取真。没有 IP 时仍可用 `false` 组合显式条件。受设备限制的搜索也可能返回 `truncated_by=scan_budget`，表示可见结果尚未扫完。请缩小条件。`vrf` 缺失表示未知，空字符串表示默认路由表。旧版 SDK 将两者都解码为空串，已有调用方应检查字段是否存在。
+
+## 迁移成本与版本边界
+
+1. 直接使用 Go SDK 且暂时需要保持源码兼容的调用方可升级到 [v0.2.1](https://github.com/gatework/go-netdisco/releases/tag/v0.2.1)。该补丁阻止了超过 4096 字节的 401 或租户探测 404 响应触发额外删除。
+2. net-mcp v0.6.0 依赖 [SDK v0.3.0](https://github.com/gatework/go-netdisco/blob/v0.3.0/docs/migration.md)。自行构建的用户请移除指向旧 SDK 的本地替换。ARP 导入地址使用 `netip.Addr`，节点 VRF 使用 `*string`。网关直接使用 SDK 的用户响应校验和资源归属错误。
+3. 切换网关前暂停提交管理请求，核对私有审批库。新增管理操作使用版本 1 的审核内容。开发期间创建的无版本管理审批即使已批准也不能执行，需核查状态后重新准备和审批。原有重新发现流程不变。无需 SQL 迁移。已发出、结果不确定或回执缺失的请求必须先查远端，不能直接重新提交。
+4. 本地领取目录要支持同目录硬链接并且仅限所有者访问。若传输、落盘或进程中断，先核查变更与账号，在受保护目录内排查 `.net-mcp-token-` 前缀的遗留文件。按凭据管理流程处理，必要时单独审批撤销后重新签发。没有自动重领。
+
+## 联合测试
+
+正式依赖仍跟随 `go.mod` 的已发布版本。在开发机验证相邻 SDK 时，可以在仓库根目录运行以下命令。临时模块文件仅覆盖一个依赖，验收后自动清理。
+
+```sh
+(
+  set -eu
+  tmp=$(mktemp -d)
+  trap 'rm -f "$tmp/joint.mod" "$tmp/joint.sum"; rmdir "$tmp"' EXIT
+  cp go.mod "$tmp/joint.mod"
+  cp go.sum "$tmp/joint.sum"
+  export GOWORK=off
+  go mod edit -modfile="$tmp/joint.mod" -replace="github.com/gatework/go-netdisco=$(cd ../go-netdisco && pwd)"
+  go test -modfile="$tmp/joint.mod" -race -shuffle=on ./...
+  make GOWORK=off GOFLAGS="-mod=readonly -modfile=$tmp/joint.mod" verify-netdisco
+)
+```

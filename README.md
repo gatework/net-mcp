@@ -2,7 +2,7 @@
 
 `net-mcp` 通过 Streamable HTTP 或 stdio 提供 Gatework 网络运维工具。业务工具对应套件已登记的操作。`tools/list` 展示当前目录，统一入口还支持按中文意图检索已授权操作。
 
-构建需要 Go 1.27 或更高版本。可选的 [Netdisco 适配器](docs/netdisco.md) 使用已发布的 Go SDK 提供终端定位、设备与端口观测和单设备重新发现。服务启动时添加 `--netdisco-config /etc/net-mcp/netdisco.yml` 即可启用 `/mcp/netdisco` 和统一入口中的授权操作。个人 stdio 使用隔离的只读目录。
+构建需要 Go 1.27 或更高版本。可选的 [Netdisco 适配器](docs/netdisco.md) 使用 Go SDK（[版本边界和迁移示例](docs/migration.md)） 提供 71 项上游读取、全部默认报表，以及单设备采集、导入、字段更新、条件删除和服务账号令牌审批。服务启动时添加 `--netdisco-config /etc/net-mcp/netdisco.yml` 即可启用 `/mcp/netdisco` 和统一入口中的授权操作。个人 stdio 使用隔离的只读目录。
 
 ## 生产 HTTP 服务
 
@@ -69,7 +69,7 @@ codex mcp add network --url https://mcp.example.org/mcp --bearer-token-env-var N
 
 ### 下发与审计
 
-Netdisco 重新发现单独使用 `discover` 权限，需要在服务上限和管理员授权中显式启用。未验证后台能限定单设备范围时只提供人工交接。参数、审批、租户保护和队列回执语义见 [Netdisco 接入与验收](docs/netdisco.md#启用单设备重新发现)。
+Netdisco 重新发现单独使用 `discover` 权限，需要在服务上限和管理员授权中显式启用。未验证后台能限定单设备范围时只提供人工交接。新管理权限需要服务上限、管理员策略和令牌三方显式授予。参阅[操作矩阵](docs/netdisco-coverage.md)和[升级说明](docs/migration.md)。参数、审批、租户保护和队列回执语义见 [Netdisco 接入与验收](docs/netdisco.md#启用单设备重新发现)。
 
 已接入原生执行器的模块提供 `*_change_prepare`、`*_change_execute`。准备时传入原生计划引用；在管理主机上执行 `net-mcp change approve --id CHANGE_ID`，核对目标及完整差异后按终端提示确认；最后在同一身份、同一 Token 下调用执行工具。使用返回的原生回执调用 `*_change_verify`。重复执行同一请求会返回已有状态。结果不确定时先复核原执行。现有 `*_change_apply` 继续提供人工 CLI 命令。
 
@@ -143,7 +143,7 @@ BAM 默认读取所选环境的登记和查询快照。服务进程通过 `BAM_C
 
 运行 `make GOWORK=off verify-routes` 按 `go.mod` 构建七个模块的 CLI 和 MCP 服务。验收用例在独立环境中分别通过真实 stdio 与 HTTP 执行，返回文档按各自公布的 JSON Schema 校验。需要保留逐操作的参数、状态和证据时运行 `python3 scripts/verify-routes.py --output DIR`。目录中每个模块的 `*.routes.json` 列出双传输对照，`*.jsonl` 保存完整回包。stdio 监听返回任务 ID，可查询和取消；HTTP 监听在原请求中返回指定轮数的结果。
 
-运行 `make GOWORK=off verify-netdisco`，在 Docker Compose 双租户环境中验证六项查询和受控发现，包括对合成邻居的后台队列对照。
+运行 `make GOWORK=off verify-netdisco`，在 Docker Compose 双租户环境中逐一验证 74 个查询工具、审批变更、令牌本机交付和合成邻居的后台队列对照。
 
 运行 `make GOWORK=off verify-managed`，可用正式依赖在本机回环设备上核对六个模块的人工确认、受管写入、重试和回读。验收下载的可执行文件时，使用 `make GOWORK=off verify-managed MCP_BINARY=/absolute/path/to/net-mcp`。
 

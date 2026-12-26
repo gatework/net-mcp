@@ -1,6 +1,6 @@
 # Netdisco 接入与验收
 
-网关通过 `github.com/gatework/go-netdisco` v0.2.0 连接固定的 Netdisco 安装和租户。网关最低 Go 版本为 1.27。未指定 `--netdisco-config` 时，默认目录和个人会话不会连接 Netdisco。
+net-mcp v0.6.0 使用 [go-netdisco v0.3.0](https://github.com/gatework/go-netdisco/releases/tag/v0.3.0)，见[版本与迁移说明](migration.md)。网关只连接配置指定的 Netdisco 安装和租户。网关最低 Go 版本为 1.27。未指定 `--netdisco-config` 时，默认目录和个人会话不会连接 Netdisco。
 
 ## 先接通只读查询
 
@@ -65,7 +65,7 @@ export NET_MCP_CONTROL_SOCKET=/run/net-mcp/control.sock
 net-mcp token issue --actor noc --module netdisco --permission online_read --ttl 8h
 ```
 
-客户端连接 `/mcp/netdisco` 可直接调用 `netdisco_node_locate`，参数为 `{"ip":"198.51.100.1"}`。使用统一入口 `/mcp` 时，先向 `netops_operation_search` 提交 `{"query":"用 Netdisco 定位终端接在哪台交换机"}`，按命中项的 `tool` 和 `input_schema` 调用。六项查询通过 `netops_operation_run` 执行，例如下面的请求。
+客户端连接 `/mcp/netdisco` 可直接调用 `netdisco_node_locate`，参数为 `{"ip":"198.51.100.1"}`。使用统一入口 `/mcp` 时，先向 `netops_operation_search` 提交 `{"query":"用 Netdisco 定位终端接在哪台交换机"}`，按命中项的 `tool` 和 `input_schema` 调用。查询工具通过 `netops_operation_run` 执行，例如下面的请求。
 
 ```json
 {
@@ -76,10 +76,16 @@ net-mcp token issue --actor noc --module netdisco --permission online_read --ttl
 
 ## 查询契约
 
+[完整操作矩阵](netdisco-coverage.md)标出每项上游请求、SDK 方法、网关操作、权限和验证用例。完整配置可注册 74 个查询工具，其中 35 个是具名报表操作。SSID 汇总和明细共用上游路径，空字符串仍表示明细。定位和端口问题汇总复用现有路由。登录、登出由服务端负责。非默认报表由 SDK 的 `Reports.List` 和 `Reports.Run[T]` 独立调用。
+
+下表列出六个既有工具。新增 `device.*` 与 `port.*` 查询使用同样的管理地址和原始端口名。`device.neighbors` 只输出可见节点地址及两端可见的连接，列表分别应用条数限制，共享结果字节预算。`port.search` 支持文字、MAC、数字 VLAN 查询。`vlan.search` 可按编号或名称搜索。`node.search` 支持 IP、前缀、MAC、名称和历史记录。路由来源不明的 IP 关联、没有可见归属的 NetBIOS 与无线观测仅在全环境授权下返回。`node.search`、终端枚举、端口日志元数据和 SSID 明细等操作需要 `sensitive_read`。
+
+`netdisco.statistics`、全局报表、队列状态与后台列表、用户列表要求相应的全环境授权。设备受限的 `queue.jobs` 必须显式指定 `device`。任务原始载荷、操作日志正文、令牌提示和凭据不进入结果。
+
 | 模块端点工具 | 参数 | 结果 |
 | --- | --- | --- |
 | `netdisco_node_locate` | 精确 `ip` 或 `mac`，二选一 | 按 `match` 区分不同终端，保留多个位置、VLAN、活跃状态、上联标记和最近观测时间。不会返回关联的其他地址 |
-| `netdisco_device_search` | `name`、`ip`、`vendor`、`model` 至少一个 | 按条件交集查设备，保留最近发现和采集时间 |
+| `netdisco_device_search` | `q` 与显式设备条件互斥，支持 `vendor`、`model` 及数组 `vendors`、`models`、`os`、`os_ver`、`layers` | 默认取交集，IP 与其他条件组合时禁止 `matchall=false`，保留最近发现和采集时间 |
 | `netdisco_device_get` | `device` 为管理 IP | 查询名称、DNS、厂商、型号、系统版本及发现和采集时间 |
 | `netdisco_port_get` | `device`、原始 `port` 名 | 查询管理与运行状态、速率、双工、STP、PVID、VLAN 成员及标记 |
 | `netdisco_port_issues` | `kind`，可选 `device` | `error_disabled`、`stp_blocking`、`duplex_mismatch`、`vlan_mismatch` 四类固定报表 |
@@ -89,7 +95,7 @@ net-mcp token issue --actor noc --module netdisco --permission online_read --ttl
 
 `evidence.queried_at` 记录网关查询时刻，`live_device=false`。判断数据新鲜度请看 `time_last`、`last_discover`、`last_macsuck`、`last_arpnip`。上联口上的 MAC 不能单独证明终端直连。
 
-列表参数 `limit` 默认 25，最多 100。端口详情中的限制适用于 VLAN 成员。网关只对可见结果计数，按整行截断，检查 `truncated` 和 `truncated_by` 区分条数、字节和扫描预算。单次工具调用预算为 20 秒，每次上游响应最多 8 MiB，查询结果文档最多 64 KiB。设备搜索最多读取五页，每页 100 条。IP 定位最多追查八个不同 MAC。上游响应过大时返回 `upstream_response_too_large`。
+列表参数 `limit` 默认 25，最多 100。端口详情中的限制适用于 VLAN 成员。网关只对可见结果计数，按整行截断，检查 `truncated` 和 `truncated_by` 区分条数、字节和扫描预算。单次工具调用预算为 20 秒，每次上游响应最多 8 MiB，查询结果文档最多 64 KiB。设备搜索最多读取五页，每页 100 条。第五页仍满时，即使授权范围内只找到少量结果，也会标明 `scan_budget`。已有条数或字节截断原因优先。IP 定位最多追查八个不同 MAC。上游响应过大时返回 `upstream_response_too_large`。
 
 ## 个人 stdio
 
@@ -107,7 +113,7 @@ scope: ["site=west"]
 net-mcp --catalog netdisco --netdisco-config /home/noc/netdisco.yml
 ```
 
-该会话只注册前五项工具，要求显式本地清单和范围。启动时拒绝 `discovery` 配置、额外 `--allow`、部署凭据或与受管服务共用的安全库。标准输出仅供 MCP 通信。持有本地文件的用户可接触其 API 令牌，多用户权限隔离请使用受管 HTTP。
+该会话仅注册 46 个按设备范围过滤的普通查询，要求显式本地清单和范围。启动时拒绝 `discovery` 或 `management` 配置、额外 `--allow`、部署凭据或与受管服务共用的安全库。标准输出仅供 MCP 通信。持有本地文件的用户可接触其 API 令牌，多用户权限隔离请使用受管 HTTP。
 
 ## 启用单设备重新发现
 
@@ -135,8 +141,72 @@ discovery:
 
 `accepted` 仅表示提交得到受理。`unconfirmed` 表示结果不确定，包括丢失回执或网关重启时发现未完成的提交。请用原变更号复核，勿用新请求号重发。`failed` 表示前置条件失败或提交被明确拒绝。Netdisco 没有返回可绑定本次请求的作业 ID。复核会给出同设备、同账号的较新候选作业、`last_discover` 及时间是否变化。`none`、`candidate`、`ambiguous` 分别表示没有匹配、单条候选、多条候选或查询窗口已满。单条候选也无法独立证明作业归属或设备发现完成。
 
+## 受控管理操作
+
+以下配置只用于托管 HTTP。每种用途使用独立账号和令牌，按需配置。`admin_read` 提供队列和用户只读接口，Netdisco 需要 `api_admin`。`queue` 提交和删除任务，`import` 要求上游配置的 `defanged_api_admin` 角色，`field` 需要有目标权限的 `port_control`，`user` 需要 `api_admin`。令牌管理要求填写只读账号名 `read_username`。不要把此文件放入模型可读的资源或版本库。
+
+```yaml
+read_username: mcp-reader
+management:
+  admin_read: {username: mcp-audit, token: REPLACE_AUDIT}
+  queue: {username: mcp-queue, token: REPLACE_QUEUE}
+  import: {username: mcp-import, token: REPLACE_IMPORT}
+  field: {username: mcp-field, token: REPLACE_FIELD}
+  user: {username: mcp-user, token: REPLACE_USER}
+  single_device_verified: false
+  tenant_body_verified: false
+  fields: {owner: device, jack: port}
+  service_accounts:
+    sensor: {permanent: false, token_acl: sensor_hosts}
+```
+
+上面的配置需与前面的 `environment`、`url` 和 `read_token` 放在同一份文件中。先验证采集和导入不会触发额外设备作业，再开启 `management.single_device_verified`。租户安装省略 `user` 和 `service_accounts`，仅在完整验证请求体转发后开启 `management.tenant_body_verified`。配置变更后重启，原配置下的新增审批不能跨配置执行。
+
+| 权限 | 操作或变更前缀 | 限制 |
+| --- | --- | --- |
+| `netdisco_queue_read` | `queue.status`、`queue.backends`、`queue.jobs` | 仅任务列表支持设备范围 |
+| `netdisco_user_read` | `user.list` | 全环境，省略令牌提示 |
+| `netdisco_collect` | `macsuck`、`arpnip` | 单台清单设备 |
+| `netdisco_import` | `import_nodes`、`import_arps` | 每次 1 至 100 条，同一设备 |
+| `netdisco_field_write` | `field_write` | 每次一个已配置字段，设备字段不能带端口，端口字段必须指定端口 |
+| `netdisco_queue_delete` | `queue_delete` | 清单设备加 `action` 或 `backend`，可同时提供 |
+| `netdisco_token_issue` | `token_issue` | 仅本机签发，要求全环境授权 |
+| `netdisco_token_revoke` | `token_revoke` | 独立审批，要求全环境授权 |
+
+每项权限需同时写入服务 `--allow`、`role: admin` 的 `permissions` 和网关令牌 `--permission`。例如向站点管理员授予 `netdisco_import`，在三处显式列出该权限，令牌可再加 `--module netdisco --scope site=west`。管理权限不会从通配管理员或无权限限制的旧令牌继承。
+
+### 发起和核对变更
+
+直接调用 `netdisco_<前缀>_change_prepare`，然后沿用上面的本机 `change approve` 流程。除签发外，调用同名前缀的 `change_execute`，只传 `change_id`。复核使用 `change_verify`。统一入口中准备和执行只能走具名工具，查询和复核可走 `netops_operation_run`。以下为准备参数示例。
+
+```json
+{"device_id":"sw1","request_id":"mac-01","nodes":[{"port":"Gi1/0/1","mac":"02:00:00:00:00:99","vlan":0}]}
+```
+
+ARP 导入使用 `arps` 数组，每条记录包含 `mac`、`ip` 及可选 `dns`。自定义字段使用 `field`、`value` 和适用的 `port`，字段名使用上游原名，网关生成 `cf_` 动作。禁止空值及字符串 `"0"`。确认实际配置支持内联写入。回读匹配时为 `verified`，不匹配或读取失败为 `unconfirmed`。
+
+条件删除仅按动作时走设备路由，包含后台条件时走携带设备过滤器的队列路由。两者都可能移除同一设备上包含其他动作的整条跳过记录。`deleted_jobs` 只统计任务，零也无法证明跳过记录没有变化。网关不支持清空队列。导入 HTTP 确认仅说明已受理，复核依据原始载荷、新作业编号和账号寻找候选记录，不返回载荷。
+
+### 服务账号令牌
+
+仅管理默认认证库中预先存在、明确列在 `service_accounts` 的仅令牌账号。排除网关自身、管理和端口控制账号、LDAP、RADIUS 及 TACACS 用户。准备和执行均检查当前角色，缺少证据时不提交。上游可能续用现有密钥，令牌签发不保证轮换。`token_acl` 留空时保留已有来源限制。审批内容绑定实际生效的 ACL，执行前再次读取当前策略。签发后核对用户名、有效期类型、ACL 和密钥后缀。撤销后要求令牌提示明确为空。复核中的 `correlation=current_state` 只说明当前账号状态，无法证明某次签发的密钥已交付。取不到账号证据时返回 `unavailable` 并省略 `matches`，保留原执行状态。
+
+1. 调用 `netdisco_token_issue_change_prepare`，传 `{"username":"sensor","request_id":"sensor-01"}`。在管理主机按完整摘要完成批准。
+2. 在管理主机上，用同一操作者映射的系统账号执行以下命令。目录必须私有，文件必须不存在。命令不会把密钥写到标准输出。
+
+```sh
+install -d -m 0700 "$HOME/.netdisco"
+net-mcp change issue-token --id CHANGE_ID --out "$HOME/.netdisco/sensor.key"
+```
+
+3. 由本机密钥管理流程接收权限为 `0600` 的文件。MCP 只提供 `netdisco_token_issue_change_verify`。传输或文件写入中断后，先核对账号状态，无法再次领取原回执。需要撤销时用 `netdisco_token_revoke_change_prepare` 发起独立审批。
+
+令牌由本机 CLI 写入同目录的私有临时文件，完成同步后通过硬链接创建全新的目标文件。审计中的 `issued` 表示已签发。套接字写失败会尝试追加 `delivery_failed`，服务端无法确认 CLI 最终落盘。断连或并发创建目标文件都不会恢复原审批的使用资格。
+
+上游账号检查和写入是分开的 HTTP 交互。管理期间避免其他系统并行删除或修改目标账号。审计只记录授权元数据，私有审批库保留审批所需的导入内容和字段值，请保护数据库和备份。
+
 ## 验收
 
-运行 `make GOWORK=off check` 检查网关、授权、并发提交、重启恢复和个人 stdio。安装 Docker Compose 后运行 `make GOWORK=off verify-netdisco`。脚本使用 SDK 固定的 Netdisco 2.117002 和 PostgreSQL 双租户环境，执行全部六项查询、人工交接、发现提交和复核，退出时删除临时项目及其卷。
+运行 `make GOWORK=off check` 检查网关、授权、并发提交、重启恢复和个人 stdio。`TestNetdiscoCoverage` 对照独立清单验证 74 个查询和 26 个变更工具的路由与权限。个人 stdio 仅保留 46 个查询。安装 Docker Compose 后运行 `make GOWORK=off verify-netdisco`。脚本使用 SDK 固定的 Netdisco 2.117002 和 PostgreSQL 双租户环境，逐一执行全部 74 个查询工具、人工交接、发现、MAC 与 ARP 采集提交、两种导入的候选任务核对、字段回读、两种删除及令牌签发撤销，退出时删除临时项目及其卷。35 种报表结果均要求命中预置行并核对业务字段，空表不能通过。
 
 后台对照使用实际队列和发现插件，SNMP 由合成设备提供。放开范围时三类邻居各产生一个作业，事务回滚后用 `discover_only` 限定同一目标，验证没有追加邻居作业。测试只加载发现检查和邻居插件，覆盖范围不含完整线上调度、真实设备或部署方的自定义插件。

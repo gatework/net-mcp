@@ -72,9 +72,7 @@ func (s *Service) port(ctx context.Context, a scope, args object) (object, error
 		if addr(v.IP) != ref.Device() || v.Port != ref.Name() {
 			return nil, operator.ErrResult
 		}
-		if !out.Memberships.add(membership{VLAN: v.VLAN, Native: v.Native, Tagged: v.EgressTag, LastDiscover: v.LastDiscover}) {
-			break
-		}
+		out.Memberships.add(membership{VLAN: v.VLAN, Native: v.Native, Tagged: v.EgressTag, LastDiscover: v.LastDiscover})
 	}
 	return observation(out, object{"operation": "netdisco.port.issues", "arguments": object{"device": row.IP, "kind": "vlan_mismatch"}}), nil
 }
@@ -100,9 +98,7 @@ func (s *Service) nodes(ctx context.Context, a scope, args object) (object, erro
 		if addr(row.Switch) != ref.Device() || row.Port != ref.Name() {
 			return nil, operator.ErrResult
 		}
-		if !p.add(activeNode{MAC: row.MAC, VLAN: row.VLAN, TimeLast: row.TimeLast, Age: row.TimeLastAge}) {
-			break
-		}
+		p.add(activeNode{MAC: row.MAC, VLAN: row.VLAN, TimeLast: row.TimeLast, Age: row.TimeLastAge})
 	}
 	return portObservation(p, ref.Device().String(), ref.Name()), nil
 }

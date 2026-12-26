@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/gatework/net-mcp/internal/netdiscochange"
 	"github.com/gatework/netops/device"
 )
 
@@ -47,11 +49,40 @@ func ReceiptID(module, receipt string) string {
 	return receipt
 }
 
-func (p Plan) validAction() bool {
-	if p.Module == "netdisco" {
-		return p.Action == "discover" && len(p.Devices) == 1 && p.Devices[0].Mgmt.IsValid()
+// Permission maps each reviewed action to its independent grant.
+func (p Plan) Permission() string {
+	if p.Module != "netdisco" {
+		return p.Action
 	}
-	return p.Action == "deploy" || p.Action == "rollback"
+	return netdiscochange.Action(p.Action).Permission()
+}
+
+func (p Plan) validAction() bool {
+	if p.Module != "netdisco" {
+		return p.Action == "deploy" || p.Action == "rollback"
+	}
+	action := netdiscochange.Action(p.Action)
+	if !action.Valid() {
+		return false
+	}
+	if action != netdiscochange.ActionDiscover {
+		var frozen struct {
+			Version      int                   `json:"version"`
+			Action       netdiscochange.Action `json:"operation"`
+			EffectiveACL *string               `json:"effective_acl"`
+		}
+		if json.Unmarshal([]byte(p.Review), &frozen) != nil || frozen.Version != netdiscochange.ReviewVersion || frozen.Action != action {
+			return false
+		}
+		if action == netdiscochange.ActionTokenIssue && frozen.EffectiveACL == nil {
+			return false
+		}
+	}
+	if action.IsAccount() {
+		return len(p.Devices) == 0 && len(p.Targets) == 1 && strings.HasPrefix(p.Targets[0], "user:") &&
+			identifier.MatchString(strings.TrimPrefix(p.Targets[0], "user:"))
+	}
+	return len(p.Devices) == 1 && p.Devices[0].Mgmt.IsValid()
 }
 
 func (p Plan) document() (string, error) {
@@ -171,6 +202,9 @@ func (s *Store) Approve(ctx context.Context, id, actor, peer, digest string, ttl
 		if err != nil {
 			return err
 		}
+		if c.Plan.Module == "netdisco" && !c.Plan.validAction() {
+			return ErrDenied
+		}
 		if actor != c.Actor || digest != c.Plan.Digest || c.Status != "pending" && !(c.Status == "approved" && !c.ApprovalExpires.After(time.Now())) {
 			return ErrDenied
 		}
@@ -254,6 +288,19 @@ func (s *Store) AttachReceipt(ctx context.Context, id, receipt string) error {
 
 // Finish persists the native receipt and execution outcome. Unknown outcomes never release the claim.
 func (s *Store) Finish(ctx context.Context, id, status, receipt string) error {
+	return s.finish(ctx, id, status, receipt, nil)
+}
+
+// FinishDeletion stores the acknowledged jobs count as private receipt metadata.
+// An acknowledged zero says nothing about changes to the backend skiplist.
+func (s *Store) FinishDeletion(ctx context.Context, id, receipt string, count int64) error {
+	if count < 0 {
+		return ErrDenied
+	}
+	return s.finish(ctx, id, "accepted", receipt, &count)
+}
+
+func (s *Store) finish(ctx context.Context, id, status, receipt string, deleted *int64) error {
 	allowed := []string{"completed", "failed", "partial", "unconfirmed", "verified", "accepted"}
 	if !slices.Contains(allowed, status) || ((status == "completed" || status == "verified" || status == "accepted") && receipt == "") {
 		return errors.New("security: invalid execution result")
@@ -263,26 +310,34 @@ func (s *Store) Finish(ctx context.Context, id, status, receipt string) error {
 		if err != nil {
 			return err
 		}
-		if c.Plan.Action == "discover" {
-			if !slices.Contains([]string{"accepted", "unconfirmed", "failed"}, status) || status == "accepted" && c.Receipt == "" {
-				return ErrDenied
-			}
-		} else if status == "accepted" {
+		if !c.validOutcome(status, deleted) {
 			return ErrDenied
 		}
-		if c.Status == status && c.Receipt == receipt {
+		finalReceipt := receipt
+		if deleted != nil {
+			finalReceipt += "." + strconv.FormatInt(*deleted, 10)
+		}
+		if c.Status == status && c.Receipt == finalReceipt {
 			return nil
 		}
-		if receipt == "" {
-			receipt = c.Receipt
-		}
-		if c.Status != "running" || c.Receipt != "" && receipt != c.Receipt {
+		if c.Status != "running" || c.Receipt != "" && receipt != "" && receipt != c.Receipt {
 			return ErrDenied
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE changes SET status=?,receipt=? WHERE id=?", status, receipt, id); err != nil {
+		if finalReceipt == "" {
+			finalReceipt = c.Receipt
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE changes SET status=?,receipt=? WHERE id=?", status, finalReceipt, id); err != nil {
 			return fmt.Errorf("security: complete change: %w", err)
 		}
-		c.Receipt = receipt
+		c.Receipt = finalReceipt
 		return c.audit(ctx, tx, "change.result", status)
 	})
+}
+
+func (c Change) validOutcome(status string, deleted *int64) bool {
+	if c.Plan.Module != "netdisco" {
+		return deleted == nil && status != "accepted"
+	}
+	out := netdiscochange.Outcome{Status: netdiscochange.Status(status), Receipt: c.Receipt, DeletedJobs: deleted}
+	return c.Plan.validAction() && out.ValidFor(netdiscochange.Action(c.Plan.Action))
 }

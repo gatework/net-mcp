@@ -178,8 +178,12 @@ func (o serveOptions) catalogs(version, environment, artifacts string, profile *
 			return nil, err
 		}
 		modules[netdiscoEndpoint] = endpoint
-	} else if ceiling["discover"] {
-		return nil, errors.New("net-mcp: discover requires --netdisco-config")
+	} else {
+		for permission, enabled := range ceiling {
+			if enabled && (permission == "discover" || security.NetdiscoPermission(permission)) {
+				return nil, fmt.Errorf("net-mcp: %s requires --netdisco-config", permission)
+			}
+		}
 	}
 	server.BindCatalogs(modules, environment, suite.Operations())
 	return modules, nil
@@ -199,7 +203,11 @@ func (o serveOptions) listenAndServe(ctx context.Context, modules map[string]*se
 	if o.socket == "" {
 		o.socket = filepath.Join(dir, "control.sock")
 	}
-	stop, err := startControl(ctx, o.socket, store, o.policy, o.approvalTTL)
+	var issue server.TokenIssuer
+	if nd := modules[netdiscoEndpoint]; nd != nil {
+		issue = nd.IssueNetdiscoToken
+	}
+	stop, err := startControl(ctx, o.socket, store, o.policy, o.approvalTTL, issue)
 	if err != nil {
 		return err
 	}

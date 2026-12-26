@@ -35,6 +35,7 @@ const ndDiscovery = "discovery: {token: integration-admin-token, username: integ
 type ndFixture struct {
 	base, path, inventory, policy string
 	store                         *security.Store
+	issuer                        server.TokenIssuer
 }
 
 func ndFile(t *testing.T, path, body string) string {
@@ -47,9 +48,14 @@ func ndFile(t *testing.T, path, body string) string {
 
 func ndServer(t *testing.T, upstream, extra string) *ndFixture {
 	t.Helper()
+	return ndConfigured(t, upstream, extra, ndPolicy, "sensitive_read,discover")
+}
+
+func ndConfigured(t *testing.T, upstream, extra, policy, allow string) *ndFixture {
+	t.Helper()
 	dir := t.TempDir()
 	f := &ndFixture{
-		policy:    ndFile(t, filepath.Join(dir, "access.yml"), ndPolicy),
+		policy:    ndFile(t, filepath.Join(dir, "access.yml"), policy),
 		inventory: ndFile(t, filepath.Join(dir, "devices.yml"), ndInventory),
 		path:      ndFile(t, filepath.Join(dir, "netdisco.yml"), "environment: lab\nurl: "+upstream+"\nread_token: integration-reader-token\n"+extra),
 	}
@@ -63,7 +69,7 @@ func ndServer(t *testing.T, upstream, extra string) *ndFixture {
 			t.Error(err)
 		}
 	})
-	ceiling, err := parseCeiling("sensitive_read,discover")
+	ceiling, err := parseCeiling(allow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +79,7 @@ func ndServer(t *testing.T, upstream, extra string) *ndFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.issuer = nd.IssueNetdiscoToken
 	modules := map[string]*server.Managed{netdiscoEndpoint: nd}
 	server.BindCatalogs(modules, "lab", nil)
 	srv := httptest.NewUnstartedServer(nil)
@@ -149,11 +156,14 @@ func TestNetdiscoHTTP(t *testing.T) {
 	viewer := f.session(t, "noc", netdiscoEndpoint)
 	admin := f.session(t, "admin", netdiscoEndpoint)
 	regular := f.session(t, "regular", netdiscoEndpoint)
-	if len(sessionNames(t, viewer)) != 5 || len(sessionNames(t, admin)) != 9 || len(sessionNames(t, regular)) != 6 {
+	if len(sessionNames(t, viewer)) != 46 || len(sessionNames(t, admin)) != 73 || len(sessionNames(t, regular)) != 70 {
 		t.Fatal("incorrect role projection", sessionNames(t, viewer), sessionNames(t, admin), sessionNames(t, regular))
 	}
 	for _, args := range []ndArgs{{"device": "192.0.2.11"}, {"device": "192.0.2.12"}, {"device": "192.0.2.10", "tenant": "lab"}} {
 		ndCall(t, viewer, "netdisco_device_get", args, "error")
+	}
+	for _, args := range []ndArgs{{"q": "sw", "vendor": "Acme"}, {"ip": "192.0.2.10", "vendor": "Acme", "matchall": false}} {
+		ndCall(t, viewer, "netdisco_device_search", args, "error")
 	}
 	ndCall(t, f.session(t, "admin", netdiscoEndpoint, "site=east"), "netdisco_change_prepare", ndArgs{"device_id": "sw1", "request_id": "foo"}, "error")
 	if hits.Load() != 0 {
@@ -220,12 +230,13 @@ func TestNetdiscoStdio(t *testing.T) {
 	}
 	defer session.Close()
 	names := sessionNames(t, session)
-	if len(names) != 5 || slices.Contains(names, "netdisco_port_nodes") || slices.Contains(names, "netdisco_change_prepare") {
+	if len(names) != 46 || !slices.Contains(names, "netdisco_device_neighbors") || slices.Contains(names, "netdisco_statistics") || slices.Contains(names, "netdisco_port_nodes") || slices.Contains(names, "netdisco_change_prepare") {
 		t.Fatal(names)
 	}
 	ndCall(t, session, "netdisco_device_get", ndArgs{"device": "192.0.2.10"}, "ok")
 	ndCall(t, session, "netdisco_device_get", ndArgs{"device": "192.0.2.11"}, "error")
 	ndCall(t, session, "netdisco_device_get", ndArgs{"device": "not-an-ip"}, "error")
+	ndCall(t, session, "netdisco_device_search", ndArgs{"q": "sw", "vendor": "Acme"}, "error")
 }
 
 func TestNetdiscoUnifiedSearch(t *testing.T) {

@@ -3,6 +3,7 @@ declared:
   - ./internal/server
   - ./internal/security
   - ./internal/netdisco
+  - ./internal/netdiscochange
 
 rules:
   - name: executable assembles registered operations and MCP transports
@@ -20,3 +21,8 @@ rules:
   - name: Netdisco operations do not depend on MCP transport or gateway storage
     packages: [./internal/netdisco]
     deny: [./internal/server, ./internal/security, github.com/modelcontextprotocol/go-sdk/...]
+
+  - name: Netdisco change contracts are independent of the gateway and providers
+    packages: [./internal/netdiscochange]
+    only_local: []
+    deny: [./cmd/net-mcp, ./internal/server, ./internal/security, ./internal/netdisco]

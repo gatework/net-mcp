@@ -65,6 +65,12 @@ func (m *Managed) visibleReference(id Identity, value any) bool {
 func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.Operation, rule access, args map[string]any) (context.Context, string) {
 	switch rule.Scope {
 	case "environment":
+		if m.module == "netdisco" {
+			if !id.Policy.Permits(id.Token, m.module, rule.Permission, nil) {
+				return ctx, "permission_denied"
+			}
+			return m.withDeviceFilter(ctx, id, op, rule.Permission), ""
+		}
 		ctx = freezeAddressSelection(ctx, op, args)
 	case "inventory":
 		if err := m.selectTargets(ctx, id, rule.Permission, args); err != nil {
