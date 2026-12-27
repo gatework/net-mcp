@@ -10,6 +10,12 @@
 
 [跨仓工程审查](docs/runtime-review.md) 记录三个模块的职责、风险、回归点和复验流程。
 
+## Firemon 的 AI 入口
+
+net-mcp v0.11.0 配套 firemon v0.30.0 和 netops-cli v0.11.0。升级步骤见[迁移说明](docs/migration.md)。
+
+本地独立开发环境使用 `GATEWORK_ENVIRONMENT=lab net-mcp --catalog firemon-ai`。常驻身份只提供固定环境的离线查询和规划。MCP 默认严格核查。HTTP 的角色划分、工件目录范围、按需采集和配套版本见 [Firemon 接入与验收](docs/firemon-ai.md)。
+
 ## 从 v0.6 升级
 
 1. 停止发起新变更。保留各工具原版本和私有库，以原回执核实在途操作。新进程使用 [netops v1 私有目录](https://github.com/gatework/netops/blob/v1.1.0/docs/v1.md)，不会自动接管旧审批。
@@ -166,6 +172,8 @@ BAM 查询工具读取所选环境的登记和公开快照。HTTP 刷新使用 `
 
 `/mcp/netops` 使用服务绑定的环境。`netops_describe` 默认展示 25 条摘要，可按 `module`、`task` 和 `offset` 翻页；`operation` 查询单项完整契约，`full: true` 兼容完整 v1 目录。定位和巡检缺少记录时，`issues` 给出原因。在已注册的 lab 上运行 `python3 scripts/verify-netops.py`，可将真实 Codex 调用与同次构建的 CLI 查询结果逐项对照。
 
+在同一父目录下联调 firemon、netops-cli 和 net-mcp 时运行 `make verify-firemon-candidate`。它使用临时模块文件，运行授权、stdio、HTTP 和模拟设备测试，不修改正式依赖声明。
+
 构建和检查默认关闭工作区。联调未发布源码时用 `make build-local` 或 `make check-local`，也可显式指定 `make GOWORK=/absolute/path/go.work build`。
 
 在同一父目录下开发 Gatework 套件时，运行下列命令即可从当前源码构建服务和用于比对的 CLI。构建只在临时模块文件中引用相邻仓库，输出位于本仓库的 `bin/`。本地套件需包含 `netparse`。没有相邻的 `bam`、`go-netdisco` 或 `go-zabbix` 源码时使用当前模块声明的版本。
@@ -192,16 +200,16 @@ python3 scripts/verify-bam.py
 
 ## 发布包
 
-运行 `make release-archives VERSION=v0.10.0` 从本地同名 Git 标签构建两个平台的压缩包和 `SHA256SUMS`。产物写入 `bin/releases/v0.10.0/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
+运行 `make release-archives VERSION=v0.11.0` 从本地同名 Git 标签构建两个平台的压缩包和 `SHA256SUMS`。产物写入 `bin/releases/v0.11.0/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
 
 ## stdio 客户端
 
 从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，用同页的 `SHA256SUMS` 校验文件。自 v0.10.0 起，每个包包含 `net-mcp`、`netdisco` 和 `zabbix`，`SOURCE_COMMIT` 记录构建提交。也可按需运行以下命令安装。在支持 stdio 的 MCP 客户端中填写 `net-mcp` 的绝对路径。
 
 ```sh
-go install github.com/gatework/net-mcp/cmd/net-mcp@v0.10.0
-go install github.com/gatework/net-mcp/cmd/netdisco@v0.10.0
-go install github.com/gatework/net-mcp/cmd/zabbix@v0.10.0
+go install github.com/gatework/net-mcp/cmd/net-mcp@v0.11.0
+go install github.com/gatework/net-mcp/cmd/netdisco@v0.11.0
+go install github.com/gatework/net-mcp/cmd/zabbix@v0.11.0
 net-mcp --version
 ```
 

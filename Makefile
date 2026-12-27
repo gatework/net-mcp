@@ -36,3 +36,8 @@ verify-netdisco:
 .PHONY: release-archives
 release-archives:
 	python3 scripts/release-archives.py --go "$(GO)" "$(VERSION)"
+
+# Firemon + suite release rehearsal without changing the published module pins.
+.PHONY: verify-firemon-candidate
+verify-firemon-candidate:
+	sh scripts/verify-firemon-candidate.sh

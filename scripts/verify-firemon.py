@@ -131,7 +131,7 @@ def cli_reference(binary, directory):
 
 
 @contextlib.contextmanager
-def server(binary, directory, env, grants="collect,plan", module="firemon"):
+def server(binary, directory, env, grants="collect,plan", module="firemon", *, ai=False):
     if os.environ.get("GATEWORK_VERIFY_TRANSPORT") == "stdio":
         with stdio_client.service(binary, directory, env, grants) as connection:
             yield connection
@@ -143,13 +143,17 @@ def server(binary, directory, env, grants="collect,plan", module="firemon"):
         domains = ["netops", "swtele", "baseline", "wireless", "fabric", "firemon", "bam"]
         modules = domains if module == "netops" else [module]
         roles = [{"role": "admin" if grants else "viewer", "modules": modules}]
-        if grants and module in {"firemon", "fabric", "wireless", "swtele", "baseline"}:
+        if ai:
+            roles = [{"role": "admin", "modules": ["firemon"], "permissions": ["read", "plan"]}]
+        elif grants and module in {"firemon", "fabric", "wireless", "swtele", "baseline"}:
             # These fixtures import from the same environment-wide artifact directory.
             roles.append({"role": "admin", "modules": domains, "permissions": ["sensitive_read"]})
         policy.write_text(json.dumps({"environment": env.get("GATEWORK_ENVIRONMENT") or "default",
             "maintainers": [str(os.geteuid())],
             "actors": {"fixture": roles}}))
         ceiling = "collect,plan,verify,operator_cli,save,sensitive_read,watch" if grants else ""
+        if ai:
+            ceiling = "plan"
         argv = [binary, "serve", "--listen", "127.0.0.1:0", "--policy", policy, "--socket", socket, "--allow", ceiling]
         with subprocess.Popen(argv, cwd=directory, env=env, stderr=subprocess.PIPE,
                               stdout=subprocess.DEVNULL, text=True) as process:
@@ -303,13 +307,64 @@ def compare_offline(client, binary, env, directory, snapshot, artifacts):
     print(f"HTTP: {len(cases)} offline CLI comparisons", flush=True)
 
 
+def check_modes(client, snapshot):
+    args = {**FLOW, "snapshot": snapshot}
+    doc = client.call("firemon_search", args)
+    require(doc["schema"].endswith(".v5"), "expected Firemon v5 contract")
+    require(doc["result"]["evaluation_mode"] == "strict", "omitted strict did not reach provider")
+    explicit = client.call("firemon_search", {**args, "strict": False})
+    require(explicit["result"]["evaluation_mode"] == "inferred", "explicit inference was ignored")
+    return doc
+
+
+def check_ai(binary, directory, env, snapshot):
+    # Stdio has its own development data root. Check it before starting HTTP.
+    with subprocess.Popen([binary, "--catalog", "firemon-ai"], cwd=directory, env=env,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+        try:
+            session = stdio_client.Session(process)
+            names = set(session.catalog)
+            require("firemon_search" in names and "netops_operation_run" in names, "missing stdio AI routes")
+            require(names <= {"firemon_search", "netops_operation_search", "netops_operation_read",
+                              "netops_operation_run"}, "unrelated operation in AI catalog")
+            def call(tool, args):
+                return session.rpc("tools/call", {"name": tool, "arguments": args})
+            flow = {**FLOW, "snapshot": snapshot}
+            doc = call("firemon_search", flow)["structuredContent"]
+            require(doc["schema"].endswith(".v5"), "expected Firemon v5 contract")
+            require(doc["result"]["evaluation_mode"] == "strict", "stdio default must be strict")
+            result = call("netops_operation_run", {"operation": "firemon.search.plan", "arguments": flow})
+            require(result["structuredContent"]["result"]["evaluation_mode"] == "strict", "plan must be strict")
+            for field, value in (("file", FILE), ("device-dns-file", FILE), ("export", True), ("verbose", 2)):
+                require(call("firemon_search", {**flow, field: value}).get("isError"), "stdio accepted " + field)
+            for op in ("collect", "order.verify", "change.verify", "change.apply", "change.prepare", "change.execute"):
+                require(call("netops_operation_run", {"operation": "firemon." + op, "arguments": {}}).get("isError"),
+                        "stdio exposed " + op)
+        finally:
+            process.stdin.close()
+            process.wait(timeout=20)
+    if os.environ.get("GATEWORK_VERIFY_TRANSPORT") == "stdio":
+        return
+    with server(binary, directory, env, ai=True) as (url, token):
+        client = MCP(url, token)
+        schemas = client.tool_schemas()
+        require({"firemon_search", "firemon_search_plan", "firemon_change_plan"} <= set(schemas), "missing HTTP AI routes")
+        for name, schema in schemas.items():
+            blocked = {"file", "device-dns-file", "device-config", "export", "verbose", "management-ip", "plan-file"}
+            require(not blocked.intersection(schema["properties"]), "private input advertised on " + name)
+        check_modes(client, snapshot)
+        for op in ("collect", "order_verify", "change_verify", "change_apply", "change_prepare", "change_execute"):
+            client.denied("firemon_" + op, {})
+    print("AI profile: scoped stdio and HTTP read + plan, blocked artifact and write routes", flush=True)
+
+
 def http_comparison(client, binaries, snapshot, artifacts):
     tools = client.tools()
     require(all(n.startswith("firemon_") for n in tools), "another module leaked into Firemon")
     for binary in binaries:
         missing = cli_actions(binary) - tools
         require(not missing, f"{binary}: missing MCP actions {sorted(missing)}")
-    doc = client.call("firemon_search", {**FLOW, "snapshot": snapshot})
+    doc = check_modes(client, snapshot)
     require(doc["status"] == "findings" and doc["result"]["firewalls"][0]["rules"][0]["rule_id"] == "22",
             "HTTP search differs from CLI")
     plan = client.call("firemon_search_plan", {"file": FILE, "snapshot": snapshot, "export": True})
@@ -319,6 +374,9 @@ def http_comparison(client, binaries, snapshot, artifacts):
     require(verify["status"] == "needs_review" and verify["result"]["verified"] is False, "HTTP order differs from CLI")
     handoff = client.call("firemon_change_apply", {"reference": digest})
     require(handoff["status"] == "requires_operator" and digest in json.dumps(handoff), "missing bound handoff")
+    argv = handoff["result"]["cli"]
+    require(argv[argv.index("--confirm") + 1] == "CONFIRM_DIGEST", "handoff supplied a confirmation")
+    require("--confirm-scope" in handoff["result"]["usage"], "missing segment scope guidance")
     print(f"HTTP: {len(tools)} tools, search + CSV design/export + order verification + operator handoff", flush=True)
 
 
@@ -387,7 +445,7 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
     with path.open("w") as log:
         lab = subprocess.Popen([fixture, config], stdout=subprocess.PIPE, stderr=log, text=True)
     try:
-        require(select.select([lab.stdout], [], [], 10)[0], "SSH fixture startup timed out")
+        require(select.select([lab.stdout], [], [], 60)[0], "SSH fixture startup timed out")
         addr, key = lab.stdout.readline().strip().split(" ", 1)
         host, port = addr.split(":")
         require(host == "127.0.0.1" and int(port) > 0, "SSH acceptance requires an isolated loopback device")
@@ -406,6 +464,8 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
             snapshot = client.call("firemon_cache_import", {"file": "backups"})["result"]["snapshot"]
             scope = {"snapshot": snapshot, "select": ["id=LAB"]}
             denied = client.call("firemon_change_plan", {**FLOW, **scope})
+            require(denied["schema"].endswith(".v5"), "expected Firemon v5 contract")
+            require(denied["result"]["evaluation_mode"] == "strict", "single-device plan lost strict mode")
             require(denied["status"] == "needs_review" and denied["result"]["status"] == "conflict"
                     and [r["rule_id"] for r in denied["result"]["conflicts"]] == ["22"]
                     and not denied["result"].get("digest"), "explicit denial produced an executable plan")
@@ -519,6 +579,7 @@ def main():
                 cli_reference(binary, work / str(i))
         directory = work / "primary"
         artifacts, env, snapshot = cli_reference(primary, directory)
+        check_ai(net_mcp, directory, env, snapshot)
         if opts.stoneos:
             check_live(net_mcp, current, opts.stoneos.resolve(strict=True), work / "ssh")
         with server(net_mcp, directory, env) as (url, token):

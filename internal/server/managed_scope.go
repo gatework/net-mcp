@@ -146,6 +146,10 @@ func artifactInput(op operator.Operation, key string) bool {
 		return false
 	}
 	switch key {
+	case "device-dns-file", "management-ip", "verbose":
+		// Firemon's verbose cloud report embeds the raw snapshot. The
+		// management address can only describe an offline configuration.
+		return strings.HasPrefix(op.ID, "firemon.")
 	case "baseline", "cloud-snapshot", "configs", "device-config", "file", "forwarding", "hits", "hits-dir", "intent", "mapping", "plan-file", "policy", "predefined-service", "report", "reviewed-script", "topology":
 		return true
 	case "targets":
