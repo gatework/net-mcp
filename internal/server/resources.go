@@ -74,7 +74,7 @@ func annotations(op operator.Operation) *mcp.ToolAnnotations {
 		strings.HasPrefix(op.ID, "netdisco.") && op.ID != "netdisco.refresh" && (op.Effect == "collect" || op.Effect == "verify")}
 	_, action, _ := strings.Cut(op.ID, ".")
 	switch action {
-	case "collections", "members", "model", "reproject", "compare":
+	case "current", "collections", "members", "model", "reproject", "compare":
 		if op.Effect == "read" {
 			a.OpenWorldHint = new(false)
 		}
@@ -83,8 +83,22 @@ func annotations(op operator.Operation) *mcp.ToolAnnotations {
 			a.OpenWorldHint = new(true)
 		}
 	}
+	// Wireless atomic reads are pinned to local evidence.
+	if op.Effect == "read" && strings.HasPrefix(op.ID, "wireless.") && wirelessEvidenceRead(action) {
+		a.OpenWorldHint = new(false)
+		a.IdempotentHint = true
+	}
 	if op.Effect == "operator_cli" {
 		a.OpenWorldHint = new(false)
 	}
 	return a
+}
+
+func wirelessEvidenceRead(action string) bool {
+	switch action {
+	case "controller.list", "controller.get", "ap.list", "ap.get", "radio.list", "bss.list", "client.list",
+		"client.associations", "auth.sessions", "client.diagnose", "assessment.list", "risk.list", "risk.compare":
+		return true
+	}
+	return false
 }

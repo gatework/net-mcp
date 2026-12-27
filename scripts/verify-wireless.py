@@ -29,6 +29,11 @@ MCP, server, require = (common[k] for k in ("MCP", "server", "require"))
 FILES = ("clients", "dot1x", "mac", "aps", "bss", "conflicts", "blocked", "config")
 AC1, AC2 = "198.51.100.1", "198.51.100.2"
 SCOPE = {"select": ["id=ac1"]}
+ATOMIC = {
+    "controller_list", "controller_get", "ap_list", "ap_get", "radio_list", "bss_list",
+    "client_list", "client_associations", "auth_sessions", "client_diagnose",
+    "assessment_list", "risk_list", "risk_compare",
+}
 MAC = "0200-5e10-0001"
 IP = "192.0.2.10"
 STAMP = "2026-11-13T07:47:00Z"
@@ -155,25 +160,31 @@ def controller(fixture, directory):
 def catalog(client, binary):
     def cli(path):
         help_text = lab_layout.cli_help(binary, *path).partition("操作选项：")[0]
-        children = [v for v in re.findall(r"^  ([a-z][a-z0-9-]*) {2,}\S", help_text, re.M) if v not in ("completion", "help")]
+        # Cobra leaves just one space after the longest command (associations).
+        children = [v for v in re.findall(r"^  ([a-z][a-z0-9-]*) +\S", help_text, re.M)
+                    if v not in ("completion", "help", "wireless")]
         if not children:
             return {"_".join(path)}
         return set().union(*(cli([*path, child]) for child in children))
-    actions = cli([])
+    paths = cli([])
+    inspect = {name.removeprefix("inspect_") for name in paths if name.startswith("inspect_")}
+    require(inspect == ATOMIC, f"incomplete inspect directory: {sorted(inspect ^ ATOMIC)}")
+    actions = {name for name in paths if not name.startswith("inspect_")}
     actions.remove("change")
     actions |= {"lookup", "change_plan", "change_show", "change_apply", "change_verify"}
     variants = {"collect_preview", "cache_import_preview", "settings_import_preview", "health_collect"}
     variants |= {name + "_live" for name, _, _, _ in read_cases()}
     # Only a dry-run import is callable over MCP. Installation is local CLI work.
-    expected = {"wireless_" + name for name in (actions - {"cache_import"}) | variants | replay_checks.ACTIONS}
+    expected = {"wireless_" + name for name in (actions - {"cache_import"}) | variants | replay_checks.ACTIONS | inspect}
     actual = client.tools()
     require(actual == expected, f"catalog mismatch {sorted(actual ^ expected)}")
     prompts = client.send("prompts/list", {})["prompts"]
     expected_prompts = {"wireless_" + name for name in ("evidence", "station", "radio", "health_watch", "station_change")}
+    expected_prompts |= {"wireless_station_evidence", "wireless_ap_evidence", "wireless_risk_review"}
     require({p["name"] for p in prompts} == expected_prompts, "unexpected Wireless prompt catalog")
     for prompt in prompts:
         require(client.send("prompts/get", {"name": prompt["name"]})["messages"], "empty prompt")
-    print(f"MCP: {len(actual)} Wireless routes, {len(actions)} native CLI actions, {len(prompts)} prompts", flush=True)
+    print(f"MCP: {len(actual)} Wireless routes, {len(actions) + len(inspect)} native CLI actions, {len(prompts)} prompts", flush=True)
 
 
 def verify_settings_handoff(client, directory):
@@ -428,7 +439,73 @@ def stdio_smoke(binary, directory, env):
     print("Stdio: background ticket, status succeeded with one H3C sample; invalid arguments and operator handoff", flush=True)
 
 
-def verify_live(net_mcp, binary, fixture, directory, source):
+def verify_atomic(client, binary, netops, directory, earlier, later):
+    # Every read is local. Compare the result with the CLI in the same environment.
+    capture = commands(directory)
+
+    def read(action, **args):
+        name = action.replace(".", "_")
+        doc = call(client, name, args)
+        require(doc.get("status") in ("ok", "partial", "findings") and doc["result_version"] == 1
+                and doc["operation"] == "wireless." + action and doc.get("result") is not None,
+                f"wireless.{action}: unexpected response {str(doc)[:320]}")
+        private_projection(doc)
+        page = doc["result"]
+        require(page["scope"]["environment"] == "lab" and len(page["rows"]) <= page["limit"]
+                and page["total"] >= len(page["rows"]), f"{action}: unstable page")
+        expected_links = []
+        for link in doc["next_actions"]:
+            operation = link["operation"]
+            follow = operation.removeprefix("wireless.").replace(".", "_")
+            require(operation.startswith("wireless.") and follow in ATOMIC, "unexpected follow-up")
+            inputs = link["arguments"]
+            require(inputs.get("environment") == ("lab" if client.stdio else None), "incorrect follow-up environment")
+            expected_links.append({"operation": operation, "arguments": {**inputs, "environment": "lab"}})
+            result = call(client, follow, inputs)
+            require(result["operation"] == operation and result["status"] in ("ok", "partial"),
+                    f"{action}: rejected follow-up to {operation}")
+        flags = json_args({k.replace("_", "-"): v for k, v in args.items()})
+        commands_to_check = [(binary, ["inspect", *action.split(".")])]
+        if netops:
+            commands_to_check.append((netops, ["evidence", doc["operation"]]))
+        for executable, argv in commands_to_check:
+            cli = native(executable, directory, [*argv, *flags])
+            for field in ("operation", "schema", "status", "result_version", "issues", "evidence"):
+                require(cli[field] == doc[field], f"{action}: different {field} from CLI")
+            require(cli["next_actions"] == expected_links, f"{action}: different next_actions from CLI")
+            for field in ("scope", "rows", "total", "limit", "offset", "next_offset", "gaps", "observations"):
+                require(cli["result"].get(field) == page.get(field), f"{action}: different {field} from CLI")
+        return page
+
+    controllers = read("controller.list")
+    controller, = controllers["rows"]
+    key = controller["device_key"]
+    require(any(d.get("collection_id") == later for d in controller["dimensions"]), "new evidence was not discoverable")
+    scope = {"collection_id": later, "device_key": key}
+    require(read("controller.get", **scope)["total"] == 1, "controller identity missing")
+    page = read("ap.list", **scope, limit=1)
+    second = read("ap.list", **scope, limit=1, offset=page["next_offset"])
+    require(page["total"] == 2 and second["rows"] != page["rows"] and not second.get("next_offset"),
+            "AP pagination repeated or lost an object")
+    station, = read("client.list", **scope, target=IP)["rows"]
+    obj = station["object"]
+    require(obj["mac"] == "02:00:5e:10:00:01" and obj["device_key"] == key, "wrong station")
+    ap = {**scope, "ap_key": obj["ap_key"]}
+    require(read("ap.get", **ap)["total"] == 1, "station AP not found")
+    radio = {**ap, "radio_id": obj["radio_id"]}
+    require(read("radio.list", **radio)["total"] == 1 and read("bss.list", **radio)["rows"], "lost station radio")
+    read("client.list", **radio, weak=True)
+    for action in ("client.associations", "auth.sessions", "client.diagnose"):
+        require(read(action, **scope, target=obj["mac"])["rows"], f"{action}: missing evidence for associated station")
+    batches = {row["collection_id"] for row in read("assessment.list", device_key=key)["rows"]}
+    require({earlier, later} <= batches, "assessments missing from history")
+    require(read("risk.list", **scope)["rows"], "health findings not returned")
+    require(read("risk.compare", device_key=key, before=earlier, after=later)["rows"], "risk comparison unavailable")
+    require(capture == commands(directory), "offline evidence query contacted the controller")
+    print("Wireless: 13 scoped evidence operations verified", flush=True)
+
+
+def verify_live(net_mcp, binary, fixture, directory, source, netops):
     setup(directory, source, live=True)
     snapshot = pinned(binary, directory, "captures")
     with controller(fixture, directory) as (device, env), service(net_mcp, directory, env) as (url, token):
@@ -495,6 +572,8 @@ def verify_live(net_mcp, binary, fixture, directory, source):
                 "scoped cache refresh lost its receipt or collected unrequested dimensions")
         health = call(client, "health_collect", SCOPE)
         require(refreshed.get("result") is not None and health["result"].get("collection_id"), "missing collection ID")
+        later = call(client, "health_collect", SCOPE)["result"]["collection_id"]
+        verify_atomic(client, binary, netops, directory, health["result"]["collection_id"], later)
         if client.stdio:
             stdio_client.watch(client, "wireless")
             require(call(client, "status")["result"].get("last_runs"), "watch history was not committed")
@@ -691,6 +770,7 @@ def codex_smoke(directory, url, token, snapshot, partial):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--net-mcp", type=Path, default=ROOT / "bin/net-mcp")
+    parser.add_argument("--netops", type=Path, help="compare wireless evidence with the linked NetOps CLI")
     parser.add_argument("--wireless", type=Path, default=ROOT / "bin/wireless")
     parser.add_argument("--reference-wireless", type=Path, help="also compare an installed or previous CLI")
     parser.add_argument("--wireless-source", type=Path, default=ROOT.parent / "wireless")
@@ -725,7 +805,7 @@ def main():
             catalog(client, binary)
             verify_offline(client, binary, directory, snapshot, partial)
             with ThreadPoolExecutor(max_workers=1) as pool:
-                live = pool.submit(verify_live, net_mcp, binary, fixture, root / "ssh", source)
+                live = pool.submit(verify_live, net_mcp, binary, fixture, root / "ssh", source, opts.netops.resolve(strict=True) if opts.netops else None)
                 if not opts.skip_codex:
                     codex_smoke(directory, url, token, snapshot, partial)
                 live.result()

@@ -36,3 +36,28 @@ func TestEvidenceSearchIntent(t *testing.T) {
 		}
 	}
 }
+
+func TestWirelessEvidenceSearchIntent(t *testing.T) {
+	t.Parallel()
+	terms := map[string]string{
+		"controller.list": "无线控制器清单",
+		"radio.list":      "无线射频列表",
+		"client.list":     "弱信号终端",
+		"client.diagnose": "固定批次无线终端诊断",
+		"risk.compare":    "无线风险对比",
+		"risk.list":       "无线风险列表",
+		"assessment.list": "无线巡检批次",
+	}
+	var entries []catalogEntry
+	for action := range terms {
+		entries = append(entries, catalogEntry{op: sampleOperation("wireless."+action, "read")})
+	}
+	entries = append(entries, catalogEntry{op: sampleOperation("wireless.refresh", "collect")})
+	idx := newOperationIndex(entries)
+	for action, query := range terms {
+		hits := idx.search(query, 1).Matches
+		if len(hits) != 1 || hits[0].Operation != "wireless."+action {
+			t.Errorf("%q expected %s, got %v", query, action, hits)
+		}
+	}
+}
