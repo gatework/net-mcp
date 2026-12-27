@@ -126,7 +126,7 @@ func TestReviewedReplayAccess(t *testing.T) {
 	rules := reviewedAccessRules(t)
 	expected := map[string]string{}
 	for _, module := range []string{"fabric", "wireless", "baseline", "swtele"} {
-		for _, action := range []string{"collections", "members", "model"} {
+		for _, action := range []string{"collections", "members", "model", "current"} {
 			expected[module+"."+action] = "read"
 		}
 		expected[module+".refresh"] = "collect"
@@ -141,7 +141,11 @@ func TestReviewedReplayAccess(t *testing.T) {
 				continue
 			}
 			permission, scope := op.ManagedAccess()
-			if permission != want || scope != "environment" || !slices.Equal(rules[op.ID], []string{server.AccessFingerprint(op), permission, scope}) {
+			resource := "environment"
+			if want == "collect" {
+				resource = "observation"
+			}
+			if permission != want || scope != resource || !slices.Equal(rules[op.ID], []string{server.AccessFingerprint(op), permission, scope}) {
 				t.Errorf("%s differs from its reviewed contract", op.ID)
 			}
 			delete(expected, op.ID)

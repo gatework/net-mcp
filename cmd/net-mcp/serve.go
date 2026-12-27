@@ -193,7 +193,14 @@ func (o serveOptions) run(ctx context.Context, version string, logger *slog.Logg
 	if err != nil {
 		return err
 	}
+	defer closeCollections(modules)
 	return o.listenAndServe(ctx, modules, store, name, logger)
+}
+
+func closeCollections(modules map[string]*server.Managed) {
+	for _, m := range modules {
+		m.CloseCollections()
+	}
 }
 
 func (o serveOptions) permissionCeiling(name string) (map[string]bool, error) {

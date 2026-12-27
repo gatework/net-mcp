@@ -12,18 +12,19 @@
 
 | 操作 | 传入 | 取回 |
 |---|---|---|
+| `current` | 可选 `device_key`、`dimension` 数组、`limit`、`offset` | 最近尝试、状态、来源与最近有效观测。按 `next_offset` 续页 |
 | `collections` | 可选 `limit`、`before` | `result.collections` 中的批次、起止时间、成员数及失败数。按 `next_before` 续页 |
 | `members` | `collection_id` | 当时的设备 ID、`device_key`、平台、来源、失败码和观测数 |
 | `model` | `collection_id`、`device_key`、可选 `table` | `rows`、`total`、`observations`。每条观测有 ID、独立时间与来源 |
-| `refresh` | 非空 `select`，可加 `exclude` | 请求新的只读采集，按 `result.collection_id` 核对新批次。保存此前的批次和结果 |
+| `refresh` | 非空 `select`，可加 `exclude`、`dimension` 数组 | 请求新的只读采集，按 `result.collection_id` 核对新批次。保存此前的批次和结果 |
 
 批次、成员和模型都是离线查询。每页默认 50 项，最多 100。成员和模型支持 `offset`，下页使用 `next_offset`。依据 `issues` 判断空表与采集缺口，不能从 `partial` 推断设备离线或健康。使用 `next_actions` 中的结构化参数继续查询，紧凑入口同时提供权限过滤后的 `gatework.dev/next_actions`。
 
 | 模块 | 表名，第一项为默认 | 主要限制 |
 |---|---|---|
-| swtele | interfaces、aggregates、mac、arp | 仅本域采集。刷新绕开外部生产者 |
+| swtele | interfaces、aggregates、mac、arp、system、resources、optics、neighbors、routes、routing_peers | 仅本域采集。刷新绕开外部生产者 |
 | fabric | nve_vnis、nve_peers、bgp、port_channels、mac | 只投影支持的交换平台与命令 |
-| wireless | clients、aps、radios、dot1x_sessions、mac_sessions、coverage | 当前支持 H3C 控制器全表，终端关联与认证分开取证 |
+| wireless | clients、aps、radios、dot1x_sessions、mac_sessions、bss、ip_conflicts、blocked_macs、configuration、coverage | 当前支持 H3C 控制器全表，终端关联与认证分开取证 |
 | baseline | nac、interfaces、bindings、services、coverage、compliance | 只读原备份与同批次已保存的评估。未评估时保留缺口 |
 
 托管服务要求四域各自的完整环境权限。查询使用 `read`，基线模型另要求 `sensitive_read`，刷新使用 `collect`。带站点或设备限制的身份不开放完整环境视图。模型无命令正文、配置原文和凭据。IP、MAC 等标识符仍需按运维数据处理。
@@ -82,3 +83,41 @@ HTTP 与 stdio 的 `tools/call` 共享服务连接池，最多 16 个连接，�
 需要完全离线时，检索中明确说明“离线查询”或“固定批次”，按返回的 `effect` 核对只读操作并传批次。自然语言检索只帮忙选择，不会自动访问设备。存在相近的跨域匹配时可能返回 `clarification`。明确操作 ID 可直接查看输入输出契约。四个 `.refresh` 操作始终要求 `select`，不识别 CLI 的 `--all`。
 
 合法的 `unknown` 保留为证据不足。未登记的提供者状态返回 `invalid_result`。同步工具处理函数异常退出或 panic 时，协议返回 `operation_failed`，日志不记录异常原文。服务等待本次处理及清理结束后释放配额，不重试写操作。遇提交后中断、审计失败或无法确认结果，先查对应批次或执行记录。此隔离不接管扩展自行启动的 goroutine，扩展仍要遵守上下文取消及关闭约定。
+
+## 授权、限额和任务
+
+普通查询按 `current → members → model` 取证。`current` 的 `attempt_id` 和 `source` 记录最近尝试，`collection_id` 与 `observed_source` 指向可用观测。`fallback`、空 ID 或 `partial` 需要在答复中说明。历史查询按环境授权，不能从某个设备的补采权限推断出整个环境的读取权限。配置模型和对象评估还需相应的敏感读取权限。
+
+```yaml
+environment: lab
+actors:
+  observer:
+    - role: admin
+      modules: [wireless]
+      permissions: [collect]
+      scope: [id=ac1, id=ac2]
+      collect_dimensions: [clients, access_points]
+  scheduler:
+    - role: admin
+      modules: [baseline]
+      permissions: [read, collect, collect_bulk]
+```
+
+`collect_dimensions` 仅可用于单独授权 `collect` 的规则。每台设备的授权必须同时满足其范围和请求的能力，省略维度会请求默认完整范围，有限授权下会被拒绝。Fabric 的依赖要包含 `configuration`。SWTele 的 `rates`、`counters`、`flap`、`optics` 需要同时授权 `interfaces`。多条规则可以扩大授权，勿给受限身份叠加无限制的 admin 规则。令牌的模块、权限、设备选择与服务的 `--allow` 继续限制最终权限。个人 stdio（完整与紧凑目录）和托管 HTTP 的交互采集、实时查询和监听都需要可解析的本地设备清单与非空正向选择器。单设备清单请显式指定 ID 或管理 IP。多设备清单拒绝用通配、枚举或 all 整体选中。同步上限 64 台，SWTele 最多 50 台。预览请用 collect.preview，完整采集请使用托管任务。在线读取仍需对应权限，不能借用批处理权限写设备。
+
+托管服务在采集器校验实际目标时复查令牌和当前策略。撤销令牌、缩小授权范围或策略读取失败会阻止后续校验通过。监听同时要求 `watch` 和 `collect`，不会撤回已提交的批次。
+
+需要批量能力时为托管 HTTP 显式启用 `--allow collect,collect_bulk`，同时在策略和令牌中为目标模块显式授予完整范围。令牌签发参数包含 `--permission read --permission collect --permission collect_bulk`。没有 `collect_bulk` 的现有通配管理员、个人 stdio、设备范围受限的令牌均不提供该任务入口。
+
+|调用顺序|参数与核验|
+|---|---|
+|`baseline.collection.plan`|`{"all":true,"dimension":["configuration"]}`。也可改成 `select` 数组，允许附加 `exclude`。不打开会话，核对目标数、维度、摘要与有效期|
+|`baseline.collection.submit`|传回 `job_id` 和 `digest`。十分钟内提交，绑定身份、令牌、环境、选项和设备快照。重复提交只返回已有回执|
+|`baseline.collection.status`|传 `job_id`。按 `collection_ids` 分组读取成员。`completed_targets` 表示已有批次的设备数量，成功数应按各批次成员核对|
+|`baseline.collection.cancel`|传 `job_id`。请求停止后再查看终态，已经提交的证据保留|
+
+同一入口支持 Wireless、Fabric、SWTele，具体参数由各模块的预览契约决定。完整工具目录把点换成下划线。单管理节点每模块同时运行一个批量任务，最多 1024 台，分组 50 台，支持并行参数的提供者上限为 8。总时限两小时，执行前复核快照，逐组复核策略和令牌，连接前核验设备身份。动态目标尚未解析、设备地址重复、摘要不符或权限不足时禁止执行。批次按组独立发布，不能当成一个原子诊断批次。需要联合诊断时请对涉及设备补采一个完整批次。
+
+网关按设备键核对当前私有清单。Wireless 公共预览省略的名称和站点从清单补齐，Baseline 保留按命名规则派生的角色和标签，再绑定预览摘要。这些属性不随任务票据返回。每组连接前重新检查令牌、授权和设备快照。服务停止、超时、执行器异常退出时保留已提交批次回执和未完成任务引用。显式取消则在保存终态后释放任务引用。服务重启后未提交的预览作废，未结束的任务显示 `interrupted`。先核对已发布批次与本地任务引用，再为缺失的目标重新预览。系统不会自动重发命令。未完成任务的引用保护和退役流程由本地 `netops history` 管理，终态回执只记录历史标识。正式使用的批次需单独保护。
+
+`netops.history.status` 需要跨模块读取权限。`netops.compare` 需要跨模块 `sensitive_read`，参数为 `module`、`before` 和 `after`。诊断仅基于同域同批次证据，运行证据跨域时差上限 5 分钟。缺证时经授权定向补采，整改与写入由人工操作，再用新批次复验。

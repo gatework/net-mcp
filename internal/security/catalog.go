@@ -35,7 +35,7 @@ func (a *CatalogAccess) add(g grant) {
 			if g.permits(m, p) {
 				bit := uint32(1) << j
 				a.some[i] |= bit
-				if len(g.Scope) == 0 {
+				if len(g.Scope) == 0 && g.allowsDimensions(p, nil) {
 					a.all[i] |= bit
 				}
 			}
@@ -52,7 +52,7 @@ func (p *Policy) CatalogAccess(t Token) CatalogAccess {
 	var mask uint32
 	if len(t.Limits.Permissions) == 0 {
 		for i, permission := range permissions {
-			if !explicitNetdisco(permission) {
+			if !explicitNetdisco(permission) && permission != "collect_bulk" {
 				mask |= uint32(1) << i
 			}
 		}

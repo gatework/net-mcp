@@ -137,7 +137,7 @@ def cli_reference(binary, directory):
 
 
 @contextlib.contextmanager
-def server(binary, directory, env, grants="collect,plan", module="firemon", *, ai=False):
+def server(binary, directory, env, grants="collect,plan", module="firemon", *, ai=False, bulk=False):
     if os.environ.get("GATEWORK_VERIFY_TRANSPORT") == "stdio":
         with stdio_client.service(binary, directory, env, grants) as connection:
             yield connection
@@ -151,12 +151,16 @@ def server(binary, directory, env, grants="collect,plan", module="firemon", *, a
     elif grants and module in {"firemon", "fabric", "wireless", "swtele", "baseline"}:
         # These fixtures import from the same environment-wide artifact directory.
         roles.append({"role": "admin", "modules": domains, "permissions": ["sensitive_read"]})
+    if bulk:
+        roles.append({"role": "admin", "modules": [module], "permissions": ["collect_bulk"]})
     policy.write_text(json.dumps({"environment": env.get("GATEWORK_ENVIRONMENT") or "default",
         "maintainers": [str(os.geteuid())],
         "actors": {"fixture": roles}}))
     ceiling = "collect,plan,verify,operator_cli,save,sensitive_read,watch" if grants else ""
     if ai:
         ceiling = "plan"
+    if bulk:
+        ceiling += ",collect_bulk"
     argv = [binary, "serve", "--listen", "127.0.0.1:0", "--policy", policy, "--socket", socket, "--allow", ceiling]
     with subprocess.Popen(argv, cwd=directory, env=env, stderr=subprocess.PIPE,
                           stdout=subprocess.DEVNULL, text=True) as process:
@@ -168,7 +172,8 @@ def server(binary, directory, env, grants="collect,plan", module="firemon", *, a
             # Drain runtime JSON records while the suite exercises every tool.
             drain = threading.Thread(target=lambda: sum(1 for _ in process.stderr), daemon=True)
             drain.start()
-            result = subprocess.run([binary, "token", "issue", "--socket", socket, "--actor", "fixture"],
+            extra = ["--permission", "read", "--permission", "collect", "--permission", "collect_bulk"] if bulk else []
+            result = subprocess.run([binary, "token", "issue", "--socket", socket, "--actor", "fixture", *extra],
                                     cwd=directory, env=env, text=True, capture_output=True, check=True)
             yield match[0], json.loads(result.stdout)["secret"]
         finally:

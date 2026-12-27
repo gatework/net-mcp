@@ -1,6 +1,6 @@
 """Check the collection and evidence chain against a live loopback fixture."""
 
-ACTIONS = {"refresh", "collections", "members", "model", "reproject"}
+ACTIONS = {"current", "refresh", "collections", "members", "model", "reproject"}
 
 
 def verify_replay(client, module, device, table, commands, probe):
@@ -38,6 +38,10 @@ def verify_replay(client, module, device, table, commands, probe):
             member["device_id"] == device and member["source"] == "collected" and not member.get("failure"),
             "missing selected device or fresh receipt")
 
+    current, evidence = call("current", device_key=key)
+    require(current["rows"] and collection in evidence and
+            all(v["device_key"] == key and v["attempt_id"] == collection for v in current["rows"]),
+            "current scope or last attempt changed")
     model, evidence = call("model", collection_id=collection, device_key=key, table=table, limit=1)
     require(model["collection_id"] == collection and model["device_key"] == key and
             model["table"] == table and model["source"] == "collected", "model changed scope or source")

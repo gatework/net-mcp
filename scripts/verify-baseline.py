@@ -453,10 +453,16 @@ def online(binary, cli, directory, fixture, source):
     setup(directory, source, live=True)
     with switch(fixture, directory, source) as (device, env), service(binary, directory, env) as (url, token):
         client = MCP(url, token)
-        initial = call(client, "collect", export=True)
+        selected = ["id=" + HOST]
+        rejected = client.send("tools/call", {"name": "baseline_check_live", "arguments": {}})["structuredContent"]
+        require(rejected["result"] is None and rejected["issues"] and not commands(directory),
+                "implicit live check reached the controller")
+        preview = call(client, "collect_preview", select=selected, dimension=["configuration"])
+        require(len(preview["result"]["targets"]) == 1, "unexpected collection plan")
+        initial = call(client, "collect", select=selected, export=True)
         require(initial["result"]["receipts"][0]["source"] == "collected" and initial["artifacts"], "expected real collection")
         reads = commands(directory).count("display current-configuration")
-        second = call(client, "collect", **{"max-age":"10m"})
+        second = call(client, "collect", select=selected, **{"max-age":"10m"})
         require(second["result"]["receipts"][0]["source"] == "reused" and
                 reads == commands(directory).count("display current-configuration"), "fresh cache performed SSH")
         row = replay_checks.verify_replay(client, "baseline", HOST, "nac", lambda: commands(directory),
@@ -464,7 +470,7 @@ def online(binary, cli, directory, fixture, source):
         require(row["nac"]["dot1x"] and row["nac"]["mac_auth"], "missing H3C authentication facts")
         snap = stdio_client.local_import("baseline", env, artifacts(directory)/initial["result"]["path"], cli=cli)["result"]["snapshot"]
         for name in ("check_live", "report_live", "check_collect", "report_collect", "coverage_live", "survey_live", "explain_live"):
-            args = {"select":[HOST]}
+            args = {"select":selected}
             if name.startswith(("check","report")):
                 args["check"] = ["ntp.servers"]
             if name == "explain_live":
@@ -472,7 +478,7 @@ def online(binary, cli, directory, fixture, source):
             out = call(client, name, **args)
             require(out.get("result") is not None, f"{name} missing live result: {out['issues']}")
         before_reads = commands(directory).count("display current-configuration")
-        collected = call(client, "check_collect", check=["ntp.servers"], export="json")
+        collected = call(client, "check_collect", select=selected, check=["ntp.servers"], export="json")
         raw, _ = output_path(directory, collected, ".json")
         fresh = json.loads(raw.read_bytes())["result"]
         require(commands(directory).count("display current-configuration") == before_reads+1 and
@@ -482,7 +488,7 @@ def online(binary, cli, directory, fixture, source):
         before = call(client, "check_export", **scope, format="json")
         _, ref = output_path(directory, before, ".json")
         for name in ("recheck_live", "recheck_collect"):
-            out = call(client, name, report=ref, check=["ntp.servers"])
+            out = call(client, name, select=selected, report=ref, check=["ntp.servers"])
             require(any(r["state"] == "still_open" for r in out["result"]), f"{name} missed original NTP finding")
         plan = call(client, "change_plan", **scope)["result"]
         manual = plan["waves"] == 0 and plan["actions"] == {"manual": 1}

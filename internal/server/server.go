@@ -211,7 +211,7 @@ func localDeviceWrites(id string) bool {
 }
 
 func deviceCatalog(ops []operator.Operation) []operator.Operation {
-	return slices.DeleteFunc(slices.Clone(ops), func(op operator.Operation) bool {
+	ops = slices.DeleteFunc(slices.Clone(ops), func(op operator.Operation) bool {
 		// Keep operator-only collection routes out of both discovery and
 		// dispatch, even in sessions with permission for scoped refresh.
 		if swteleop.HumanOnly(op) {
@@ -223,6 +223,12 @@ func deviceCatalog(ops []operator.Operation) []operator.Operation {
 		_, name, _ := strings.Cut(op.ID, ".")
 		return op.Effect == "deploy" || op.Effect != "operator_cli" && (name == "cache.import" || name == "settings.import" || name == "change.apply" || name == "change.execute" || name == "change.prepare")
 	})
+	for i, op := range ops {
+		if interactiveOperation(op) {
+			ops[i].InputSchema = interactiveSchema(op.InputSchema)
+		}
+	}
+	return ops
 }
 
 // Project discovery onto the same allowed descriptors as compact dispatch.

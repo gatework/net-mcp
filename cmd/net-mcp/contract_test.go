@@ -65,7 +65,7 @@ func TestStdioRouteContracts(t *testing.T) {
 		t.Run(tool.Name, func(t *testing.T) {
 			id, _ := tool.Meta["gatework.dev/operation"].(string)
 			op, ok := domain[id]
-			if !ok || tool.Meta["gatework.dev/effect"] != op.Effect || !sameJSON(tool.InputSchema, op.InputSchema) {
+			if !ok || tool.Meta["gatework.dev/effect"] != op.Effect || !sameJSON(tool.InputSchema, expectedStdioInput(t, op)) {
 				t.Fatal("operation declaration differs from published tool")
 			}
 			output := tool.OutputSchema.(map[string]any)
@@ -105,6 +105,64 @@ func TestStdioRouteContracts(t *testing.T) {
 	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
 		t.Fatalf("rejected calls or handoffs changed the environment: %v %v", entries, err)
 	}
+}
+
+// Personal acquisition tools tighten the native CLI schema. Derive the
+// expected wire contract independently of the server's projection, keeping
+// every unrelated field and constraint in the equality check.
+func expectedStdioInput(t *testing.T, op operator.Operation) map[string]any {
+	t.Helper()
+	module, action, _ := strings.Cut(op.ID, ".")
+	if !slices.Contains([]string{"wireless", "swtele", "fabric", "baseline"}, module) ||
+		(op.Effect != "collect" && op.Effect != "watch") ||
+		slices.Contains([]string{"cache.import", "ledger.build", "ledger.backfill"}, action) {
+		return op.InputSchema
+	}
+	raw, err := json.Marshal(op.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema map[string]any
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	props, _ := schema["properties"].(map[string]any)
+	sel, ok := props["select"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	if n, _ := sel["minItems"].(float64); n < 1 {
+		sel["minItems"] = 1
+	}
+	required, _ := schema["required"].([]any)
+	if !slices.Contains(required, any("select")) {
+		schema["required"] = append(required, "select")
+	}
+	if _, ok := props["all"]; ok {
+		delete(props, "all")
+		if branches, ok := schema["oneOf"].([]any); ok {
+			schema["oneOf"] = slices.DeleteFunc(branches, func(branch any) bool {
+				needs, _ := branch.(map[string]any)["required"].([]any)
+				return slices.Contains(needs, any("all"))
+			})
+		}
+	}
+	for key, limit := range map[string]float64{"parallel": 8, "rounds": 10} {
+		field, ok := props[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		if n, ok := field["maximum"].(float64); !ok || n > limit {
+			field["maximum"] = limit
+		}
+		if n, _ := field["minimum"].(float64); key == "parallel" && n < 1 {
+			field["minimum"] = 1
+		}
+		if n, ok := field["default"].(float64); ok && (n > limit || key == "parallel" && n < 1) {
+			delete(field, "default")
+		}
+	}
+	return schema
 }
 
 func manualFixture(t *testing.T, tool *mcp.Tool) map[string]any {

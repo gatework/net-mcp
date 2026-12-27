@@ -120,7 +120,7 @@ class Domain:
 
 
 def watch(client, module):
-    args = {"rounds": 1} if module == "wireless" else {"once": True}
+    args = {"rounds": 1, "select": ["id=ac1"]} if module == "wireless" else {"once": True}
     ticket = client.call(module + "_watch", args)["result"]
     task = {"id": ticket["id"]}
     deadline = time.monotonic() + 90

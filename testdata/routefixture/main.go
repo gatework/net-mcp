@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/gatework/netops/v2/assess"
 	"github.com/gatework/netops/v2/cache"
 	"github.com/gatework/netops/v2/capture"
 	"github.com/gatework/netops/v2/device"
@@ -59,6 +60,16 @@ func seedEvidence(ctx context.Context, root string, now time.Time) error {
 		Findings: []environment.Finding{{DeviceKey: key, ObservationID: ev, Rule: "fixture.crc", Status: "fail", Severity: "high"}}}
 	if err := environment.Publish(ctx, root, "lab", c); err != nil {
 		return err
+	}
+	before := now.Add(-time.Minute)
+	old := environment.Collection{ID: "swtele-before", Module: "swtele", Started: before, Finished: before, Devices: []environment.Member{m}}
+	if err := environment.Publish(ctx, root, "lab", old); err != nil {
+		return err
+	}
+	for _, run := range []environment.Collection{old, c} {
+		if err := environment.PublishOutcomes(ctx, root, "lab", run.ID, []assess.Observation{{DeviceKey: key, Rule: "fixture.crc", Subject: "Ethernet1/7", Policy: "crc.v1", Status: "fail", Severity: "high", ObservationID: environment.ObservationID(run.ID, key, 0), ObservedAt: run.Finished}}); err != nil {
+			return err
+		}
 	}
 	ac := device.Device{ID: "AC", Site: "campus", Platform: "h3c_wireless", Mgmt: netip.MustParseAddr("192.0.2.36")}
 	m = environment.Member{Device: ac, Receipt: cache.Receipt{Device: ac, Source: cache.SourceUnavailable, Failure: failure.CodeIncomplete}}

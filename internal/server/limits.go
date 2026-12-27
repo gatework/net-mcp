@@ -151,7 +151,7 @@ func (l *Limits) beginChange(ctx context.Context, id string) (func(), error) {
 func (m *Managed) admit(ctx context.Context, op operator.Operation, args map[string]any) (func(), error) {
 	a := m.access[op.ID]
 	switch {
-	case a.Scope == "change": // The executor admits the freshly resolved immutable target set.
+	case a.Scope == "change" || strings.HasPrefix(op.ID, m.module+".collection."): // The executor admits the freshly resolved immutable target set.
 		return nil, nil //nolint:nilnil // A local-only call holds no device reservation.
 	case op.Effect == "watch", op.Effect == "collect", op.Effect == "verify", strings.Contains(op.Effect, "collect+"), strings.Contains(op.Effect, "verify+"):
 	default:

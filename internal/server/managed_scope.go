@@ -33,10 +33,7 @@ func (m *Managed) authorizeArgs(ctx context.Context, id Identity, op operator.Op
 	if err := m.registry.ValidateArguments(op.ID, args); err != nil {
 		return ctx, "invalid_arguments"
 	}
-	if v, ok := wireNumber(args["rounds"]); ok && v > maxRounds {
-		return ctx, "invalid_arguments"
-	}
-	if v, ok := wireNumber(args["parallel"]); ok && (v < 1 || v > maxParallel) {
+	if !interactiveLimits(args) {
 		return ctx, "invalid_arguments"
 	}
 	if strings.HasPrefix(op.ID, "wireless.") && args["include_sensitive"] == true && grants.wirelessSensitive {
@@ -75,7 +72,25 @@ func visibleReference(visible []operator.Operation, value any) bool {
 }
 
 func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.Operation, rule access, args map[string]any) (context.Context, string) {
+	// A live read contacts the same devices as an explicit collection.
+	// Reserve and freeze its targets before any provider sees the request.
+	if observationModule(m.module) && (op.Effect == "collect" || op.Effect == "watch") {
+		switch {
+		case rule.Scope == "inventory" && rule.Permission == "online_read":
+			ctx, code := m.boundTargets(ctx, id, rule.Permission, args)
+			if code != "" {
+				return ctx, code
+			}
+			return m.withDeviceFilter(ctx, id, op, rule.Permission), ""
+		case rule.Scope == "environment" && (rule.Permission == "collect" || rule.Permission == "watch+collect"):
+			if !offlineProjection(op.ID) {
+				return m.boundTargets(ctx, id, rule.Permission, args)
+			}
+		}
+	}
 	switch rule.Scope {
+	case "observation":
+		return m.boundTargets(ctx, id, rule.Permission, args)
 	case "environment":
 		if m.module == "netdisco" {
 			if !id.Policy.Permits(id.Token, m.module, rule.Permission, nil) {

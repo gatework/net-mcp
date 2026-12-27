@@ -73,6 +73,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	ops, closeSession := suite.Session()
 	defer closeSession()
+	ops = server.PersonalCollections(ops, processLayout())
 	build := server.New
 	if *catalog == "compact" {
 		build = server.NewCompact
