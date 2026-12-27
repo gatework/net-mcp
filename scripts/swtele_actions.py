@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 
 import lab_layout
+import replay_checks
 import stdio_client
 
 LOCAL_ACTIONS = {"swtele_" + name for name in (
@@ -12,7 +13,7 @@ LOCAL_ACTIONS = {"swtele_" + name for name in (
 MCP_ACTION_COUNT = 66
 MCP_ONLY = {"swtele_" + name for name in (
     "cache_import_preview", "collect_preview", "ledger_prune_preview", "settings_import_preview",
-    "discover_export", "report_export", "topology_export", "collections", "members", "model", "refresh",
+    "discover_export", "report_export", "topology_export", *(replay_checks.ACTIONS - {"reproject"}),
 )}
 
 

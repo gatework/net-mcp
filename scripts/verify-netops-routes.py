@@ -44,6 +44,32 @@ def handoffs(client, tools):
                 f"{name}: handoff dropped input")
 
 
+def watch_controls(client, directory, args):
+    # The switch lab deliberately has no controller. A foreign ID must be
+    # refused before a job is created, even with the personal collect grant.
+    require("swtele_watch" not in client.stdio.session.catalog, "SWTele exposed a watch job")
+    request = {"rounds": 1, "select": ["id=ac1"]}
+    client.denied("wireless_watch", request)
+    fixture = directory / "controller"
+    env = tele["setup"](fixture, ("127.0.0.1",))
+    config = lab_layout.config(fixture)
+    (config / "devices.yml").write_text("devices:\n  - {id: ac1, name: AC-1, mgmt: 127.0.0.1, platform: h3c_wireless}\n")
+    capture = fixture / "capture"
+    capture.mkdir()
+    (capture / "clients.json").write_text(json.dumps({"command": "display wlan client verbose"}))
+    (capture / "clients.txt").write_text("Total number of clients: 0\n")
+    # Keep the SSH endpoint, host key and job controls bound to one
+    # independent controller installation and stdio session.
+    with tele["switch"](fixture, args.ssh, capture, env, mode="--wireless"), \
+            stdio_client.service(args.net_mcp, fixture, env, "collect") as (url, token):
+        controller = MCP(url.removesuffix("firemon") + "netops", token)
+        ticket = controller.call("wireless_watch", request)["result"]
+        key = {"id": ticket["id"]}
+        stopped = controller.call("netops_watch_cancel", key)["result"]
+        observed = controller.call("netops_watch_status", key)["result"]
+        require(stopped["id"] == observed["id"] == ticket["id"], "job control crossed sessions")
+
+
 def exercise(args, directory):
     env = tele["setup"](directory, ("127.0.0.1",))
     env = {k: v for k, v in env.items() if not k.startswith("NETOPS_")}
@@ -106,7 +132,14 @@ def exercise(args, directory):
                 expected = cli(args.cli, directory, env, *cli_args)
                 actual = client.call("netops_" + key, fields)
                 for field in ("schema", "operation", "result_version", "status", "result", "evidence", "issues", "next_actions", "pagination"):
-                    require(actual.get(field) == expected.get(field), f"{key}: native and HTTP differ on {field}")
+                    # A managed endpoint must withhold suggestions outside the caller's
+                    # authorized inventory. All returned operations must be native.
+                    if field == "next_actions" and not client.stdio:
+                        allowed = {r["operation"] for r in expected.get(field, [])}
+                        require(all(r["operation"] in allowed for r in actual.get(field, [])),
+                                f"{key}: unexpected HTTP follow-up")
+                    else:
+                        require(actual.get(field) == expected.get(field), f"{key}: native and HTTP differ on {field}")
                 require(actual["evidence"], key + ": lost stored evidence")
                 if key == "check":
                     require(any(r.get("rule") == "fixture.crc" for r in actual["result"]) and actual["issues"], "check lost its finding or missing controller coverage")
@@ -116,15 +149,15 @@ def exercise(args, directory):
                 if key == "path":
                     require("swtele-fixture" in [r["collection_id"] for r in actual["result"]["collections"]],
                             "path ignored fixed collection")
+            retention = client.call("netops_history_status", {})["result"]
+            require(retention["policy"]["full_days"] == 7 and retention["policy"]["daily_days"] == 30,
+                    "unexpected evidence retention policy")
+            comparison = client.call("netops_compare", {"module": "swtele", "before": "swtele-before",
+                                                       "after": "swtele-fixture"})["result"]
+            require(comparison["before"] == "swtele-before" and comparison["after"] == "swtele-fixture",
+                    "comparison changed pinned scope")
             if client.stdio:
-                # SWTele exposes no watch task. Exercise session-local job controls
-                # with the wireless provider in this loopback-only environment.
-                require("swtele_watch" not in client.stdio.session.catalog, "SWTele exposed a watch job")
-                ticket = client.call("wireless_watch", {"rounds": 1})["result"]
-                key = {"id": ticket["id"]}
-                stopped = client.call("netops_watch_cancel", key)["result"]
-                observed = client.call("netops_watch_status", key)["result"]
-                require(stopped["id"] == observed["id"] == ticket["id"], "job control crossed sessions")
+                watch_controls(client, directory, args)
             handoffs(client, tools)
             fixed = {"select": ["id=LAB-EDGE"]}
             for name, fields in [("settings_show", {}), ("settings_validate", {}), ("settings_defaults", {}),

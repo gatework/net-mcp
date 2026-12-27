@@ -109,6 +109,11 @@ func CheckPrivateFile(path string) error {
 // Environment identifies the database and its native operation catalog.
 func (s *Store) Environment() string { return s.environment }
 
+// CollectionJobs names a private sibling of the service journal, never an artifact directory.
+func (s *Store) CollectionJobs() string {
+	return filepath.Join(filepath.Dir(s.path), "collection-jobs")
+}
+
 // Close releases the database handle.
 func (s *Store) Close() error { s.audits.close(); return errors.Join(s.db.Close()) }
 

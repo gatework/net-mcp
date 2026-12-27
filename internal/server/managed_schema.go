@@ -151,3 +151,42 @@ func FiremonAI(ops []operator.Operation) []operator.Operation {
 	}
 	return visible
 }
+
+// Keep fleet requests exclusive to the managed plan/submit lifecycle. Apply
+// the same input contract to direct tools, compact dispatch and discovery.
+func interactiveSchema(schema map[string]any) map[string]any {
+	fields, _ := schema["properties"].(map[string]any)
+	sel, ok := fields["select"].(map[string]any)
+	if !ok {
+		return schema
+	}
+	out := maps.Clone(managedInputSchema(schema))
+	bounded, _ := out["properties"].(map[string]any)
+	props := maps.Clone(bounded)
+	out["properties"] = props
+	selection := maps.Clone(sel)
+	if n, ok := wireNumber(selection["minItems"]); !ok || n < 1 {
+		selection["minItems"] = 1
+	}
+	props["select"] = selection
+	if props["all"] != nil {
+		delete(props, "all")
+		if choices, ok := out["oneOf"].([]any); ok {
+			out["oneOf"] = slices.DeleteFunc(slices.Clone(choices), func(v any) bool {
+				row, _ := v.(map[string]any)
+				return !availableInputs(row, []string{"all"})
+			})
+		}
+	}
+	if availableInputs(out, []string{"select"}) {
+		switch required := out["required"].(type) {
+		case []any:
+			out["required"] = append(slices.Clone(required), "select")
+		case []string:
+			out["required"] = append(slices.Clone(required), "select")
+		default:
+			out["required"] = []string{"select"}
+		}
+	}
+	return out
+}

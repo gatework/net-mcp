@@ -50,9 +50,11 @@ type access struct{ Permission, Scope string }
 type Managed struct {
 	// IssueNetdiscoToken is wired only to the authenticated management socket.
 	IssueNetdiscoToken         TokenIssuer
+	bulk                       *collectionQueue
 	limits                     *Limits
 	middleware                 []mcp.Middleware
 	module, version, inventory string
+	policyPath                 string
 	ceiling                    map[string]bool
 	registry                   *catalogRegistry
 	access                     map[string]access
@@ -68,7 +70,12 @@ type Managed struct {
 // NewManaged compiles every schema before admitting any requests.
 func NewManaged(module, version, inventory, policy string, ops []operator.Operation, ceiling map[string]bool, store *security.Store, logger *slog.Logger, limits *Limits, middleware ...mcp.Middleware) (*Managed, error) {
 	rules := make(map[string]access, len(ops))
-	ops = addManagedChanges(deviceCatalog(ops), store, policy, ceiling, limits)
+	m := &Managed{limits: limits, middleware: middleware, module: module, version: version, inventory: inventory, policyPath: policy, ceiling: maps.Clone(ceiling), store: store, logger: logger}
+	extra, err := m.collectionOperations(ops)
+	if err != nil {
+		return nil, err
+	}
+	ops = append(addManagedChanges(deviceCatalog(ops), store, policy, ceiling, limits), extra...)
 	for i, op := range ops {
 		ops[i].InputSchema = managedInputSchema(op.InputSchema)
 		permission, scope := op.ManagedAccess()
@@ -80,7 +87,8 @@ func NewManaged(module, version, inventory, policy string, ops []operator.Operat
 	if err != nil {
 		return nil, fmt.Errorf("managed catalog: %w", err)
 	}
-	return &Managed{limits: limits, middleware: middleware, module: module, version: version, inventory: inventory, registry: r, access: rules, ceiling: maps.Clone(ceiling), store: store, logger: logger}, nil
+	m.registry, m.access = r, rules
+	return m, nil
 }
 
 // SupportsChanges reports whether the linked provider has a reviewed execution path.

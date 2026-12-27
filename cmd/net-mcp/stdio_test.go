@@ -312,7 +312,16 @@ func dialCatalog(t *testing.T, grants, catalog string) (context.Context, *mcp.Cl
 }
 
 func TestStdioWatchGrant(t *testing.T) {
-	ctx, session, _ := dialFixture(t, "collect")
+	ctx, session, home := dialFixture(t, "collect")
+	dir := filepath.Join(home, "conf", "environments")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{"no-devices.yml": "inventory: devices.yml\n", "devices.yml": "devices:\n- {id: ac-test, mgmt: 127.0.0.1, platform: h3c_wireless}\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	invoke := func(name string, args map[string]any) map[string]any {
 		t.Helper()
 		r, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
@@ -329,7 +338,7 @@ func TestStdioWatchGrant(t *testing.T) {
 		name string
 		args map[string]any
 	}{
-		{"wireless_watch", map[string]any{"environment": "no-devices", "interval": "30s", "rounds": 1}},
+		{"wireless_watch", map[string]any{"environment": "no-devices", "select": []string{"id=ac-test"}, "interval": "30s", "rounds": 1}},
 	} {
 		ticket := invoke(tc.name, tc.args)
 		id, ok := ticket["id"].(string)
@@ -373,7 +382,13 @@ func checkToolContract(t *testing.T, item *mcp.Tool) {
 }
 
 func TestStdioCollectInventoryBoundary(t *testing.T) {
-	ctx, s, home := dialFixture(t, "collect")
+	for _, catalog := range []string{"full", "compact"} {
+		t.Run(catalog, func(t *testing.T) { checkStdioInventoryBoundary(t, catalog) })
+	}
+}
+func checkStdioInventoryBoundary(t *testing.T, catalog string) {
+	t.Helper()
+	ctx, s, home := dialCatalog(t, "collect", catalog)
 	conf := filepath.Join(home, "conf")
 	if err := os.MkdirAll(conf, 0700); err != nil {
 		t.Fatal(err)
@@ -388,27 +403,35 @@ func TestStdioCollectInventoryBoundary(t *testing.T) {
 	}
 	call := func(args map[string]any) *mcp.CallToolResult {
 		t.Helper()
-		r, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "fabric_collect", Arguments: args})
+		name := "fabric_collect"
+		if catalog == "compact" {
+			name = "netops_operation_run"
+			args = map[string]any{"operation": "fabric.collect", "arguments": args}
+		}
+		r, err := s.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return r
 	}
-	for _, sel := range []string{"id=leaf-a", "192.0.2.253"} {
-		r := call(map[string]any{"environment": "lab", "dry-run": true, "select": []string{sel}})
-		doc := r.StructuredContent.(map[string]any)
-		payload, ok := doc["result"].(map[string]any)
-		if r.IsError || !ok || doc["status"] != "ok" {
-			t.Fatalf("preview for %s: %v", sel, doc)
+	for _, input := range []map[string]any{
+		{"all": true}, {}, {"select": []string{"192.0.2.253"}}, {"select": []string{"id=leaf-a", "id=leaf-b"}}, {"select": []string{"ip=0.0.0.0/0"}},
+	} {
+		input["environment"] = "lab"
+		input["dry-run"] = true
+		if r := call(input); !r.IsError {
+			t.Fatalf("admitted missing or fleet targets for %v: %v", input, r.StructuredContent)
 		}
-		targets := payload["targets"].([]any)
-		if sel == "id=leaf-a" {
-			if len(targets) != 1 || targets[0].(map[string]any)["id"] != "leaf-a" {
-				t.Fatalf("selected wrong inventory members: %v", targets)
-			}
-		} else if len(targets) != 0 {
-			t.Fatalf("accepted host outside inventory: %v", targets)
-		}
+	}
+	r := call(map[string]any{"environment": "lab", "dry-run": true, "select": []string{"id=leaf-a"}})
+	doc := r.StructuredContent.(map[string]any)
+	payload, ok := doc["result"].(map[string]any)
+	if r.IsError || !ok || doc["status"] != "ok" {
+		t.Fatalf("scoped dry run: %v", doc)
+	}
+	targets := payload["targets"].([]any)
+	if len(targets) != 1 || targets[0].(map[string]any)["id"] != "leaf-a" {
+		t.Fatalf("selected wrong inventory members: %v", targets)
 	}
 	for _, key := range []string{"hosts", "args", "script", "password"} {
 		r := call(map[string]any{"environment": "lab", "dry-run": true, key: "private-fixture"})

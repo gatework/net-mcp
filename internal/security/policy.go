@@ -21,9 +21,10 @@ type Limits struct {
 }
 
 type grant struct {
-	Limits   `yaml:",inline"`
-	Role     string `yaml:"role"`
-	selector device.Selector
+	Limits            `yaml:",inline"`
+	Role              string   `yaml:"role"`
+	CollectDimensions []string `yaml:"collect_dimensions"`
+	selector          device.Selector
 }
 
 // Policy is an immutable, validated generation of deployment authorization rules.
@@ -45,7 +46,7 @@ type policyRules struct {
 var (
 	identifier  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,127}$`)
 	modules     = [...]string{"netops", "fabric", "wireless", "swtele", "baseline", "firemon", "bam", "netdisco", "zabbix", "assurance"}
-	permissions = [...]string{"read", "online_read", "sensitive_read", "collect", "plan", "verify", "operator_cli", "deploy", "rollback", "save", "watch", "cancel", "discover",
+	permissions = [...]string{"read", "online_read", "sensitive_read", "collect", "collect_bulk", "plan", "verify", "operator_cli", "deploy", "rollback", "save", "watch", "cancel", "discover",
 		"netdisco_queue_read", "netdisco_user_read", "netdisco_collect", "netdisco_import",
 		"netdisco_field_write", "netdisco_queue_delete", "netdisco_token_issue", "netdisco_token_revoke"}
 	// ErrDenied reports invalid credentials, insufficient authority or a failed confirmation.
@@ -92,6 +93,9 @@ func NetdiscoPermission(permission string) bool {
 
 func (gr grant) permits(module, permission string) bool {
 	// Newly added discovery authority never follows an existing wildcard admin grant.
+	if permission == "collect_bulk" && !slices.Contains(gr.Permissions, permission) {
+		return false
+	}
 	if (permission == "discover" || explicitNetdisco(permission)) && (module != "netdisco" || !slices.Contains(gr.Permissions, permission)) {
 		return false
 	}
@@ -108,22 +112,83 @@ func (p *Policy) Has(t Token, module, permission string) bool {
 
 // Permits checks every concrete device. Empty targets require unrestricted module scope.
 func (p *Policy) Permits(t Token, module, permission string, targets []device.Device) bool {
+	return p.permits(t, module, permission, targets, nil)
+}
+
+// PermitsCollection binds the allowed capabilities to the same grant as the
+// device. An omitted dimension list requests all capabilities.
+func (p *Policy) PermitsCollection(t Token, module string, targets []device.Device, dims []string) bool {
+	// Check implicit reads against the same per-device grant as the request.
+	// Keep the nil request unrestricted only for a full-capability grant.
+	if len(dims) > 0 {
+		if dep := requiredDimension(module, dims); dep != "" && !slices.Contains(dims, dep) {
+			dims = append(slices.Clone(dims), dep)
+		}
+	}
+	return p.permits(t, module, "collect", targets, dims)
+}
+
+func requiredDimension(module string, dims []string) string {
+	switch module {
+	case "fabric":
+		return "configuration"
+	case "swtele":
+		for _, d := range dims {
+			switch d {
+			case "rates", "counters", "flap", "optics":
+				return "interfaces"
+			}
+		}
+	}
+	return ""
+}
+
+func (gr grant) allowsDimensions(permission string, dims []string) bool {
+	if permission != "collect" || gr.CollectDimensions == nil {
+		return true
+	}
+	return len(dims) > 0 && !slices.ContainsFunc(dims, func(dim string) bool { return !slices.Contains(gr.CollectDimensions, dim) })
+}
+
+func (p *Policy) permits(t Token, module, permission string, targets []device.Device, dims []string) bool {
 	if !p.Has(t, module, permission) {
 		return false
 	}
 	if len(targets) == 0 {
-		return len(t.Limits.Scope) == 0 && slices.ContainsFunc(p.rules.Actors[t.Actor], func(g grant) bool { return g.permits(module, permission) && len(g.Scope) == 0 })
+		return len(t.Limits.Scope) == 0 && slices.ContainsFunc(p.rules.Actors[t.Actor], func(g grant) bool {
+			return g.permits(module, permission) && g.allowsDimensions(permission, dims) && len(g.Scope) == 0
+		})
 	}
 	limit, err := device.ParseSelection(t.Limits.Scope, nil)
 	if err != nil {
 		return false
 	}
 	for _, d := range targets {
-		if d.ID == "" || !limit.Match(d) || !slices.ContainsFunc(p.rules.Actors[t.Actor], func(g grant) bool { return g.permits(module, permission) && g.selector.Match(d) }) {
+		if d.ID == "" || !limit.Match(d) || !slices.ContainsFunc(p.rules.Actors[t.Actor], func(g grant) bool {
+			return g.permits(module, permission) && g.allowsDimensions(permission, dims) && g.selector.Match(d)
+		}) {
 			return false
 		}
 	}
 	return true
+}
+
+func (gr grant) validate() error {
+	if (gr.Role != "admin" && gr.Role != "viewer") || len(gr.Modules) == 0 {
+		return errors.New("security: grant requires a role and explicit modules")
+	}
+	if err := gr.Limits.validate(); err != nil {
+		return err
+	}
+	if gr.CollectDimensions != nil {
+		if len(gr.CollectDimensions) == 0 || !slices.Equal(gr.Permissions, []string{"collect"}) || slices.ContainsFunc(gr.CollectDimensions, func(dim string) bool { return !identifier.MatchString(dim) }) {
+			return errors.New("security: collect_dimensions requires a dedicated collect grant with explicit dimensions")
+		}
+	}
+	if gr.Role == "viewer" && slices.ContainsFunc(gr.Permissions, func(p string) bool { return !viewerPermission(p) }) {
+		return errors.New("security: viewer grants accept only read and online_read")
+	}
+	return nil
 }
 
 func (p *Policy) validate() error {
@@ -136,14 +201,8 @@ func (p *Policy) validate() error {
 		}
 		for i := range grants {
 			g := &grants[i]
-			if (g.Role != "admin" && g.Role != "viewer") || len(g.Modules) == 0 {
-				return errors.New("security: grant requires a role and explicit modules")
-			}
 			if err := g.validate(); err != nil {
 				return err
-			}
-			if g.Role == "viewer" && slices.ContainsFunc(g.Permissions, func(p string) bool { return !viewerPermission(p) }) {
-				return errors.New("security: viewer grants accept only read and online_read")
 			}
 			g.selector, _ = device.ParseSelector(g.Scope...)
 			a := p.access[actor]
@@ -165,7 +224,7 @@ func (p *Policy) validate() error {
 }
 
 func (p *Policy) admitted(t Token, module, permission string) bool {
-	if explicitNetdisco(permission) && !slices.Contains(t.Limits.Permissions, permission) {
+	if (explicitNetdisco(permission) || permission == "collect_bulk") && !slices.Contains(t.Limits.Permissions, permission) {
 		return false
 	}
 	return !t.Revoked && t.ExpiresAt.After(time.Now()) && t.Environment == p.rules.Environment && slices.Contains(permissions[:], permission) &&

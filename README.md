@@ -6,7 +6,7 @@
 
 构建需要 Go 1.27 或更高版本。正式制品使用 Go 1.27.x，仅提供 macOS arm64 和 Linux amd64。可选的 [Netdisco 适配器](docs/netdisco.md) 使用 Go SDK（[版本边界和迁移示例](docs/migration.md)） 提供 71 项上游读取、全部默认报表，以及单设备采集、导入、字段更新、条件删除和服务账号令牌审批。在环境的 `config/net-mcp.yml` 中配置 `netdisco: ../secrets/providers/netdisco.yml` 即可启用 `/mcp/netdisco` 和统一入口中的授权操作。个人 stdio 使用隔离的只读目录。
 
-可用 `resources/list` 发现当前权限可调用的能力目录。参见[按批次查询、离线重建与显式刷新](docs/atomic-evidence.md)。
+可用 `resources/list` 发现当前权限可调用的能力目录。参见[按批次查询、离线重建、显式刷新与受控任务](docs/atomic-evidence.md)。
 
 [跨仓工程审查](docs/runtime-review.md) 记录三个模块的职责、风险、回归点和复验流程。
 
@@ -169,7 +169,7 @@ net-mcp audit export --change CHANGE_ID
 
 Wireless 提供证据、终端与认证、AP 与漫游、巡检与采样、处置与复核五组中文提示词。HTTP 的 `wireless_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；需要多轮时指定正整数 `rounds`，自定义 `interval` 至少为 30 秒。取消请求会停止采样。
 
-SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、清单维护五组中文提示词。默认固定批次读取，只有显式授予 `collect` 并提供非空 `select` 才能调用 `swtele_refresh`。最多补采 50 台，多设备清单禁止全选。返回的 `collection_id` 用于查询成员和模型。整网采集、长期巡检及历史建账由运维人员使用 CLI 执行。需要更新 Netdisco 来源时，`swtele_inventory_sync` 返回人工同步命令。
+SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、清单维护五组中文提示词。默认固定批次读取，只有显式授予 `collect` 并提供非空 `select` 才能调用 `swtele_refresh`。最多补采 50 台，多设备清单禁止全选。返回的 `collection_id` 用于查询成员和模型。常规整网采集、长期巡检及历史建账由运维人员使用 CLI 执行。管理员也可以只为 HTTP 单独启用带预览和摘要校验的 `collect_bulk` 任务。需要更新 Netdisco 来源时，`swtele_inventory_sync` 返回人工同步命令。
 
 Baseline 的五组中文提示词覆盖证据选择、日常巡检、偏离定位、策略试算和整改复验。正式巡检使用环境策略，候选策略 YAML 通过 `baseline_check_trial` 离线试算。生成整改计划需要 `plan`，`baseline_change_apply` 返回附确认摘要的人工 CLI 命令。
 

@@ -28,6 +28,7 @@ common = runpy.run_path(str(ROOT / "scripts/verify-firemon.py"))
 MCP, server, require = (common[k] for k in ("MCP", "server", "require"))
 FILES = ("clients", "dot1x", "mac", "aps", "bss", "conflicts", "blocked", "config")
 AC1, AC2 = "198.51.100.1", "198.51.100.2"
+SCOPE = {"select": ["id=ac1"]}
 MAC = "0200-5e10-0001"
 IP = "192.0.2.10"
 STAMP = "2026-11-13T07:47:00Z"
@@ -345,7 +346,7 @@ def watch_cancel(client, directory):
     conn = http.client.HTTPConnection(url.hostname, url.port, timeout=10)
     reads = commands(directory).count("display wlan client verbose")
     client.request += 1
-    params = {"name": "wireless_watch", "arguments": {"interval": "30s", "rounds": 3},
+    params = {"name": "wireless_watch", "arguments": {**SCOPE, "interval": "30s", "rounds": 3},
               "_meta": {"progressToken": "first-observation"}}
     body = json.dumps({"jsonrpc": "2.0", "id": client.request, "method": "tools/call", "params": params})
     try:
@@ -403,7 +404,7 @@ def stdio_smoke(binary, directory, env):
             rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                "clientInfo": {"name": "wireless-stdio-acceptance", "version": "1"}})
             rpc("notifications/initialized", {}, notify=True)
-            ticket = tool("wireless_watch", {"environment": "lab", "rounds": 1})
+            ticket = tool("wireless_watch", {**SCOPE, "environment": "lab", "rounds": 1})
             watch = ticket["result"]
             require(watch["id"] and watch["state"] == "running", "stdio did not return a background job")
             end = time.monotonic() + 12
@@ -432,12 +433,24 @@ def verify_live(net_mcp, binary, fixture, directory, source):
     snapshot = pinned(binary, directory, "captures")
     with controller(fixture, directory) as (device, env), service(net_mcp, directory, env) as (url, token):
         client = MCP(url, token)
-        preview = call(client, "collect_preview")
-        require(preview["status"] == "ok" and not commands(directory), "preview contacted the controller")
-        actual = call(client, "collect", {"export": True})
+        for args in ({}, {**SCOPE, "all": True}):
+            refused = call(client, "collect", args)
+            require(refused["result"] is None and refused["issues"] and not commands(directory),
+                    "missing or ambiguous scope reached the controller")
+        for args in ({}, {"exclude": ["id=ac2"]}, {"select": ["site=hq"]}):
+            refused = call(client, "summary_live", args)
+            require(refused["result"] is None and refused["issues"] and not commands(directory),
+                    "implicit or fleet-wide online reads reached the controller")
+        preview = call(client, "collect_preview", SCOPE)
+        require(preview["status"] == "ok" and preview["result_version"] == 3 and not commands(directory),
+                "preview contacted the controller or returned an outdated plan")
+        actual = call(client, "collect", {**SCOPE, "export": True})
         report = actual["result"]
-        require(report["summary"]["counts"]["succeeded"] == 1 and len(report["dimensions"]["ac1"]) == 8,
-                "one or more wireless dimensions failed")
+        require(actual["result_version"] == 3 and report["collection_id"] and report["publication"] == "published"
+                and report["plan"] == preview["result"]["plan"] and report["summary"]["counts"]["succeeded"] == 1
+                and set(report["dimensions"]["ac1"]) == set(report["plan"]["requested_dimensions"])
+                and len(report["dimensions"]["ac1"]) == 8,
+                "collection diverged from the planned eight-dimensional scope or lost its publication")
         capture_ref = report["path"]
         require(actual["artifacts"] and all(ref.startswith(capture_ref + "/") and
                 (artifact_dir(directory) / ref).is_file() for ref in actual["artifacts"]) and
@@ -447,7 +460,7 @@ def verify_live(net_mcp, binary, fixture, directory, source):
         require(preview["dry_run"] and not imported["dry_run"] and imported["devices"] == 1
                 and preview["snapshot"] == imported["snapshot"], "published capture cannot be replayed")
         cached_reads = commands(directory)
-        reused = call(client, "collect", {"dimension": ["clients"], "max-age": "10m"})
+        reused = call(client, "collect", {**SCOPE, "dimension": ["clients"], "max-age": "10m"})
         require(reused["status"] == "ok" and cached_reads == commands(directory), "fresh evidence was recollected")
         row = replay_checks.verify_replay(client, "wireless", "ac1", "clients", lambda: commands(directory),
                                           "display wlan client verbose")
@@ -464,31 +477,37 @@ def verify_live(net_mcp, binary, fixture, directory, source):
 
         stdio_smoke(net_mcp, directory, env)
         for name, _, target, options in read_cases():
-            args = {**options, **({"target": target} if target else {})}
+            args = {**SCOPE, **options, **({"target": target} if target else {})}
             doc = call(client, name + "_live", args)
             require(doc.get("result") is not None and doc["status"] in ("ok", "partial", "findings"),
                     f"{name}_live: {str(doc)[:400]}")
-        station = call(client, "client_live", {"target": MAC})
+        station = call(client, "client_live", {**SCOPE, "target": MAC})
         private_projection(station)
         client_row = station["result"][0]["view"]["client"]
         require(client_row["mac"] == "02:00:5e:10:00:01" and client_row["ipv4"] == IP,
                 "targeted live observation lost the station's MAC or IPv4 address")
-        refreshed = call(client, "cache_refresh", {"all": True})
-        health = call(client, "health_collect")
+        before = commands(directory)
+        refreshed = call(client, "cache_refresh", {**SCOPE, "dimension": ["clients"]})
+        require(refreshed["result"]["collection_id"] and
+                commands(directory)[len(before):].count("display wlan client verbose") == 1 and
+                set(refreshed["result"]["dimensions"]) == {"ac1"} and
+                list(refreshed["result"]["dimensions"]["ac1"]) == ["clients"],
+                "scoped cache refresh lost its receipt or collected unrequested dimensions")
+        health = call(client, "health_collect", SCOPE)
         require(refreshed.get("result") is not None and health["result"].get("collection_id"), "missing collection ID")
         if client.stdio:
             stdio_client.watch(client, "wireless")
             require(call(client, "status")["result"].get("last_runs"), "watch history was not committed")
         else:
-            watch = call(client, "watch")
+            watch = call(client, "watch", SCOPE)
             require(watch["result"]["rounds"] == 1 and watch["result"]["failed"] == 0, "default HTTP watch must finish")
             require(call(client, "status")["result"].get("last_runs"), "watch history was not committed")
-            refused = call(client, "watch", {"rounds": 0})
+            refused = call(client, "watch", {**SCOPE, "rounds": 0})
             require(refused["result"] is None and any(i["code"] == "invalid_arguments" for i in refused["issues"]),
                     "unbounded HTTP watch accepted")
 
             start_rounds = commands(directory).count("display wlan client verbose")
-            twice = call(client, "watch", {"interval": "30s", "rounds": 2})
+            twice = call(client, "watch", {**SCOPE, "interval": "30s", "rounds": 2})
             require(twice["result"]["rounds"] == 2 and twice["result"]["failed"] == 0 and
                     commands(directory).count("display wlan client verbose") == start_rounds + 2,
                     "30-second watch did not complete exactly two samples")
@@ -496,16 +515,16 @@ def verify_live(net_mcp, binary, fixture, directory, source):
             expected_reads = watch_cancel(client, directory)
             cancel_time = time.monotonic()
         start = len(commands(directory))
-        missing = call(client, "change_plan", {"action": "kick", "snapshot": snapshot, "target": "0200-5e10-00ff"})
+        missing = call(client, "change_plan", {**SCOPE, "action": "kick", "snapshot": snapshot, "target": "0200-5e10-00ff"})
         require(missing["status"] == "failed" and "plan_id" not in missing["result"] and
                 missing["result"]["issues"][0]["code"] == "no_online_association" and
                 missing["result"]["issues"][0]["next"] == "review_association",
                 "an offline station must produce an actionable issue without a plan")
-        invalid = call(client, "change_plan", {"action": "kick", "save": True, "snapshot": snapshot, "target": MAC})
+        invalid = call(client, "change_plan", {**SCOPE, "action": "kick", "save": True, "snapshot": snapshot, "target": MAC})
         require(invalid["result"] is None and invalid["issues"][0]["code"] == "invalid_arguments",
                 "a kick-only plan accepted a save request")
 
-        requested = {"action": "block", "save": True, "snapshot": snapshot, "target": MAC}
+        requested = {**SCOPE, "action": "block", "save": True, "snapshot": snapshot, "target": MAC}
         proposed = call(client, "change_plan", requested)
         private_projection(proposed)
         plan = proposed["result"]

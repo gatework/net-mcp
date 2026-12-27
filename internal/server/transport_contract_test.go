@@ -101,7 +101,7 @@ func TestManagedValidationPrecedesAdmissionAndAuditsSafeStatus(t *testing.T) {
 		return map[string]any{"schema": "wireless.refresh.v1", "status": "PRIVATE_STATUS", "result": nil, "issues": []any{}, "next_actions": []any{}, "evidence": []any{}}, nil
 	}
 	ops := operator.DeclareAccess([]operator.Operation{op}, []operator.AccessGroup{{Effect: "collect", Permission: "collect", Scope: "environment", Names: "refresh"}})
-	m, err := NewManaged("wireless", "test", "", path, ops, map[string]bool{"collect": true}, store, logger, limits)
+	m, err := NewManaged("wireless", "test", refreshInventory(t), path, ops, map[string]bool{"collect": true}, store, logger, limits)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestManagedValidationPrecedesAdmissionAndAuditsSafeStatus(t *testing.T) {
 	if calls != 0 || limits.unknown != before || strings.Contains(logs.String(), `"started"`) {
 		t.Fatalf("invalid requests consumed admission: %s", logs.String())
 	}
-	if got := call(`{"select":["PRIVATE"]}`); !strings.Contains(got, "invalid_result") || strings.Contains(got, "PRIVATE") || calls != 1 {
+	if got := call(`{"select":["id=PRIVATE"]}`); !strings.Contains(got, "invalid_result") || strings.Contains(got, "PRIVATE") || calls != 1 {
 		t.Fatal(got)
 	}
 	events, err := store.Events(ctx, security.Filter{})

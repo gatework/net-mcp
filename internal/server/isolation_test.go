@@ -69,6 +69,8 @@ func TestOperationIsolation(t *testing.T) {
 			logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			var calls, cleaned atomic.Int32
 			op := sampleOperation("wireless.refresh", "collect")
+			op.InputSchema["properties"] = map[string]any{"select": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}
+			op.InputSchema["required"] = []string{"select"}
 			success := op.Invoke
 			op.Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
 				defer cleaned.Add(1)
@@ -102,7 +104,7 @@ func TestOperationIsolation(t *testing.T) {
 			defer cancel()
 			want := []string{"operation_failed", "operation_failed", "interrupted", "ok"}
 			for i, code := range want {
-				r, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "wireless_refresh", Arguments: map[string]any{}})
+				r, err := client.CallTool(ctx, &mcp.CallToolParams{Name: "wireless_refresh", Arguments: map[string]any{"select": []string{"id=ac"}}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -136,6 +138,15 @@ func TestOperationIsolation(t *testing.T) {
 	}
 }
 
+func refreshInventory(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "inventory.yml")
+	if err := os.WriteFile(path, []byte("devices:\n- {id: ac, name: ac-controller, mgmt: 192.0.2.31, platform: h3c_wireless}\n- {id: PRIVATE, mgmt: 192.0.2.32, platform: h3c_wireless}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func managedIsolationClient(t *testing.T, ops []operator.Operation, logger *slog.Logger) (*mcp.ClientSession, *security.Store) {
 	t.Helper()
 	dir := t.TempDir()
@@ -156,7 +167,7 @@ func managedIsolationClient(t *testing.T, ops []operator.Operation, logger *slog
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := NewManaged("wireless", "test", "", path, ops, map[string]bool{"collect": true}, store, logger, NewLimits())
+	m, err := NewManaged("wireless", "test", refreshInventory(t), path, ops, map[string]bool{"collect": true}, store, logger, NewLimits())
 	if err != nil {
 		t.Fatal(err)
 	}

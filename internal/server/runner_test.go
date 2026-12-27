@@ -33,9 +33,9 @@ func TestRunnerOutcomesAcrossTransports(t *testing.T) {
 				return term.ExitStatus(status)
 			}
 			client := runnerClient(t, transport, run)
-			name, args := "wireless_refresh", map[string]any{}
+			name, args := "wireless_refresh", map[string]any{"select": []string{"id=ac"}}
 			if transport == "compact" {
-				name, args = runTool, map[string]any{"operation": "wireless.refresh", "arguments": map[string]any{}}
+				name, args = runTool, map[string]any{"operation": "wireless.refresh", "arguments": args}
 			}
 			for _, status := range statuses {
 				reply, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
@@ -68,14 +68,16 @@ func runnerDocument(status string) map[string]any {
 		"issues":       []any{map[string]any{"code": "fixture"}},
 		"evidence":     []any{map[string]any{"source": "stored"}},
 		"pagination":   map[string]any{"next_offset": 24},
-		"next_actions": []any{map[string]any{"operation": "wireless.refresh", "arguments": map[string]any{}}},
+		"next_actions": []any{map[string]any{"operation": "wireless.refresh", "arguments": map[string]any{"select": []string{"ip=192.0.2.31"}}}},
 	})
 }
 
 func runnerClient(t *testing.T, transport string, run operator.Runner) *mcp.ClientSession {
 	t.Helper()
 	root := &cobra.Command{Use: "wireless"}
-	root.AddCommand(&cobra.Command{Use: "refresh", Run: func(*cobra.Command, []string) {}})
+	refresh := &cobra.Command{Use: "refresh", Run: func(*cobra.Command, []string) {}}
+	refresh.Flags().StringArray("select", nil, "fixture selection")
+	root.AddCommand(refresh)
 	ops := operator.Catalog(root, run, []operator.Route{{Path: "refresh", Effect: "collect"}})
 	ops = operator.DeclareAccess(ops, []operator.AccessGroup{{Effect: "collect", Permission: "collect", Scope: "environment", Names: "refresh"}})
 	if transport == "managed" {

@@ -232,25 +232,56 @@ def partial_resources(directory, cli, fixture):
     print("SSH: incomplete CPU evidence retained memory, left health unknown and exited 1.", flush=True)
 
 
+def verify_selected_resources(client, cli, env, trace):
+    """A joint CPU/memory command must neither refresh ARP nor expand the target scope."""
+    target = "id=" + DEVICES[0]
+    dims = ["cpu", "memory"]
+    before = trace_commands(trace)
+    doc = client.call("swtele_refresh", {"select": [target], "dimension": dims})
+    fresh = doc["result"]
+    require(doc["status"] == "ok" and fresh["collection_id"] and fresh["ledger_batch"]
+            and fresh["dimensions"] == dims, f"selected refresh: {doc['status']} {doc.get('issues')}")
+    after = trace_commands(trace)
+    require(after.count("show system resources") == before.count("show system resources") + 1
+            and after.count("show ip arp vrf all") == before.count("show ip arp vrf all"),
+            "scoped refresh ran unrelated commands or duplicated a shared probe")
+    cached = native(cli, env, "collect", target, "--dimension", "cpu", "--max-age", "5m", codes=(0,))
+    require(cached["projection_status"] == "reused" and cached["ledger_batch"] == fresh["ledger_batch"]
+            and trace_commands(trace) == after, "fresh selection contacted the switch or published a duplicate")
+    watched = native(cli, env, "watch", target, "--dimension", "cpu", "--once", codes=(0,))
+    require(watched["projection_status"] == "complete" and watched["ledger_batch"] != fresh["ledger_batch"]
+            and watched["collection_id"] != fresh["collection_id"]
+            and trace_commands(trace).count("show system resources") == after.count("show system resources") + 1,
+            "watch did not publish exactly one sample")
+
+
 def online(directory, cli, binary, fixture):
     env = setup(directory, ("127.0.0.1",))
     capture = captures(directory, "after", ("127.0.0.1",), datetime.datetime.now(datetime.timezone.utc).isoformat())
     with switch(directory, fixture, capture / "127.0.0.1", env) as trace:
         with mcp_service(binary, directory, env, "collect") as (client, _):
-            preview = client.call("swtele_collect_preview", {})["result"]
-            require(preview["devices"][0]["device"]["mgmt"] == "127.0.0.1" and not trace_commands(trace),
+            preview = client.call("swtele_collect_preview", {
+                "select": ["id=" + DEVICES[0]], "dimension": ["cpu", "memory"],
+            })["result"]
+            target, = preview["devices"]
+            require(target["device"]["mgmt"] == "127.0.0.1" and set(target["pending"]) == {"cpu", "memory"}
+                    and target["commands"] == ["show system resources"] and not trace_commands(trace),
                     f"collect preview contacted the switch or selected the wrong scope: {preview}")
             schema = client.tool_schemas()["swtele_refresh"]
             require("select" in schema["required"] and "max-age" not in schema["properties"],
                     "supplemental collection needs a selector and must not reuse prior evidence")
             # Seed an existing collection as an operator, then prove that the
             # sole MCP collection route reads the fixture once and publishes a new ID.
-            row = native(cli, env, "collect", "id=LAB-EDGE", "--native-only")["collect"]
-            require(row["collected"] == 1 and row["receipts"][0]["stored"] and row["collection_id"],
+            receipt = native(cli, env, "collect", "id=LAB-EDGE", "--native-only")
+            row = receipt["collect"]
+            require(row["collected"] == 1 and row["receipts"][0]["stored"] and row["collection_id"]
+                    and receipt["ledger_batch"] == receipt["import"]["manifest"]["batch"]
+                    and receipt["projection_status"] == "complete" and receipt["collection_id"] == row["collection_id"],
                     "missing local CLI collection receipt")
             arp = replay_checks.verify_replay(client, "swtele", DEVICES[0], "arp", lambda: trace_commands(trace),
                                               "show ip arp vrf all")
             require(arp["ip"] == IPS[0] and not arp["incomplete"], "unexpected ARP model")
+            verify_selected_resources(client, cli, env, trace)
             require(all(c.startswith(("show ", "terminal ")) or c in ("", "exit") for c in trace_commands(trace)),
                     "collection issued a write command")
     print("SSH: preview stayed offline, native collection and scoped refresh each read the loopback fixture. "
