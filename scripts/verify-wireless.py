@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import time
 
+import lab_layout
 import replay_checks
 import runtime_fixture
 import stdio_client
@@ -33,28 +34,25 @@ STAMP = "2026-11-13T07:47:00Z"
 
 
 def artifact_dir(directory):
-    return directory / "data/v2/environments/lab/artifacts"
+    return lab_layout.lab(directory) / "artifacts"
 
 
 def env_for(directory):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("WIRELESS_", "GATEWORK_", "NET_MCP_", "NC_"))}
-    env.update(GATEWORK_CONFIG_HOME=str(directory / "conf"), GATEWORK_DATA_HOME=str(directory / "data"),
+    env.update(GATEWORK_HOME=str(lab_layout.root(directory)),
                GATEWORK_ENVIRONMENT="lab")
     return env
 
 
 def setup(directory, source, live=False):
     directory.mkdir(parents=True, exist_ok=False)
-    conf = directory / "conf"
-    profiles = conf / "environments"
-    profiles.mkdir(parents=True)
-    (conf / "netops.yml").write_text("environment: lab\n")
-    (conf / "wireless.yml").write_text("environment: lab\n")
-    (profiles / "lab.yml").write_text("inventory: devices.yml\n")
+    conf = lab_layout.init(directory)
+    (conf / "wireless.yml").write_text("{}\n")
+    (conf / "environment.yml").write_text("inventory: devices.yml\n")
     hosts = ("127.0.0.1",) if live else (AC1, AC2)
     devices = [f"  - {{id: ac{i}, name: AC-{i}, platform: h3c_wireless, mgmt: {host}, site: {site}}}"
                for i, (host, site) in enumerate(zip(hosts, ("hq", "branch")), 1)]
-    (profiles / "devices.yml").write_text("devices:\n" + "\n".join(devices) + "\n")
+    (conf / "devices.yml").write_text("devices:\n" + "\n".join(devices) + "\n")
     art = artifact_dir(directory)
     rows, changed = [], []
     for name in FILES:
@@ -141,9 +139,9 @@ def controller(fixture, directory):
             address, key = proc.stdout.readline().strip().split(" ", 1)
             host, port = address.split(":")
             require(host == "127.0.0.1" and 0 < int(port) < 65536, "non-loopback controller")
-            profiles = directory / "conf/environments"
-            (profiles / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
-            (profiles / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
+            conf = lab_layout.config(directory)
+            (conf / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
+            (conf / "environment.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
                                               "login_timeout: 10s, command_timeout: 15s}\n")
             env = env_for(directory)
             env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture")
@@ -155,7 +153,7 @@ def controller(fixture, directory):
 
 def catalog(client, binary):
     def cli(path):
-        help_text = subprocess.check_output([binary, *path, "--help"], text=True).partition("操作选项：")[0]
+        help_text = lab_layout.cli_help(binary, *path).partition("操作选项：")[0]
         children = [v for v in re.findall(r"^  ([a-z][a-z0-9-]*) {2,}\S", help_text, re.M) if v not in ("completion", "help")]
         if not children:
             return {"_".join(path)}
@@ -178,10 +176,10 @@ def catalog(client, binary):
 
 
 def verify_settings_handoff(client, directory):
-    settings_file = directory / "conf/wireless.yml"
+    settings_file = lab_layout.config(directory) / "wireless.yml"
     previous = settings_file.read_bytes()
     candidate = "candidate settings.yml"
-    (artifact_dir(directory) / candidate).write_text("environment: lab\nparallel: 2\n")
+    (artifact_dir(directory) / candidate).write_text("parallel: 2\n")
     settings = {"file": candidate, "replace": True}
     check = call(client, "settings_import_preview", settings)
     require(check["status"] == "ok" and previous == settings_file.read_bytes(), "settings replace preview failed")
@@ -377,7 +375,7 @@ def watch_cancel(client, directory):
 
 
 def stdio_smoke(binary, directory, env):
-    env = {**env, "GATEWORK_DATA_HOME": str(directory / "personal-data")}
+    env = {**env, "GATEWORK_HOME": lab_layout.personal(directory)}
     with subprocess.Popen([binary, "--allow", "collect"], cwd=directory, env=env, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
         sequence = 0
@@ -689,7 +687,7 @@ def main():
             root = opts.lab.resolve()
             root.mkdir(parents=True, exist_ok=False)
         else:
-            root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="wireless-mcp-"))).resolve()
+            root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp", prefix="wireless-mcp-"))).resolve()
         fixture = opts.ssh_fixture
         if fixture:
             fixture = fixture.resolve(strict=True)
@@ -699,7 +697,7 @@ def main():
         directory = root / "offline"
         env = setup(directory, source)
         snapshot, partial = (pinned(binary, directory, kind) for kind in ("captures", "partial"))
-        (directory / "conf/wireless.yml").write_text(f"environment: lab\nsnapshot: {snapshot}\n")
+        (lab_layout.config(directory) / "wireless.yml").write_text(f"snapshot: {snapshot}\n")
         print(f"lab {root}, complete snapshot {snapshot}, partial snapshot {partial}", flush=True)
         if opts.reference_wireless:
             compare_reference(opts.reference_wireless.resolve(strict=True), binary, directory, snapshot)

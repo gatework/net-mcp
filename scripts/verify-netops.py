@@ -8,6 +8,8 @@ from pathlib import Path
 import runpy
 import subprocess
 
+import lab_layout
+
 ROOT = Path(__file__).resolve().parents[1]
 common = runpy.run_path(str(ROOT / "scripts/verify-firemon.py"))
 MCP, require = common["MCP"], common["require"]
@@ -23,7 +25,7 @@ def evidence(document):
 
 def native(cli, lab, tool):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GATEWORK_", "NETOPS_"))}
-    env.update(GATEWORK_CONFIG_HOME=str(lab / "conf"), GATEWORK_DATA_HOME=str(lab / "data"),
+    env.update(GATEWORK_HOME=str(lab_layout.root(lab)),
                GATEWORK_ENVIRONMENT="lab")
     args = ["locate", TARGET] if tool == "netops_locate" else ["check"]
     proc = subprocess.run([cli, *args, "--environment", "lab", "--json"], env=env, cwd=lab,
@@ -81,14 +83,14 @@ def registered_codex(url, token, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lab", type=Path, default=ROOT / "bin/swtele-delivery/offline",
-                        help="existing lab directory containing conf/ and data/")
+                        help="existing lab directory containing gatework/")
     parser.add_argument("--cli", type=Path, default=ROOT / "bin/netops", help="netops binary built with net-mcp")
     parser.add_argument("--port", type=int, default=18081, help="local lab listener")
     parser.add_argument("--token-env", default="NET_MCP_BEARER_TOKEN", help="read the lab bearer token from this environment variable")
     parser.add_argument("--skip-codex", action="store_true", help="only compare direct HTTP with CLI")
     args = parser.parse_args()
     lab = args.lab.resolve()
-    require((lab / "conf/netops.yml").is_file() and (lab / "data").is_dir(), f"Missing lab at {lab}")
+    require((lab_layout.root(lab) / "gatework.yml").is_file() and (lab_layout.lab(lab) / "data").is_dir(), f"Missing lab at {lab}")
     require(args.cli.is_file(), f"Missing CLI at {args.cli}. Run make build-local first.")
     token = os.environ.get(args.token_env, "").strip()
     require(token, f"Set {args.token_env} to a named lab token for netops and swtele")

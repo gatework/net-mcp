@@ -10,6 +10,8 @@ import runpy
 import tempfile
 from urllib.parse import urlsplit
 
+import lab_layout
+
 HERE = Path(__file__).resolve().parent
 managed = runpy.run_path(str(HERE / "verify-managed-change.py"))
 bam = runpy.run_path(str(HERE / "verify-bam.py"))
@@ -109,8 +111,8 @@ def exercise(directory, binary=None):
     cli = managed["build"](directory, "github.com/gatework/bam-cli/cmd/bam", "bam")
     with backend(directory) as (api, cert):
         env = bam["lab"](directory, api.server_port, cert)
-        conf = Path(env["GATEWORK_CONFIG_HOME"])
-        (conf / "environments/devices.yml").write_text("devices:\n  - {id: bam, mgmt: 127.0.0.1, platform: bam}\n  - {id: bdds, mgmt: 192.0.2.10, platform: bdds}\n")
+        conf = lab_layout.config(directory)
+        (conf / "devices.yml").write_text("devices:\n  - {id: bam, mgmt: 127.0.0.1, platform: bam}\n  - {id: bdds, mgmt: 192.0.2.10, platform: bdds}\n")
         creds = directory / "deploy.env"
         creds.write_text("BAM_BEARER_TOKEN=deploy-fixture\n")
         creds.chmod(0o600)

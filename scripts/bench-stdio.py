@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import time
 
+import lab_layout
+
 
 def sample(command, env, list_first):
     with tempfile.TemporaryFile() as log:
@@ -80,15 +82,14 @@ def main():
     args = p.parse_args()
     if args.runs < 1:
         p.error("--runs must be positive")
-    with tempfile.TemporaryDirectory(prefix="stdio-bench-") as directory:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="stdio-bench-") as directory:
         root = Path(directory)
         env = {"HOME": directory, "PATH": os.defpath, "GATEWORK_ENVIRONMENT": "lab",
-               "GATEWORK_CONFIG_HOME": str(root / "conf"), "GATEWORK_DATA_HOME": str(root / "data")}
-        profiles = root / "conf/environments"
-        profiles.mkdir(parents=True)
-        (profiles / "lab.yml").write_text("inventory: devices.yml\n")
+               "GATEWORK_HOME": str(lab_layout.root(root))}
+        profiles = lab_layout.init(root)
+        (profiles / "environment.yml").write_text("inventory: devices.yml\n")
         (profiles / "devices.yml").write_text("devices: [{id: LAB-EDGE, mgmt: 127.0.0.1}]\n")
-        subprocess.run([args.fixture.resolve(), "routing", root / "data"], check=True, env=env)
+        subprocess.run([args.fixture.resolve(), "routing", lab_layout.lab(root) / "data/environment.sqlite"], check=True, env=env)
         before = shutil.copy2(args.before, root / "before")
         after = shutil.copy2(args.after, root / "after")
         arms = {"before_full": [before], "after_compact": [after, "--catalog", "compact"]}

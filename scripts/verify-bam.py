@@ -14,6 +14,8 @@ import tempfile
 from threading import Thread
 from urllib.parse import unquote, urlsplit
 
+import lab_layout
+
 ROOT = Path(__file__).resolve().parents[1]
 common = runpy.run_path(str(ROOT / "scripts/verify-firemon.py"))
 MCP, server, require = (common[k] for k in ("MCP", "server", "require"))
@@ -25,6 +27,11 @@ ADDRESS = {"id": 42, "type": "IPv4Address", "address": IP, "name": "lab-terminal
 
 def page(*items):
     return {"count": len(items), "data": items}
+
+
+def zone(view):
+    return {"id": 100 + view, "name": f"view{view}.test", "type": "Zone",
+            "absoluteName": f"view{view}.test", "view": {"id": view}}
 
 
 class BamAPI(BaseHTTPRequestHandler):
@@ -46,7 +53,7 @@ class BamAPI(BaseHTTPRequestHandler):
         if path == "/api/v2/networks":
             # For the list query, one valid item followed by an out-of-scope item
             # makes the native CLI publish only the first row as partial evidence.
-            body = page(NETWORK) if IP in query or EMPTY_IP in query else page(
+            body = page(NETWORK) if IP in query or EMPTY_IP in query or NETWORK["range"] in query else page(
                 NETWORK, {**NETWORK, "id": 61, "configuration": {"id": 2}})
         elif path == "/api/v2/addresses" and (IP in query or EMPTY_IP in query):
             body = page(ADDRESS) if IP in query else page()
@@ -57,8 +64,9 @@ class BamAPI(BaseHTTPRequestHandler):
             if view == self.server.fail_view:
                 self.send_error(503)
                 return
-            body = page({"id": 100 + view, "name": f"view{view}.test", "type": "Zone",
-                         "absoluteName": f"view{view}.test", "view": {"id": view}})
+            body = page(zone(view))
+        elif path == "/api/v2/zones" and "view.id:eq(10)" in query and "view10.test" in query:
+            body = page(zone(10))
         else:
             self.send_error(404)
             return
@@ -99,19 +107,19 @@ def bam_api(directory):
 
 
 def lab(directory, port, cert):
-    conf = directory / "conf"
-    profiles = conf / "environments"
-    tool = profiles / "lab"
-    tool.mkdir(parents=True)
-    (profiles / "lab.yml").write_text("inventory: devices.yml\n")
-    (profiles / "devices.yml").write_text("devices: []\n")
-    (tool / "ca.pem").write_bytes(cert.read_bytes())
-    (tool / "bam.yml").write_text(
-        f"environment: lab\nbam: {{url: https://127.0.0.1:{port}, configuration_id: 1, ca_file: ca.pem}}\n"
+    conf = lab_layout.init(directory)
+    (conf / "environment.yml").write_text("inventory: devices.yml\n")
+    (conf / "devices.yml").write_text("devices: []\n")
+    other = lab_layout.root(directory) / "environments/other/config"
+    other.mkdir(parents=True, mode=0o700)
+    (other / "environment.yml").write_text("inventory: devices.yml\n")
+    (other / "devices.yml").write_text("devices: []\n")
+    (conf / "ca.pem").write_bytes(cert.read_bytes())
+    (conf / "bam.yml").write_text(
+        f"bam: {{url: https://127.0.0.1:{port}, configuration_id: 1, ca_file: ca.pem}}\n"
         "dns: {default_view: 10}\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GATEWORK_", "NET_MCP_", "BAM_"))}
-    env.update(HOME=str(directory), GATEWORK_ENVIRONMENT="lab", GATEWORK_DATA_HOME=str(directory / "data"),
-               GATEWORK_CONFIG_HOME=str(conf), BAM_BEARER_TOKEN="fixture-token")
+    env.update(HOME=str(directory), GATEWORK_ENVIRONMENT="lab", GATEWORK_HOME=str(lab_layout.root(directory)), BAM_BEARER_TOKEN="fixture-token")
     return env
 
 
@@ -174,6 +182,36 @@ def handoff(client, name, arguments):
     return argv
 
 
+def check_empty_store(client, api, operations):
+    # A missing registration is a valid outcome. Verify the advertised refresh
+    # route and its original scope, without elevating a read into a collection.
+    fields = {"network": NETWORK["range"], "ip": IP, "id": "1", "domain": "view10.test",
+              "zone": "view10.test", "target": "view10.test", "task": "4", "mac": ADDRESS["macAddress"]["address"]}
+    before = len(api.calls)
+    for op in operations:
+        name = op["id"]
+        if op["effect"] != "collect" or name == "bam.ip.refresh":
+            continue
+        require(name.endswith(".refresh"), f"unexpected collection route {name}")
+        read = name.removesuffix(".refresh")
+        args = {key: fields[key] for key in op["input_schema"].get("required", ())}
+        if read == "bam.dns.record.list":
+            args["zone"] = fields["zone"]
+        gap = client.call(read.replace(".", "_"), args)
+        require(gap["status"] == "partial" and gap["evidence"]["reason"] == "not_collected",
+                f"{read} treated missing data as an observation")
+        action, = gap["next_actions"]
+        require(action["operation"] == name and action["http"] ==
+                {"endpoint": "/mcp/bam", "tool": name.replace(".", "_"), "arguments": args},
+                f"{read} lost its refresh scope")
+    shown = client.call("bam_config_show", {})["result"]
+    checked = client.call("bam_config_check", {})["result"]
+    require(checked["state"] == "valid" and checked["live"] is False
+            and shown["path"] == checked["path"] and "fixture-token" not in json.dumps(shown),
+            "BAM configuration inspection was not private and offline")
+    require(len(api.calls) == before, "a read of an empty registration accessed BAM")
+
+
 def collect_checks(client, binary, env, api, handoffs):
     kwargs = {"target": IP}
     missing = client.call("bam_ip", kwargs)
@@ -193,6 +231,18 @@ def collect_checks(client, binary, env, api, handoffs):
         return client.call(tool, action["arguments"])
 
     assigned = follow(missing, "bam.ip.refresh", kwargs, ["ip", IP])
+    for tool, args, expected in (
+        ("bam_ipam_network_get", {"network": NETWORK["range"]}, NETWORK),
+        ("bam_dns_zone_get", {"domain": "view10.test", "view": 10}, zone(10)),
+    ):
+        observed = client.call(tool + "_refresh", args)
+        before = len(api.calls)
+        cached = client.call(tool, args)
+        require(cached["result"] == observed["result"] and len(api.calls) == before
+                and all(cached["result"][key] == value for key, value in expected.items())
+                and cached["evidence"]["source"] == "stored" and observed["evidence"]["source"] == "collected"
+                and cached["evidence"]["snapshot_id"] == observed["evidence"]["snapshot_id"],
+                f"{tool} failed to read back the matching snapshot offline")
     empty = client.call("bam_ip_refresh", {"target": EMPTY_IP})
     address, = assigned["result"][0]["addresses"]
     require(address["address"] == IP and address["name"] == ADDRESS["name"] and empty["result"][0]["addresses"] == [],
@@ -255,6 +305,9 @@ def collect_checks(client, binary, env, api, handoffs):
 
 def offline_checks(client, binary, env, snapshots):
     assigned, empty, zones = snapshots
+    address = client.call("bam_ipam_address_get", {"target": IP})
+    require(address["evidence"]["source"] == "stored" and address["result"] == assigned["result"],
+            "IPAM reader failed to find the address stored by bam_ip_refresh")
     for address, doc in ((IP, assigned), (EMPTY_IP, empty)):
         cached = client.call("bam_ip", {"target": address})
         ref = native(binary, env, "ip", address, "--offline")
@@ -313,7 +366,7 @@ def main():
     parser.add_argument("--skip-codex", action="store_true")
     opts = parser.parse_args()
     binary, cli = opts.net_mcp.resolve(strict=True), opts.bam.resolve(strict=True)
-    with tempfile.TemporaryDirectory(prefix="bam-mcp-") as temp:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="bam-mcp-") as temp:
         directory = Path(temp)
         with bam_api(directory) as (api, cert):
             env = lab(directory, api.server_port, cert)
@@ -338,7 +391,9 @@ def main():
                 require(not api.calls, "a denied request accessed BAM")
             with server(binary, directory, env, "collect,plan,verify", module="bam") as (online, online_token):
                 admin = MCP(online.removesuffix("firemon") + "bam", online_token)
-                handoffs = catalog(admin, [op for op in ops if op["id"].startswith("bam.")])
+                operations = [op for op in ops if op["id"].startswith("bam.")]
+                handoffs = catalog(admin, operations)
+                check_empty_store(admin, api, operations)
                 snapshots = collect_checks(admin, cli, env, api, handoffs)
         with server(binary, directory, env, "", module="bam") as (base, token):
             url = base.removesuffix("firemon") + "bam"

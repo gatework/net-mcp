@@ -15,3 +15,6 @@ func ProtectedParent(_ string) error {
 }
 
 func validateParent(path string, _ bool) error { return ProtectedParent(path) }
+
+// CheckEndpoint rejects platforms without managed local peer credentials.
+func CheckEndpoint(path string) error { return ProtectedParent(path) }

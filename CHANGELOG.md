@@ -2,6 +2,13 @@
 
 ## 未发布
 
+## v0.13.0（2026-12-27）
+
+- 个人 stdio 与受控服务分离，策略、凭据、安全状态、控制套接字及诊断按环境组织。
+- 复用 NetOps CLI v0.13.0 与六个业务模块。保留人工执行、授权和审计边界。增加实际解析依赖的目录检查与搬迁回放。
+
+**目录切换要求**：默认根为 `~/.gatework`，可通过 `GATEWORK_HOME` 选择全新绝对路径。先停止旧写入者并保留只读副本。用新版 NetOps CLI 执行 `netops settings migrate --from-config DIR --dry-run --json` 预览配置。重新部署凭据并重建缓存，旧记录只用原工具查看。参阅[布局和迁移步骤](https://github.com/gatework/netops/blob/v2.4.0/docs/layout-v3.md)。
+
 ## v0.12.0（2026-12-26）
 
 - SWTele 默认复用固定证据。授权补采限定明确设备范围，缺失指标保留已核验值，返回 `partial`。整网采集、长期巡检由运维人员在本地完成。

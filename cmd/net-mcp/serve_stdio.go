@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
 
 	"github.com/gatework/net-mcp/internal/observe"
 
@@ -58,10 +57,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err := checkStdioEnvironment(); err != nil {
 		return err
 	}
-	logger, err := bootstrap.OperationLogger(os.Stderr, os.Getenv("GATEWORK_LOG_LEVEL"))
+	logger, closeLog, err := bootstrap.ProcessLogger(os.Stderr, "net-mcp", os.Getenv("GATEWORK_LOG_LEVEL"))
 	if err != nil {
 		return errors.New("net-mcp: GATEWORK_LOG_LEVEL 仅允许 off、debug、info、warn 或 error")
 	}
+	defer closeLog()
 	if *catalog == "firemon-ai" {
 		return serveFiremonAI(ctx, version, *allow, logger)
 	}
@@ -115,15 +115,16 @@ func serveFiremonAI(ctx context.Context, version, allow string, logger *slog.Log
 	if allow != "" || name == "" {
 		return errors.New("firemon-ai requires a fixed GATEWORK_ENVIRONMENT and does not accept --allow")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	env := bootstrap.Env{App: "firemon", Home: home, Environ: bootstrap.Environ(os.Environ())}
+	env := processLayout()
+	env.App = "firemon"
 	if _, err := env.ReadEnvironment(ctx, name, ""); err != nil {
 		return err
 	}
-	ops := server.FiremonAI(firemon.OperationsForEnvironment(name, filepath.Join(env.EnvironmentDir(name), "artifacts")))
+	artifacts, err := artifactPath(env, name)
+	if err != nil {
+		return err
+	}
+	ops := server.FiremonAI(firemon.OperationsForEnvironment(name, artifacts))
 	srv, err := server.NewCompact(version, ops, "plan")
 	if err != nil {
 		return err

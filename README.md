@@ -4,7 +4,7 @@
 
 运行 `make build` 得到 `net-mcp`、`netdisco` 和 `zabbix`。参见 [只读查询、联合诊断与离线证据](docs/observations.md) 配置个人直连或托管服务。常用命令支持 `--json` 和 `--format=json`。
 
-构建需要 Go 1.27 或更高版本。正式制品使用 Go 1.27.x，仅提供 macOS arm64 和 Linux amd64。可选的 [Netdisco 适配器](docs/netdisco.md) 使用 Go SDK（[版本边界和迁移示例](docs/migration.md)） 提供 71 项上游读取、全部默认报表，以及单设备采集、导入、字段更新、条件删除和服务账号令牌审批。服务启动时添加 `--netdisco-config /etc/net-mcp/netdisco.yml` 即可启用 `/mcp/netdisco` 和统一入口中的授权操作。个人 stdio 使用隔离的只读目录。
+构建需要 Go 1.27 或更高版本。正式制品使用 Go 1.27.x，仅提供 macOS arm64 和 Linux amd64。可选的 [Netdisco 适配器](docs/netdisco.md) 使用 Go SDK（[版本边界和迁移示例](docs/migration.md)） 提供 71 项上游读取、全部默认报表，以及单设备采集、导入、字段更新、条件删除和服务账号令牌审批。在环境的 `config/net-mcp.yml` 中配置 `netdisco: ../secrets/providers/netdisco.yml` 即可启用 `/mcp/netdisco` 和统一入口中的授权操作。个人 stdio 使用隔离的只读目录。
 
 可用 `resources/list` 发现当前权限可调用的能力目录。参见[按批次查询、离线重建与显式刷新](docs/atomic-evidence.md)。
 
@@ -12,15 +12,32 @@
 
 ## Firemon 的 AI 入口
 
-net-mcp v0.12.0 配套 firemon v0.31.0 和 netops-cli v0.12.0。升级步骤见[迁移说明](docs/migration.md)。
+net-mcp v0.13.0 配套 firemon v0.32.0 和 netops-cli v0.13.0。升级步骤见[迁移说明](docs/migration.md)。
 
 本地独立开发环境使用 `GATEWORK_ENVIRONMENT=lab net-mcp --catalog firemon-ai`。常驻身份只提供固定环境的离线查询和规划。MCP 默认严格核查。HTTP 的角色划分、工件目录范围、按需采集和配套版本见 [Firemon 接入与验收](docs/firemon-ai.md)。
 
-## v2 隔离联验和升级
+## 目录布局与升级
+
+可执行文件共用 `~/.gatework/gatework.yml`。可设置绝对路径 `GATEWORK_HOME` 搬迁整个根目录。首次使用请在空根目录运行 `netops settings init`。用 `netops settings paths --module net-mcp --json` 查看路径。布局版本为 3，独立于 Go 模块和操作结果的版本。不要让个人 stdio 与生产服务共用账号或 Gatework 根目录。
+
+以下路径均相对于 `$GATEWORK_HOME/environments/<环境>/`，默认环境名为 `default`。显式选择环境时必须先配置 `config/environment.yml`。建议目录权限为 `0700`，私有文件为 `0600`。
+
+| 用途 | 位置 |
+|---|---|
+| 本环境与设备清单 | `config/environment.yml`、`config/devices.yml` |
+| MCP 清单、访问策略、端口映射 | `config/net-mcp.yml`、`config/net-mcp/policy.yml`、`config/net-mcp/bindings.yml` |
+| 含令牌的 Netdisco、Zabbix 连接配置 | `secrets/providers/{netdisco,zabbix}.yml` |
+| 部署凭据 | `secrets/deploy.env`，由服务显式指定，也允许指向外部受保护的只读文件 |
+| 稳定观测历史与授权审计 | `data/observations/net-mcp/`、`data/security/net-mcp/` |
+| 本机管理套接字 | `run/net-mcp/control.sock` |
+| 诊断日志 | 默认只写 stderr。在根配置启用 `logging.file.enabled` 后额外写入 `logs/net-mcp/diagnostic-*.jsonl` 并轮转 |
+| 显式导入导出工件 | `artifacts/` |
+
+默认读取环境内的 `config/net-mcp.yml`。可在清单内填写 `version: 1` 和 `policy: net-mcp/policy.yml`。清单及策略、绑定路径限本环境的 `config/`，含令牌的提供方文件限 `secrets/`。相对引用从所属配置文件开始解析。个人 stdio 与托管服务分根运行。根内任一环境出现声明 `policy` 的 `net-mcp.yml`、标准策略文件 `config/net-mcp/policy.yml`、`secrets/deploy.env` 或 `data/security/net-mcp/security.sqlite` 时，个人模式拒绝启动。此检查在首次创建服务库之前就生效。提供方示例见[联合诊断配置](docs/observations.md)。
 
 六个业务模块使用正式的 NetOps v2 依赖。升级时保留旧环境只读，在新目录重新采集或重建证据。见[升级说明](docs/migration.md)。
 
-1. 停止发起新变更。保留各工具原版本和私有库，以原回执核实在途操作。新进程使用全新的 `gatework/v2` 私有目录。重建所有缓存，旧数据只用旧工具只读查看。
+1. 停止发起新变更。保留各工具原版本和私有库，以原回执核实在途操作。如果默认目录已有旧配置，先设置新的 `GATEWORK_HOME` 并[预览迁移](docs/migration.md)。不要复制旧授权库、待批变更或令牌。重建所有缓存，旧数据只用旧工具只读查看。
 2. 使用同一版本套件和固定环境创建新批次。刷新须显式提供 `select`，先用小范围清单核对采集结果。保留每个领域的批次 ID，按[证据回放流程](docs/atomic-evidence.md)确认来源和缺口。
 3. 重新列出可用工具、参数和权限。完整 stdio 中标为 `gatework.dev/allowed=false` 的工具无法执行。检查 BAM 参数变更和托管策略，复核服务账号的读取范围。
 
@@ -30,7 +47,7 @@ net-mcp v0.12.0 配套 firemon v0.31.0 和 netops-cli v0.12.0。升级步骤见[
 
 每个环境运行一个服务。下例授权给 Fabric、Wireless 的管理员可以拟案、采集和复核。设备写入由管理主机的本地操作员完成。其他提供者须按其实际发布的能力独立授权。
 
-在可信配置目录创建 `access.yml`，文件及其父目录由部署人员管理。以下为 `lab` 环境的例子。将系统 UID 替换为管理主机上相应人员的实际 UID。维护人员负责 Token 和审计，`users` 将独立登录管理主机的人映射到其变更发起身份。
+在所选环境创建 `config/net-mcp/policy.yml`，文件及其父目录由部署人员管理。以下为 `lab` 环境的例子。将系统 UID 替换为管理主机上相应人员的实际 UID。维护人员负责 Token 和审计，`users` 将独立登录管理主机的人映射到其变更发起身份。
 
 ```yaml
 environment: lab
@@ -50,9 +67,9 @@ actors:
 ```
 
 ```sh
-export GATEWORK_ENVIRONMENT=lab
-net-mcp serve --policy /etc/net-mcp/access.yml --listen 127.0.0.1:8080 \
-  --origin https://mcp.example.org --socket /run/net-mcp/control.sock \
+export GATEWORK_HOME=/srv/gatework GATEWORK_ENVIRONMENT=lab
+net-mcp serve --policy "$GATEWORK_HOME/environments/lab/config/net-mcp/policy.yml" \
+  --listen 127.0.0.1:8080 --origin https://mcp.example.org \
   --allow plan,collect,verify
 ```
 
@@ -60,10 +77,16 @@ HTTPS 网关转发到回环监听地址，保留与 `--origin` 匹配的外部 H
 
 ### 签发和使用 Token
 
+服务只在本环境的 `run/net-mcp/control.sock` 监听。管理客户端可用 `--socket` 或 `NET_MCP_CONTROL_SOCKET` 明确连接另一账号管理的可信服务端，直接连接时无需读取其配置。保留服务根 `0700` 和私有文件 `0600`，禁止给根目录增加组遍历权限。文件系统路径过长时请缩短 `GATEWORK_HOME`。
+
+Linux 分账号部署时，可由系统服务管理器将已监听的单个套接字文件只读绑定到维护端的独立挂载空间，例如 `/run/gatework-admin/control.sock`。挂载点的父目录应由系统管理，禁止普通账号写入。维护端只配置该路径，不能挂载服务根、策略文件或授权库。服务重新启动并替换套接字后，维护端须重新挂载。保留直连 Unix 套接字，服务按内核对端 UID 和策略核对权限。其他系统需先验证其本地访问控制能满足这些约束。
+
+离线验证可用 `python3 scripts/verify-control-accounts.py --net-mcp /path/to/linux/net-mcp`。本机需要支持 `volume-subpath` 文件挂载的 Docker 及预装的 Linux 镜像（可用 `--image` 选择）。脚本在临时卷中建立测试环境，由三个不同 UID 验证服务隔离、管理员访问和未授权拒绝，结束后清理容器及卷。
+
 在管理主机用已登记的维护账号执行以下命令。保存首次签发结果中的 `secret` 到客户端的密钥管理器；日常查询和吊销使用公开的 Token ID。
 
 ```sh
-export NET_MCP_CONTROL_SOCKET=/run/net-mcp/control.sock
+export NET_MCP_CONTROL_SOCKET=/run/gatework-admin/control.sock
 net-mcp token issue --actor noc --module wireless --scope 'site=dc1' --ttl 720h
 net-mcp token list
 net-mcp token revoke --id TOKEN_ID
@@ -116,9 +139,9 @@ net-mcp audit list --actor alice
 net-mcp audit export --change CHANGE_ID
 ```
 
-请求日志以 JSON 写入 stderr。每个环境在私有的 `tools/net-mcp/security.sqlite` 中存储凭据摘要、待确认的审阅内容、执行状态及操作审计。日志仅记录请求 ID、身份、公开 Token ID、操作、处理结果和耗时等元数据。数据库含待审脚本，应与设备备份采用同等级访问控制；备份使用 SQLite 在线备份机制。确认有效期默认 10 分钟，审计保留期默认 180 天，分别用 `--confirmation-ttl` 和 `--audit-retention` 调整。生产客户端使用 HTTP。为个人 stdio 客户端配置独立的系统账号、数据目录和设备凭据。stdio 启动时发现部署凭据或同一数据根目录下有生产安全库会退出。
+请求日志以 JSON 写入 stderr。每个环境在私有的 `data/security/net-mcp/security.sqlite` 中存储凭据摘要、待确认的审阅内容、执行状态及操作审计。诊断日志仅记录请求 ID、操作、处理结果和耗时等获准元数据。身份与公开 Token ID 留在操作审计中。数据库含待审脚本，应与设备备份采用同等级访问控制；备份使用 SQLite 在线备份机制。确认有效期默认 10 分钟，审计保留期默认 180 天，分别用 `--confirmation-ttl` 和 `--audit-retention` 调整。生产客户端使用 HTTP。为个人 stdio 客户端配置独立的系统账号、数据目录和设备凭据。stdio 启动时发现部署凭据或同一数据根目录下有生产安全库会退出。
 
-配置备份、CSV 工单和云观测文件放在所选环境的 `artifacts/` 目录下。默认位置为 `~/.local/share/gatework/v2/environments/<环境>/artifacts/`，同套件一起受 `GATEWORK_DATA_HOME` 控制。向工具传入相对于该目录的引用，例如 `backups/edge.conf` 或 `tickets.csv`。导出返回新工件的相对路径，复核整单时保留同目录的设备方案。
+配置备份、CSV 工单和云观测文件放在所选环境的 `artifacts/` 目录下。默认位置为 `~/.gatework/environments/<环境>/artifacts/`，同套件一起受 `GATEWORK_HOME` 控制。向工具传入相对于该目录的引用，例如 `backups/edge.conf` 或 `tickets.csv`。导出返回新工件的相对路径，复核整单时保留同目录的设备方案。
 
 | 运维问题 | 工具 |
 |---|---|
@@ -150,7 +173,7 @@ SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、�
 
 Baseline 的五组中文提示词覆盖证据选择、日常巡检、偏离定位、策略试算和整改复验。正式巡检使用环境策略，候选策略 YAML 通过 `baseline_check_trial` 离线试算。生成整改计划需要 `plan`，`baseline_change_apply` 返回附确认摘要的人工 CLI 命令。
 
-BAM 查询工具读取所选环境的登记和公开快照。HTTP 刷新使用 `online_read`，聚合 stdio 刷新使用 `collect`。默认环境读取 `~/.gatework/bam.yml`，其他环境读取 `~/.gatework/environments/<环境名>/bam.yml`。用 `BAM_CONFIG` 为非默认环境指定文件时，须在文件中声明同名环境。受管对象变更按上表进入确认流程，其他写操作提供人工 CLI 入口。查询示例和证据字段见 [BAM 接入与验收](docs/bam-coverage.md)。
+BAM 查询工具读取所选环境的登记和公开快照。HTTP 刷新使用 `online_read`，聚合 stdio 刷新使用 `collect`。所有环境读取 `config/bam.yml`。可用 `BAM_CONFIG` 指定同一环境 `config/` 下的文件，请移除 YAML 顶层的 `environment` 字段。受管对象变更按上表进入确认流程，其他写操作提供人工 CLI 入口。查询示例和证据字段见 [BAM 接入与验收](docs/bam-coverage.md)。
 
 ### 验证发布版本
 
@@ -194,16 +217,16 @@ python3 scripts/verify-bam.py
 
 ## 发布包
 
-运行 `make release-archives VERSION=v0.12.0` 从本地同名 Git 标签构建两个平台的压缩包和 `SHA256SUMS`。产物写入 `bin/releases/v0.12.0/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
+运行 `make release-archives VERSION=v0.13.0` 从本地同名 Git 标签构建两个平台的压缩包和 `SHA256SUMS`。产物写入 `bin/releases/v0.13.0/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
 
 ## stdio 客户端
 
 从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，用同页的 `SHA256SUMS` 校验文件。自 v0.10.0 起，每个包包含 `net-mcp`、`netdisco` 和 `zabbix`，`SOURCE_COMMIT` 记录构建提交。也可按需运行以下命令安装。在支持 stdio 的 MCP 客户端中填写 `net-mcp` 的绝对路径。
 
 ```sh
-go install github.com/gatework/net-mcp/cmd/net-mcp@v0.12.0
-go install github.com/gatework/net-mcp/cmd/netdisco@v0.12.0
-go install github.com/gatework/net-mcp/cmd/zabbix@v0.12.0
+go install github.com/gatework/net-mcp/cmd/net-mcp@v0.13.0
+go install github.com/gatework/net-mcp/cmd/netdisco@v0.13.0
+go install github.com/gatework/net-mcp/cmd/zabbix@v0.13.0
 net-mcp --version
 ```
 
@@ -218,7 +241,7 @@ net-mcp --version
 }
 ```
 
-个人 Netdisco 客户端使用 `"args": ["--catalog", "netdisco", "--netdisco-config", "/home/noc/netdisco.yml"]`，详见 [个人 stdio 配置](docs/netdisco.md#个人-stdio)。
+个人 Netdisco 客户端设置 `GATEWORK_ENVIRONMENT=personal` 后使用 `"args": ["--catalog", "netdisco", "--netdisco-config", "/home/noc/.gatework/environments/personal/secrets/providers/netdisco.yml"]`，详见 [个人 stdio 配置](docs/netdisco.md#个人-stdio)。
 
 在个人 stdio 客户端的启动环境中设置 `GATEWORK_LOG_LEVEL=info`，可将每次工具调用的 JSON 诊断写入 stderr。默认值为空，显式设置 `off` 也关闭这些诊断。`debug` 增加开始记录，`warn` 保留部分结果、未确认结果和错误，`error` 仅记录错误。日志使用本地生成的请求 ID、目录中的模块与操作名、执行阶段、结果状态和毫秒耗时。未知工具统一记为 `unknown`。参数、查询结果及底层错误文本不写入日志。stdout 只传输 MCP 消息。HTTP 服务的日志与持久审计独立于这个选项。
 

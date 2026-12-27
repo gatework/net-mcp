@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/gatework/net-mcp/internal/observe"
 	"github.com/gatework/netops/v2/bootstrap"
 	"github.com/gatework/netops/v2/cli"
@@ -23,8 +25,28 @@ import (
 	"github.com/gatework/netops/v2/term"
 )
 
+// Start binds one suite environment before dispatch. Preserve JSON mode for
+// local commands and keep stdin/stdout clean on a failed MCP startup.
+func Start(name string, args []string, out, diag io.Writer) int {
+	opts := cli.ProcessOptions(func() *cobra.Command { return new(invocation).command(name) }, args)
+	if opts.Command == "help" || opts.Command == "version" {
+		return term.ExitOK
+	}
+	if err := opts.Start("net-mcp"); err != nil {
+		if JSONRequested(args) {
+			return emit(out, diag, true, rejected("net-mcp.start", bootstrap.ErrConfig))
+		}
+		_, _ = fmt.Fprintln(diag, err)
+		return term.ExitUsage
+	}
+	return term.ExitOK
+}
+
 // Main runs a standalone query process and releases signal handlers before exit.
 func Main(name string) int {
+	if code := Start(name, os.Args[1:], os.Stdout, os.Stderr); code != 0 {
+		return code
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return Run(ctx, name, os.Args[1:], os.Stdout, os.Stderr)
@@ -62,10 +84,14 @@ func Run(ctx context.Context, name string, args []string, out, diag io.Writer) i
 		return emit(out, diag, machine, rejected("", operator.ErrArguments))
 	}
 	machine, _ = cmd.Flags().GetBool("json")
-	logger, err := bootstrap.OperationLogger(diag, os.Getenv("GATEWORK_LOG_LEVEL"))
+	// Diagnostics must not create log files for configuration inspection.
+	cmdName, _, _ := strings.Cut(in.op.ID, ".")
+	opts := bootstrap.ProcessOptions{Command: cmdName}
+	logger, closeLog, err := opts.Logger(diag, "net-mcp", os.Getenv("GATEWORK_LOG_LEVEL"))
 	if err != nil {
 		return emit(out, diag, machine, rejected(in.op.ID, bootstrap.ErrConfig))
 	}
+	defer closeLog()
 	ctx, cancel := context.WithTimeout(term.WithRequest(ctx), time.Minute)
 	defer cancel()
 	started := time.Now()
@@ -79,16 +105,18 @@ func Run(ctx context.Context, name string, args []string, out, diag io.Writer) i
 		doc = queryDocument(in.op.ID, doc)
 	}
 	status, _ := doc["status"].(string)
+	code := emit(out, diag, machine, doc)
 	level := slog.LevelInfo
-	if status == "error" {
+	if status == "error" || code == term.ExitError {
 		level = slog.LevelError
 	} else if status != "ok" {
 		level = slog.LevelWarn
 	}
 	logger.LogAttrs(context.WithoutCancel(ctx), level, "operation", slog.String("operation", in.op.ID),
+		slog.String("module", "net-mcp"), slog.Int("exit_code", code),
 		slog.String("request_id", term.RequestID(ctx)), slog.String("stage", "finished"),
 		slog.String("status", status), slog.Int64("duration_ms", time.Since(started).Milliseconds()))
-	return emit(out, diag, machine, doc)
+	return code
 }
 
 // JSONRequested detects machine output before command or flag validation.

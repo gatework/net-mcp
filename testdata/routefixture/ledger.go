@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"time"
 
+	"github.com/gatework/netops/v2/bootstrap"
 	"github.com/gatework/netops/v2/device"
 	"github.com/gatework/swtele"
 	"github.com/gatework/swtele/adapter/store"
@@ -15,7 +15,9 @@ import (
 
 // Two different batches distinguish a pinned read from a silent fallback to latest.
 func routingLedger(ctx context.Context, root string) error {
-	s, err := store.Open(filepath.Join(root, "environments", "lab", "tools", "swtele"))
+	env := bootstrap.Env{App: "swtele", Environ: map[string]string{"GATEWORK_HOME": root}}
+	p := env.Paths("lab")
+	s, err := (store.CollectionLayout{Root: p.Collections(), Batches: p.Batches()}).Open(ctx, false)
 	if err != nil {
 		return err
 	}

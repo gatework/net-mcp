@@ -84,8 +84,12 @@ func serve(ctx context.Context, version string, args []string, out, log io.Write
 	} else if err != nil {
 		return err
 	}
-	if *manifest != "" {
-		c, err := observe.Load(*manifest)
+	manifestPath, err := serveManifest(*manifest)
+	if err != nil {
+		return err
+	}
+	if manifestPath != "" {
+		c, err := observe.Load(manifestPath)
 		if err != nil {
 			return err
 		}
@@ -103,43 +107,58 @@ func serve(ctx context.Context, version string, args []string, out, log io.Write
 		}
 	}
 	opts.config.Netdisco = opts.netdiscoConfig
+	opts.config.Policy = opts.policy
+	if err := opts.config.CheckPaths(); err != nil {
+		return err
+	}
 	if flags.NArg() != 0 || opts.listen == "" || opts.policy == "" || opts.retention <= 0 || opts.approvalTTL <= 0 {
 		return errors.New("net-mcp: 请用 serve --help 查看启动方式")
 	}
-	logger, err := bootstrap.OperationLogger(log, cmp.Or(os.Getenv("GATEWORK_LOG_LEVEL"), "info"))
+	if err := checkDeploymentFile(processLayout(), os.Getenv("GATEWORK_DEPLOY_ENV_FILE")); err != nil {
+		return err
+	}
+	logger, closeLog, err := bootstrap.ProcessLogger(log, "net-mcp", cmp.Or(os.Getenv("GATEWORK_LOG_LEVEL"), "info"))
 	if err != nil {
 		return errors.New("net-mcp: invalid GATEWORK_LOG_LEVEL")
 	}
+	defer closeLog()
 	return opts.run(ctx, version, logger)
 }
 
 func (o serveOptions) run(ctx context.Context, version string, logger *slog.Logger) error {
 	// Service accounts can supply the suite data root without a home directory.
-	home, _ := os.UserHomeDir()
-	layout := bootstrap.Env{App: "net-mcp", Home: home, Environ: bootstrap.Environ(os.Environ())}
+	layout := processLayout()
 	if layout.DataRoot() == "" {
-		return errors.New("net-mcp: set HOME or GATEWORK_DATA_HOME for the service account")
+		return errors.New("net-mcp: set HOME or GATEWORK_HOME for the service account")
 	}
 	profile, err := layout.ReadEnvironment(ctx, "", "")
 	if err != nil {
 		return err
 	}
 	name := layout.EnvironmentName(profile)
-	artifacts := filepath.Join(layout.EnvironmentDir(name), "artifacts")
+	artifacts, err := artifactPath(layout, name)
+	if err != nil {
+		return err
+	}
+	dir := layout.ToolDir(name)
+	if layout.Managed() {
+		dir = layout.Paths(name).Security()
+		if layout.CheckPath(dir) != nil {
+			return errors.New("net-mcp: invalid managed service directories")
+		}
+		o.socket = cmp.Or(o.socket, os.Getenv("NET_MCP_CONTROL_SOCKET"))
+	}
+	o.socket, err = controlPath(layout, name, o.socket)
+	if err != nil {
+		return err
+	}
 	// An absent default profile enables standalone file operations. Explicitly
 	// selecting "default" would instead require an inventory configuration.
 	var environment string
 	if profile != nil {
 		environment = name
 	}
-	policy, err := security.LoadPolicy(o.policy)
-	if err != nil {
-		return err
-	}
-	if policy.Environment() != name {
-		return errors.New("net-mcp: policy environment mismatch")
-	}
-	ceiling, err := parseCeiling(o.allow)
+	ceiling, err := o.permissionCeiling(name)
 	if err != nil {
 		return err
 	}
@@ -153,10 +172,9 @@ func (o serveOptions) run(ctx context.Context, version string, logger *slog.Logg
 		}
 		defer o.runtime.Close()
 	}
-	if err := os.MkdirAll(artifacts, 0700); err != nil {
-		return fmt.Errorf("net-mcp: artifacts: %w", err)
+	if err := o.prepareServiceDirs(layout, name, artifacts); err != nil {
+		return err
 	}
-	dir := layout.ToolDir(name)
 	store, err := security.Open(ctx, filepath.Join(dir, "security.sqlite"), name)
 	if err != nil {
 		return err
@@ -175,7 +193,33 @@ func (o serveOptions) run(ctx context.Context, version string, logger *slog.Logg
 	if err != nil {
 		return err
 	}
-	return o.listenAndServe(ctx, modules, store, dir, name, logger)
+	return o.listenAndServe(ctx, modules, store, name, logger)
+}
+
+func (o serveOptions) permissionCeiling(name string) (map[string]bool, error) {
+	policy, err := security.LoadPolicy(o.policy)
+	if err != nil {
+		return nil, err
+	}
+	if policy.Environment() != name {
+		return nil, errors.New("net-mcp: policy environment mismatch")
+	}
+	return parseCeiling(o.allow)
+}
+
+func (o serveOptions) prepareServiceDirs(layout bootstrap.Env, name, artifacts string) error {
+	if err := os.MkdirAll(artifacts, 0700); err != nil {
+		return fmt.Errorf("net-mcp: artifacts: %w", err)
+	}
+	if layout.Managed() {
+		if err := os.MkdirAll(layout.Paths(name).Run(), 0700); err != nil {
+			return fmt.Errorf("net-mcp: control directory: %w", err)
+		}
+		if err := checkControlDirectory(o.socket); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (o serveOptions) catalogs(version, environment, artifacts string, profile *bootstrap.Environment, ceiling map[string]bool, store *security.Store, logger *slog.Logger) (map[string]*server.Managed, error) {
@@ -229,7 +273,7 @@ func (o serveOptions) catalogs(version, environment, artifacts string, profile *
 	return modules, nil
 }
 
-func (o serveOptions) listenAndServe(ctx context.Context, modules map[string]*server.Managed, store *security.Store, dir, name string, logger *slog.Logger) error {
+func (o serveOptions) listenAndServe(ctx context.Context, modules map[string]*server.Managed, store *security.Store, name string, logger *slog.Logger) error {
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", o.listen)
 	if err != nil {
@@ -239,9 +283,6 @@ func (o serveOptions) listenAndServe(ctx context.Context, modules map[string]*se
 	handler, err := managedHTTP(modules, store, o.policy, name, listener.Addr(), o.origin, logger)
 	if err != nil {
 		return err
-	}
-	if o.socket == "" {
-		o.socket = filepath.Join(dir, "control.sock")
 	}
 	var issue server.TokenIssuer
 	if nd := modules[netdiscoEndpoint]; nd != nil {
@@ -261,7 +302,7 @@ func (o serveOptions) listenAndServe(ctx context.Context, modules map[string]*se
 			urls = append(urls, "http://"+listener.Addr().String()+path)
 		}
 	}
-	logger.InfoContext(ctx, "listening", slog.Any("endpoints", urls), slog.String("environment", name), slog.String("socket", o.socket))
+	logger.InfoContext(ctx, "listening", slog.String("module", "net-mcp"), slog.Any("endpoints", urls))
 	stopRetention := prunePeriodically(ctx, store, o.retention, logger)
 	defer stopRetention()
 	return serveHTTP(ctx, listener, handler)
@@ -306,7 +347,7 @@ func prunePeriodically(parent context.Context, store *security.Store, retention 
 				return
 			case <-ticker.C:
 				if err := store.Prune(ctx, retention); err != nil && ctx.Err() == nil {
-					logger.ErrorContext(ctx, "audit retention failed")
+					logger.ErrorContext(ctx, "audit retention failed", slog.String("module", "net-mcp"))
 				}
 			}
 		}

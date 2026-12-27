@@ -6,26 +6,17 @@ import (
 	"context"
 	"errors"
 	"maps"
-	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/gatework/net-mcp/internal/security"
+	"github.com/gatework/netops-cli/gatewayconfig"
 	"github.com/gatework/netops/v2/bootstrap"
 )
 
 // Config holds deployment references. Provider secrets stay in separate files.
-type Config struct {
-	Version  int               `yaml:"version"`
-	Netdisco string            `yaml:"netdisco"`
-	Zabbix   string            `yaml:"zabbix"`
-	Bindings string            `yaml:"bindings"`
-	Policy   string            `yaml:"policy"`
-	Profiles map[string]string `yaml:"profiles"`
-}
+type Config gatewayconfig.Manifest
 
 func layout() bootstrap.Env {
 	home, _ := os.UserHomeDir()
@@ -42,44 +33,37 @@ func private(path string, v any) error {
 	return nil
 }
 
-func validURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
-		return false
-	}
-	ip, _ := netip.ParseAddr(u.Hostname())
-	return u.Scheme == "https" || u.Scheme == "http" && ip.IsLoopback()
-}
-
 // Load resolves provider paths relative to the manifest. Profile selection
 // deliberately does not open provider credentials.
 func Load(path string) (Config, error) {
 	if path == "" {
 		path = os.Getenv("NET_MCP_CONFIG")
 	}
+	env := layout()
 	if path == "" {
-		path = filepath.Join(layout().ConfigDir(), "net-mcp.yml")
+		path = env.ConfigPath()
 	}
 	path, err := filepath.Abs(path)
-	var c Config
-	if err != nil || private(path, &c) != nil || c.Version != 1 {
+	if err != nil || env.CheckConfigPath(path) != nil {
 		return Config{}, errConfig
 	}
-	if c.Netdisco == "" && c.Zabbix == "" && len(c.Profiles) == 0 {
+	data, err := security.ReadPrivateConfig(path)
+	if err != nil {
 		return Config{}, errConfig
 	}
-	for _, p := range []*string{&c.Netdisco, &c.Zabbix, &c.Bindings, &c.Policy} {
-		if *p != "" && !filepath.IsAbs(*p) {
-			*p = filepath.Join(filepath.Dir(path), *p)
-		}
+	c, err := gatewayconfig.Parse(env, bootstrap.SettingsFile{Path: path, Body: data})
+	if err != nil {
+		return Config{}, errConfig
 	}
-	for name, endpoint := range c.Profiles {
-		if strings.TrimSpace(name) == "" || !validURL(endpoint) {
-			return Config{}, errConfig
-		}
-		c.Profiles[name] = strings.TrimRight(endpoint, "/")
+	return Config(c), nil
+}
+
+// CheckPaths confines private provider documents to this environment.
+func (c Config) CheckPaths() error {
+	if gatewayconfig.Manifest(c).CheckPaths(layout()) != nil {
+		return errConfig
 	}
-	return c, nil
+	return nil
 }
 
 // Summary omits paths, service URLs and secrets.
@@ -89,13 +73,22 @@ func (c Config) Summary() map[string]any {
 
 // Validate checks the manifest and referenced configuration without network I/O.
 func (c Config) Validate(ctx context.Context) error {
+	if err := c.CheckPaths(); err != nil {
+		return err
+	}
 	if c.Policy != "" {
 		p, err := security.LoadPolicy(c.Policy)
 		if err != nil {
 			return errConfig
 		}
 		profile, err := layout().ReadEnvironment(ctx, "", "")
-		if err != nil || profile == nil || layout().EnvironmentName(profile) != p.Environment() {
+		if err != nil || layout().EnvironmentName(profile) != p.Environment() {
+			return errConfig
+		}
+		if c.Netdisco == "" && c.Zabbix == "" && c.Bindings == "" {
+			return nil
+		}
+		if profile == nil {
 			return errConfig
 		}
 		r, err := Managed(ctx, c, p.Environment(), profile.Inventory, false)

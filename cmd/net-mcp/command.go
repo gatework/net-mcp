@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"slices"
@@ -25,10 +26,7 @@ func runCommand(ctx context.Context, args []string, out, diag io.Writer) int {
 		case "query", "diagnose", "evidence", "config":
 			return querycli.Run(ctx, "net-mcp", args, out, diag)
 		case "change", "token", "audit":
-			if i > 0 {
-				at := min(i+2, len(args))
-				args = slices.Concat(args[i:at], args[:i], args[at:])
-			}
+			args = controlArgs(args, i)
 		}
 	}
 	err := run(ctx, args, out)
@@ -40,6 +38,34 @@ func runCommand(ctx context.Context, args []string, out, diag io.Writer) int {
 		return term.ExitError
 	}
 	return term.ExitOK
+}
+
+func controlArgs(args []string, i int) []string {
+	if i == 0 {
+		return args
+	}
+	at := min(i+2, len(args))
+	return slices.Concat(args[i:at], args[:i], args[at:])
+}
+
+// An administrator with access to a named service socket need not read
+// that service's private Gatework installation or provision a personal one.
+func standaloneCommand(args []string) bool {
+	i := commandIndex(args)
+	if i+1 < len(args) {
+		help := args[i+1] == "--help" || args[i+1] == "-h"
+		switch args[i] {
+		case "serve":
+			return i == 0 && help
+		case "change", "token", "audit":
+			if help {
+				return true
+			}
+			_, socket, err := parseControl(controlArgs(args, i), querycli.JSONRequested(args))
+			return errors.Is(err, flag.ErrHelp) || err == nil && socket != ""
+		}
+	}
+	return false
 }
 
 // Only skip known persistent flags and their values. In particular, a
