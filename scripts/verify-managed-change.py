@@ -15,6 +15,8 @@ import tempfile
 import threading
 import time
 
+import lab_layout
+
 ROOT = Path(__file__).resolve().parents[1]
 fabric = runpy.run_path(str(ROOT / "scripts/verify-fabric.py"))
 MCP, require = fabric["MCP"], fabric["require"]
@@ -38,11 +40,10 @@ def verify_handoff_only(directory, binary=None):
     """Check the startup boundary of a historical handoff-only build."""
     binary = binary or build(directory, "./cmd/net-mcp", "net-mcp")
     env = fabric["setup"](directory / "lab", module_source("fabric"))
-    policy = directory / "policy.yml"
+    policy, socket = lab_layout.service_paths(env)
     policy.write_text(json.dumps({"environment": "lab", "maintainers": [str(os.getuid())],
                                   "actors": {"noc": [{"role": "admin", "modules": ["fabric"]}]}}))
     policy.chmod(0o600)
-    socket = directory / "control.sock"
     for permission in ("deploy", "rollback"):
         proc = subprocess.run([binary, "serve", "--listen", "127.0.0.1:0", "--socket", socket,
                                "--policy", policy, "--allow", permission], cwd=directory, env=env,
@@ -55,8 +56,7 @@ def verify_handoff_only(directory, binary=None):
 @contextlib.contextmanager
 def service(binary, env, directory, module="fabric"):
     uid = str(os.getuid())
-    sock = directory / "control.sock"
-    path = directory / "policy.yml"
+    path, sock = lab_layout.service_paths(env)
     path.write_text(json.dumps({"environment": "lab", "maintainers": [uid], "users": {uid: "alice"},
         "actors": {"alice": [{"role": "admin", "modules": [module]}],
                    "reader": [{"role": "viewer", "modules": [module]}]}}))
@@ -80,7 +80,8 @@ def service(binary, env, directory, module="fabric"):
 def confirm(binary, sock, change, target):
     pid, fd = pty.fork()
     if pid == 0:
-        os.execv(binary, [str(binary), "change", "approve", "--socket", str(sock), "--id", change["change_id"]])
+        # The approver has socket access only, without service configuration.
+        os.execve(binary, [str(binary), "change", "approve", "--socket", str(sock), "--id", change["change_id"]], {})
     body = b""
     try:
         deadline = time.monotonic() + 15

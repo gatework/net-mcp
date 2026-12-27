@@ -16,6 +16,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+import lab_layout
+
 
 CLIENTS = 32
 WARMUP = 2
@@ -24,18 +26,16 @@ INTERVAL = 0.29
 
 
 def provision(directory):
-    config = directory / "conf"
-    profiles = config / "environments"
-    profiles.mkdir(parents=True)
-    (config / "netops.yml").write_text("environment: lab\n")
-    (profiles / "lab.yml").write_text("inventory: devices.yml\n")
+    profiles = lab_layout.init(directory)
+    (profiles / "environment.yml").write_text("inventory: devices.yml\n")
     (profiles / "devices.yml").write_text(
         "devices:\n  - {id: edge, mgmt: 192.0.2.10, platform: cisco_nxos, site: west}\n")
-    policy = directory / "policy.yml"
+    policy = profiles / "policy.yml"
+    policy.touch(mode=0o600)
     actors = (f"  u{i:04d}: [{{role: viewer, modules: [fabric, netops]}}]\n" for i in range(1000))
     policy.write_text(f"environment: lab\nmaintainers: ['{os.getuid()}']\nactors:\n" + "".join(actors))
     env = {"HOME": str(directory), "PATH": os.environ["PATH"], "GATEWORK_ENVIRONMENT": "lab",
-           "GATEWORK_CONFIG_HOME": str(config), "GATEWORK_DATA_HOME": str(directory / "data"),
+           "GATEWORK_HOME": str(lab_layout.root(directory)),
            "GOMAXPROCS": "4"}
     return policy, env
 
@@ -89,7 +89,7 @@ def percentiles(samples):
 
 def measure(binary, directory):
     policy, env = provision(directory)
-    sock = directory / "control.sock"
+    sock = lab_layout.lab(directory) / "run/net-mcp/control.sock"
     args = [binary, "serve", "--policy", policy, "--socket", sock, "--listen", "127.0.0.1:0"]
     with subprocess.Popen(args, env=env, stderr=subprocess.PIPE, text=True) as svc:
         logs, connections = [], []
@@ -133,7 +133,7 @@ def measure(binary, directory):
             svc.terminate()
             svc.wait(timeout=20)
         logger.join(timeout=5)
-    with sqlite3.connect(next((directory / "data").rglob("security.sqlite"))) as db:
+    with sqlite3.connect(f"file:{lab_layout.lab(directory)}/data/security/net-mcp/security.sqlite?mode=ro", uri=True) as db:
         audit = dict(db.execute("SELECT decision,count(*) FROM events WHERE operation=? GROUP BY decision",
                                 ("netops.inventory.list",)))
     if audit != {"started": expected, "finished": expected}:

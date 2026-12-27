@@ -1,17 +1,15 @@
 # Netdisco 接入与验收
 
-网关使用 [go-netdisco v0.4.0](https://github.com/gatework/go-netdisco/releases/tag/v0.4.0)，见[版本与迁移说明](migration.md)。网关只连接配置指定的 Netdisco 安装和租户。网关最低 Go 版本为 1.27。未指定 `--netdisco-config` 时，默认目录和个人会话不会连接 Netdisco。
+网关使用 [go-netdisco v0.4.0](https://github.com/gatework/go-netdisco/releases/tag/v0.4.0)，见[版本与迁移说明](migration.md)。网关只连接配置指定的 Netdisco 安装和租户。网关最低 Go 版本为 1.27。未在清单或 `--netdisco-config` 指定提供方配置时，默认目录和个人会话不会连接 Netdisco。
 
 ## 先接通只读查询
 
 生产使用 Streamable HTTP。客户端只持有网关签发的具名 Bearer Token。Netdisco API 令牌留在服务端。下面以 `lab` 环境和 `west` 站点为例。请替换示例 UID、安装根地址及凭据，使用服务账号管理的可信目录。
 
-在 `$GATEWORK_CONFIG_HOME/netops.yml` 为环境指定清单。已有环境直接复用现有配置。
+先在独立服务根目录完成[布局初始化](../README.md#目录布局与升级)。以下相对路径均从 `/srv/gatework/environments/lab/` 开始。在 `config/environment.yml` 为环境指定清单。
 
 ```yaml
-environments:
-  lab:
-    inventory: devices.yml
+inventory: devices.yml
 ```
 
 在同目录的 `devices.yml` 中，`id` 是稳定设备标识，`mgmt` 必须是 Netdisco 登记的管理地址。
@@ -21,7 +19,7 @@ devices:
   - {id: sw1, mgmt: 192.0.2.10, site: west, platform: cisco_nxos}
 ```
 
-将只读连接参数保存到 `/etc/net-mcp/netdisco.yml`，权限设为 `0600`。文件路径必须是绝对路径。`url` 使用 HTTPS 安装根地址，可带代理前缀。省略 `/api/v1` 和 `/t/租户名`，租户单独填写。仅回环 IP 支持测试用 HTTP。配置按单份 YAML 文档解析，未知字段会导致启动失败。更换配置后重启服务。
+将只读连接参数保存到 `secrets/providers/netdisco.yml`，权限设为 `0600`。`url` 使用 HTTPS 安装根地址，可带代理前缀。省略 `/api/v1` 和 `/t/租户名`，租户单独填写。仅回环 IP 支持测试用 HTTP。配置按单份 YAML 文档解析，未知字段会导致启动失败。更换配置后重启服务。
 
 ```yaml
 environment: lab
@@ -30,7 +28,7 @@ read_token: "REPLACE_WITH_READ_ONLY_API_TOKEN"
 # tenant: branch
 ```
 
-在 `/etc/net-mcp/access.yml` 中设置维护账号、操作者和设备范围。`users` 把操作系统 UID 映射到发起发现请求的人，审批时用到这个映射。
+在 `config/net-mcp/policy.yml` 中设置维护账号、操作者和设备范围。`users` 把操作系统 UID 映射到发起发现请求的人，审批时用到这个映射。
 
 ```yaml
 environment: lab
@@ -51,17 +49,16 @@ actors:
 启动服务时保持默认只读上限。管理 socket 所在目录需由管理员管理。服务默认监听回环地址，远程使用时按 [生产 HTTP 服务](../README.md#生产-http-服务) 配置 HTTPS 网关和 `--origin`。
 
 ```sh
-export GATEWORK_CONFIG_HOME=/etc/gatework
-export GATEWORK_ENVIRONMENT=lab
-net-mcp serve --policy /etc/net-mcp/access.yml \
-  --socket /run/net-mcp/control.sock \
-  --netdisco-config /etc/net-mcp/netdisco.yml
+export GATEWORK_HOME=/srv/gatework GATEWORK_ENVIRONMENT=lab
+area="$GATEWORK_HOME/environments/lab"
+net-mcp serve --policy "$area/config/net-mcp/policy.yml" \
+  --netdisco-config "$area/secrets/providers/netdisco.yml"
 ```
 
 由维护人员在管理主机签发令牌，将返回的 `secret` 交给客户端密钥管理器。
 
 ```sh
-export NET_MCP_CONTROL_SOCKET=/run/net-mcp/control.sock
+export NET_MCP_CONTROL_SOCKET=/srv/gatework/environments/lab/run/net-mcp/control.sock
 net-mcp token issue --actor noc --module netdisco --permission online_read --ttl 8h
 ```
 
@@ -101,18 +98,19 @@ net-mcp token issue --actor noc --module netdisco --permission online_read --ttl
 
 ## 个人 stdio
 
-使用独立系统账号、数据目录和个人只读凭据。将以下内容保存为权限 `0600` 的 `/home/noc/netdisco.yml`。
+在个人账号下初始化独立根目录。为 `personal` 环境配置 `config/environment.yml` 和 `config/devices.yml`，将以下内容保存为权限 `0600` 的 `~/.gatework/environments/personal/secrets/providers/netdisco.yml`。
 
 ```yaml
 environment: personal
 url: https://netdisco.example.org
 read_token: "REPLACE_WITH_PERSONAL_READ_ONLY_TOKEN"
-inventory: /home/noc/devices.yml
+inventory: ../../config/devices.yml
 scope: ["site=west"]
 ```
 
 ```sh
-net-mcp --catalog netdisco --netdisco-config /home/noc/netdisco.yml
+export GATEWORK_HOME="$HOME/.gatework" GATEWORK_ENVIRONMENT=personal
+net-mcp --catalog netdisco --netdisco-config "$GATEWORK_HOME/environments/personal/secrets/providers/netdisco.yml"
 ```
 
 该会话仅注册 46 个按设备范围过滤的普通查询，要求显式本地清单和范围。启动时拒绝 `discovery` 或 `management` 配置、额外 `--allow`、部署凭据或与受管服务共用的安全库。标准输出仅供 MCP 通信。持有本地文件的用户可接触其 API 令牌，多用户权限隔离请使用受管 HTTP。
@@ -137,7 +135,7 @@ discovery:
 维护人员可签发仅允许发现的凭据，例如 `net-mcp token issue --actor alice --module netdisco --permission discover --scope site=west --ttl 1h`。使用同一令牌完成以下流程。
 
 1. 调用 `netdisco_change_prepare`，传 `{"device_id":"sw1","request_id":"ticket-314"}`。每次新意图使用新的请求号。重复准备同一意图时复用请求号，保存返回的 `change_id`。
-2. 发起人通过映射的系统账号在管理主机运行 `net-mcp change approve --socket /run/net-mcp/control.sock --id CHANGE_ID`。核对环境、安装、租户、设备、地址、队列账号和摘要。确认默认有效期为 10 分钟。
+2. 发起人通过映射的系统账号在管理主机运行 `net-mcp change approve --socket /srv/gatework/environments/lab/run/net-mcp/control.sock --id CHANGE_ID`。核对环境、安装、租户、设备、地址、队列账号和摘要。确认默认有效期为 10 分钟。
 3. 调用 `netdisco_change_execute`，只传 `{"change_id":"返回的32位ID"}`。执行前重新核对授权、清单、设备身份、配置和在途作业，并在本地持久化提交意图。每个变更最多提交一次。网关不接收作业动作、目标 IP、批量列表或额外参数。
 4. 用相同 `change_id` 调用 `netdisco_change_verify`。统一入口直接提供准备和执行工具，复核通过 `netops_operation_run` 调用 `netdisco.change.verify`。管理主机可用 `net-mcp audit list --change CHANGE_ID` 查审计记录。
 

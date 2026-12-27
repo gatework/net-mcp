@@ -18,7 +18,6 @@ import (
 
 	"github.com/gatework/net-mcp/internal/querycli"
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/v2/bootstrap"
 )
 
 const controlUsage = `net-mcp token issue --actor USER [--module MODULE] [--permission PERMISSION] [--scope SELECTOR] [--ttl 720h]
@@ -29,7 +28,7 @@ net-mcp audit list|export [--actor USER] [--device DEVICE] [--change CHANGE_ID] 
 net-mcp audit show --id EVENT_ID
 net-mcp change approve --id CHANGE_ID
 net-mcp change issue-token --id CHANGE_ID --out ABSOLUTE_FILE
-所有命令可用 --socket PATH 或 NET_MCP_CONTROL_SOCKET 指定本机管理套接字。
+默认连接当前环境 run/net-mcp/control.sock。管理客户端可用 --socket 或 NET_MCP_CONTROL_SOCKET 显式连接受信服务端的绝对路径。
 使用 --json 或 --format=json 输出一份结构化结果。签发和轮换令牌时还需 --out 私有目录内的新文件绝对路径。
 audit export 默认逐行输出 JSON。change approve 始终在本机终端显示计划并要求人工输入摘要。
 `
@@ -78,10 +77,13 @@ func controlOptions(ctx context.Context, args []string, jsonMode bool) (controlR
 		return req, "", fmt.Errorf("%w: %w", errControlArguments, err)
 	}
 	if socket == "" {
-		socket, err = defaultControlPath(ctx)
-		if err != nil {
-			return req, "", fmt.Errorf("%w: %w", errControlConfig, err)
+		planned, lookupErr := defaultControlPath(ctx)
+		if lookupErr != nil {
+			return req, "", fmt.Errorf("%w: %w", errControlConfig, lookupErr)
 		}
+		socket = planned
+	} else if err := security.CheckEndpoint(socket); err != nil {
+		return req, "", fmt.Errorf("%w: %w", errControlConfig, err)
 	}
 	if !filepath.IsAbs(socket) {
 		return req, "", fmt.Errorf("%w: control socket path must be absolute", errControlConfig)
@@ -90,16 +92,15 @@ func controlOptions(ctx context.Context, args []string, jsonMode bool) (controlR
 }
 
 func defaultControlPath(ctx context.Context) (string, error) {
-	home, _ := os.UserHomeDir()
-	layout := bootstrap.Env{App: "net-mcp", Home: home, Environ: bootstrap.Environ(os.Environ())}
+	layout := processLayout()
 	if layout.DataRoot() == "" {
-		return "", errors.New("set HOME, GATEWORK_DATA_HOME or NET_MCP_CONTROL_SOCKET")
+		return "", errors.New("set HOME or GATEWORK_HOME")
 	}
 	profile, err := layout.ReadEnvironment(ctx, "", "")
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(layout.ToolDir(layout.EnvironmentName(profile)), "control.sock"), nil
+	return controlPath(layout, layout.EnvironmentName(profile), "")
 }
 
 func parseControl(args []string, jsonMode bool) (controlRequest, string, error) {

@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 
+import lab_layout
 import routing_fixture
 import stdio_client
 
@@ -56,25 +57,23 @@ def fingerprint(root, excluded=()):
 
 def seed_fixture(root, fixture):
     root.mkdir(mode=0o700)
-    profiles = root / "config/environments"
-    profiles.mkdir(parents=True)
-    (profiles / "lab.yml").write_text("inventory: devices.yml\n")
+    profiles = lab_layout.init(root)
+    (profiles / "environment.yml").write_text("inventory: devices.yml\n")
     (profiles / "devices.yml").write_text("devices:\n"
         "  - {id: LAB-EDGE, name: LAB-EDGE, site: campus, platform: cisco_nxos, mgmt: 127.0.0.1}\n"
         "  - {id: AC, site: campus, platform: h3c_wireless, mgmt: 127.0.0.2}\n")
-    subprocess.run([fixture, "routing", root / "data/v2"], check=True, cwd=root)
+    subprocess.run([fixture, "routing", lab_layout.lab(root) / "data/environment.sqlite"], check=True, cwd=root)
 
 
 def new_environment(root):
-    return {"HOME": str(root), "PATH": "/usr/bin:/bin", "GATEWORK_CONFIG_HOME": str(root / "config"),
-            "GATEWORK_DATA_HOME": str(root / "data"), "GATEWORK_ENVIRONMENT": "lab", "EXPECT_RECORD": "off"}
+    return {"HOME": str(root), "PATH": "/usr/bin:/bin", "GATEWORK_HOME": str(lab_layout.root(root)), "GATEWORK_ENVIRONMENT": "lab", "EXPECT_RECORD": "off"}
 
 
 @contextlib.contextmanager
 def service(binary, seed, root, cases):
     shutil.copytree(seed, root)
     env = new_environment(root)
-    policy, sock = root / "policy.json", root / "control.sock"
+    policy, sock = lab_layout.service_paths(env)
     def actor(case):
         return "case-" + case.lower()
     cfg = {"environment": "lab", "maintainers": [str(os.geteuid())],
@@ -204,7 +203,7 @@ def offline(args, seed, tmp, cases):
     stdio = tmp / "stdio"
     shutil.copytree(seed, stdio)
     result = {"stdio": compact_stdio(args.net_mcp, stdio), "cases": []}
-    batches = json.loads(subprocess.check_output([args.fixture, "routing-ledger", seed / "data/v2"]))
+    batches = json.loads(subprocess.check_output([args.fixture, "routing-ledger", lab_layout.root(seed)]))
     with service(args.net_mcp, seed, tmp / "http", [{"id": "regression"}]) as (base, issue, audit):
         token = issue("catalog")
         client = MCP(base, token)
@@ -386,13 +385,13 @@ def domain_state(root):
     # Some SQLite builds cannot open a closed WAL-mode database read-only
     # without creating its shared-memory index. Only the quiescent fixture
     # without a journal can be treated as immutable. Never ignore a live WAL.
-    path = root / "data/v2/lab.sqlite"
+    path = lab_layout.lab(root) / "data/environment.sqlite"
     journaled = any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-journal"))
     mode = "mode=ro" if journaled else "mode=ro&immutable=1"
     with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?" + mode, uri=True)) as db:
         business = hashlib.sha256("\n".join(db.iterdump()).encode()).hexdigest()
-    evidence = root / "data/v2/environments/lab"
-    return business, fingerprint(root / "config"), fingerprint(evidence, [evidence / "tools/net-mcp"])
+    evidence = lab_layout.lab(root)
+    return business, fingerprint(evidence / "config", [evidence / "config/net-mcp"]), fingerprint(evidence, [evidence / "data/security", evidence / "run", evidence / "config/net-mcp", path])
 
 
 

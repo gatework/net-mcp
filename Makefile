@@ -41,3 +41,12 @@ release-archives:
 .PHONY: verify-firemon-candidate
 verify-firemon-candidate:
 	sh scripts/verify-firemon-candidate.sh
+
+# This module resolves the full suite, so the test also works outside go.work.
+CHECK_EXTRA += check-layout
+.PHONY: check-layout
+check-layout:
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+		lib=$$($(GO) list -m -f '{{.Dir}}' github.com/gatework/netops/v2); \
+		$(GO) build -o "$$tmp/netops" github.com/gatework/netops-cli/cmd/netops; \
+		python3 -B "$$lib/scripts/check-layout.py" --resolved --netops "$$tmp/netops"

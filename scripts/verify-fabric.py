@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import zipfile
 
+import lab_layout
 import replay_checks
 import runtime_fixture
 import stdio_client
@@ -59,34 +60,31 @@ regions:
 
 def env_for(directory):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("FABRIC_", "GATEWORK_", "NET_MCP_", "NC_"))}
-    env.update(GATEWORK_CONFIG_HOME=str(directory / "conf"), GATEWORK_DATA_HOME=str(directory / "data"),
+    env.update(GATEWORK_HOME=str(lab_layout.root(directory)),
                GATEWORK_ENVIRONMENT="lab")
     return env
 
 
 def artifact_dir(directory):
-    return directory / "data/v2/environments/lab/artifacts"
+    return lab_layout.lab(directory) / "artifacts"
 
 
 def settings(directory, snapshot=None):
-    content = "environment: lab\nintent: intent.yaml\n"
+    content = "intent: intent.yaml\n"
     if snapshot:
         content += f"snapshot: {snapshot}\nbackup_snapshot: {snapshot}\n"
-    (directory / "conf/fabric.yml").write_text(content)
+    (lab_layout.config(directory) / "fabric.yml").write_text(content)
 
 
 def setup(directory, source, live=False, *, variants=False):
     directory.mkdir(parents=True, exist_ok=False)
-    conf = directory / "conf"
-    profiles = conf / "environments"
-    profiles.mkdir(parents=True)
-    (conf / "netops.yml").write_text("environment: lab\n")
-    (profiles / "lab.yml").write_text("inventory: devices.yml\n")
+    conf = lab_layout.init(directory)
+    (conf / "environment.yml").write_text("inventory: devices.yml\n")
     hosts = ("127.0.0.1",) if live else HOSTS
     names = (LIVE_SWITCH,) if live else (SWITCH, "DC1-LEF02")
     rows = [f"  - {{id: {name}, name: {name}, mgmt: {h}, platform: cisco_nxos, role: leaf}}"
             for name, h in zip(names, hosts)]
-    (profiles / "devices.yml").write_text("devices:\n" + "\n".join(rows) + "\n")
+    (conf / "devices.yml").write_text("devices:\n" + "\n".join(rows) + "\n")
     intent = LIVE_INTENT if live else (source / "testdata/intent.yaml").read_text()
     (conf / "intent.yaml").write_text(intent)
     settings(directory)
@@ -151,7 +149,7 @@ def fabric_server(net_mcp, directory, env, grants="collect,plan,verify"):
 
 def action_catalog(binary):
     def walk(path):
-        text = subprocess.check_output([binary, *path, "--help"], text=True).partition("操作选项：")[0]
+        text = lab_layout.cli_help(binary, *path).partition("操作选项：")[0]
         names = re.findall(r"^  ([a-z][a-z0-9-]*) {2,}\S", text, re.M)
         if not names:
             return {"fabric_" + "_".join(path)}
@@ -226,10 +224,10 @@ def compare_offline(client, binary, directory, snapshot):
     for name in ("cache_status", "snapshot_list", "settings_show", "settings_validate"):
         actual = json_result(client, name, {})
         require(actual == native(binary, directory, *name.split("_"), "--environment", "lab"), f"CLI/MCP disagreement for {name}")
-    config = directory / "conf/fabric.yml"
+    config = lab_layout.config(directory) / "fabric.yml"
     old = config.read_bytes()
     candidate = "candidate-settings.yml"
-    (artifact_dir(directory) / candidate).write_text("environment: lab\nparallel: 2\n")
+    (artifact_dir(directory) / candidate).write_text("parallel: 2\n")
     settings_preview = client.call("fabric_settings_import_preview", {"file": candidate, "replace": True})
     require(settings_preview["status"] == "ok" and config.read_bytes() == old and not config.is_symlink(),
             "settings import preview changed the installed file or failed")
@@ -289,7 +287,7 @@ def resource_parity(net_mcp, binary, directory, source, netops=None):
     artifacts = artifact_dir(directory)
     snapshot = import_fixture(binary, directory)
     settings(directory, snapshot)
-    intent = directory / "conf/intent.yaml"
+    intent = lab_layout.config(directory) / "intent.yaml"
     # All-VTEP tenant placement must reject the unobserved border switch.
     # Keep that negative case before exercising saves in the two-leaf lab.
     original = intent.read_bytes()
@@ -381,10 +379,10 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
             addr, key = lab.stdout.readline().strip().split(" ", 1)
             host, port = addr.split(":")
             require(host == "127.0.0.1" and 0 < int(port) < 65536, "unexpected fixture listener")
-            profiles = directory / "conf/environments"
-            (profiles / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
+            conf = lab_layout.config(directory)
+            (conf / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
             # Format 4 binds the SSH profile and execution owner to the reviewed plan.
-            (profiles / "lab.yml").write_text("inventory: devices.yml\nexecution_owner: cli\n"
+            (conf / "environment.yml").write_text("inventory: devices.yml\nexecution_owner: cli\n"
                                               f"ssh: {{port: {port}, known_hosts: known_hosts, "
                                               "login_timeout: 3s, command_timeout: 3s}\n")
             plan = native(binary, directory, "assign", "--save", "--file", str(artifacts / "wiring.yaml"))["plan_id"]
@@ -500,7 +498,7 @@ def codex_jobs(url, token, directory, snapshot, binary):
             and args.get("snapshot") == snapshot and result["result"]["attached"][0]["port"] == "port-channel10",
             "Codex used different endpoint evidence")
     request = scope + "工单要求在 dc1 为 DC1-LEF01 新增名称 review402 的纯二层 VLAN 402。"
-    intent = directory / "conf/intent.yaml"
+    intent = lab_layout.config(directory) / "intent.yaml"
     backup = intent.with_suffix(".yaml.bak")
     before = intent.read_bytes()
     calls = codex_job(url, token, directory, request + "本次只预览资源分配，确认 L2VNI；待正式登记。",
@@ -558,7 +556,7 @@ def main():
             lab = args.lab.resolve()
             lab.mkdir(parents=True, exist_ok=False)
         else:
-            lab = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="net-mcp-fabric-"))).resolve()
+            lab = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp", prefix="net-mcp-fabric-"))).resolve()
         fixture = args.ssh_fixture.resolve(strict=True) if args.ssh_fixture else lab / "fixture-ssh"
         if not args.ssh_fixture:
             subprocess.run(["go", "build", "-o", fixture, "./testdata/stoneos"], cwd=ROOT, check=True)

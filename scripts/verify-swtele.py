@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import tempfile
 
+import lab_layout
 import replay_checks
 import runtime_fixture
 import stdio_client
@@ -31,18 +32,15 @@ MACS = ("0200.0000.0071", "0200.0000.0072")
 
 def setup(directory, hosts):
     directory.mkdir(parents=True, exist_ok=False)
-    profiles = directory / "conf/environments"
-    profiles.mkdir(parents=True)
-    (profiles / "lab.yml").write_text("inventory: devices.yml\n")
+    profiles = lab_layout.init(directory)
+    (profiles / "environment.yml").write_text("inventory: devices.yml\n")
     rows = [f"  - {{id: {name}, name: {name}, mgmt: {host}, platform: cisco_nxos, site: campus, role: {role}}}"
             for host, name, role in zip(hosts, DEVICES, ("access", "core"))]
     (profiles / "devices.yml").write_text("devices:\n" + "\n".join(rows) + "\n")
-    (directory / "conf/netops.yml").write_text("environment: lab\n")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GATEWORK_", "NC_", "ND_", "NET_MCP_", "SWTELE_"))}
-    env.update(HOME=str(directory), GATEWORK_CONFIG_HOME=str(directory / "conf"),
-               GATEWORK_DATA_HOME=str(directory / "data"), GATEWORK_ENVIRONMENT="lab")
+    env.update(HOME=str(directory), GATEWORK_HOME=str(lab_layout.root(directory)), GATEWORK_ENVIRONMENT="lab")
     (directory / "env.sh").write_text("".join(f"export {k}={shlex.quote(env[k])}\n"
-                                              for k in ("GATEWORK_CONFIG_HOME", "GATEWORK_DATA_HOME", "GATEWORK_ENVIRONMENT")))
+                                              for k in ("GATEWORK_HOME", "GATEWORK_ENVIRONMENT")))
     return env
 
 
@@ -127,9 +125,9 @@ def switch(directory, executable, capture, env, mode="--nxos"):
             addr, key = proc.stdout.readline().strip().split(" ", 1)
             host, port = addr.split(":")
             require(host == "127.0.0.1", "fixture must listen on loopback")
-            profiles = directory / "conf/environments"
+            profiles = lab_layout.config(directory)
             (profiles / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
-            (profiles / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
+            (profiles / "environment.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
                                               "login_timeout: 10s, command_timeout: 15s}\n")
             env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture")
             yield trace
@@ -353,7 +351,7 @@ def action_sweep(directory, cli, binary):
                 require(actual.pop("request_id") and expected.pop("request_id"), "missing report request IDs")
             require(actual == expected and expected, f"{name} {fmt} export differs from native")
         root = swtele_actions.environment_dir(directory) / "artifacts"
-        (root / "candidate.yml").write_text("environment: lab\n")
+        (root / "candidate.yml").write_text("{}\n")
         for name, args in (("ledger_prune_preview", {}),
                            ("settings_import_preview", {"file": "candidate.yml", "replace": True})):
             result = client.call("swtele_" + name, args)
@@ -376,7 +374,7 @@ def main():
             lab = args.lab.resolve()
             lab.mkdir(parents=True, exist_ok=False)
         else:
-            lab = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="swtele-mcp-"))).resolve()
+            lab = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp", prefix="swtele-mcp-"))).resolve()
         # Other suite modules can be rebuilt concurrently in a shared checkout.
         bindir = lab / "bin"
         bindir.mkdir()

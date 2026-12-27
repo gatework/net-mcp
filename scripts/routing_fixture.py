@@ -5,6 +5,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import lab_layout
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -20,7 +22,9 @@ def enrich(root, scratch):
     for name, source in zip(modules, sources):
         suite = runpy.run_path(str(ROOT / "scripts" / ("verify-" + name + ".py")))
         module = scratch / name
-        config, binary = module / "conf", bins / name
+        config, binary = lab_layout.config(module), bins / name
+        index = lab_layout.config(root) / "devices.yml"
+        previous = index.read_text()
         if name == "bam":
             with suite["bam_api"](module) as (api, cert):
                 suite["lab"](module, api.server_port, cert)
@@ -34,7 +38,6 @@ def enrich(root, scratch):
                     raise RuntimeError("unexpected BAM fixture requests")
             # BAM retains endpoint identity as part of its evidence namespace;
             # keep the loopback URL after closing the fixture listener.
-            shutil.copytree(config / "environments/lab", root / "config/environments/lab", dirs_exist_ok=True)
         elif name == "swtele":
             hosts = ("127.0.0.1", "127.0.0.3")
             suite["setup"](module, hosts)
@@ -43,7 +46,7 @@ def enrich(root, scratch):
                 snapshot = cli(binary, isolated(root, module), "cache", "import", capture)["snapshot"]
                 cli(binary, isolated(root, module), "ledger", "build", "--snapshot", snapshot)
         else:
-            artifacts = module / "data/v2/environments/lab/artifacts"
+            artifacts = lab_layout.lab(module) / "artifacts"
             if name == "firemon":
                 suite["prepare"](module)
                 source_path = artifacts / "backups"
@@ -58,18 +61,22 @@ def enrich(root, scratch):
                     f.write("snapshot: " + snap + "\n")
         # Inventory selectors must see the same identities as the imported
         # captures. LAB-EDGE already belongs to the shared NetOps collection.
-        with (root / "config/environments/devices.yml").open("a") as f:
-            for row in (config / "environments/devices.yml").read_text().splitlines()[1:]:
+        with index.open("w") as f:
+            f.write(previous)
+            for row in (config / "devices.yml").read_text().splitlines()[1:]:
                 if row.strip() and "id: LAB-EDGE," not in row:
                     f.write(row + "\n")
         for config_file in config.glob("*"):
-            if config_file.is_file():
-                shutil.copyfile(config_file, root / "config" / config_file.name)
+            if config_file.is_file() and config_file.name not in {"devices.yml", "environment.yml"}:
+                shutil.copyfile(config_file, lab_layout.config(root) / config_file.name)
 
 
 def isolated(seed, module):
-    return {"HOME": str(module), "PATH": "/usr/bin:/bin", "GATEWORK_CONFIG_HOME": str(module / "conf"),
-            "GATEWORK_DATA_HOME": str(seed / "data"), "GATEWORK_ENVIRONMENT": "lab", "EXPECT_RECORD": "off"}
+    # The disposable seed now owns both configuration and data. Use the
+    # source inventory only while generating each module's scoped evidence.
+    shutil.copytree(lab_layout.config(module), lab_layout.config(seed), dirs_exist_ok=True)
+    return {"HOME": str(module), "PATH": "/usr/bin:/bin",
+            "GATEWORK_HOME": str(lab_layout.root(seed)), "GATEWORK_ENVIRONMENT": "lab", "EXPECT_RECORD": "off"}
 
 
 def cli(binary, env, *args):

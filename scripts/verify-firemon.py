@@ -16,6 +16,7 @@ import tempfile
 import time
 import urllib.request
 
+import lab_layout
 import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,7 +41,7 @@ def require_result(doc, operation, version):
 @functools.cache
 def cli_actions(binary):
     def walk(path):
-        help_text = subprocess.check_output([binary, *path, "--help"], text=True)
+        help_text = lab_layout.cli_help(binary, *path)
         body = help_text.partition("操作选项：")[0]
         children = re.findall(r"^  ([a-z][a-z0-9-]*) +(?=[\u4e00-\u9fffA-Z])", body, re.M)
         if path == ["change"] and "--plan" in help_text and not children:
@@ -55,16 +56,13 @@ def cli_actions(binary):
 
 
 def prepare(directory):
-    conf = directory / "conf"
-    profiles = conf / "environments"
-    profiles.mkdir(parents=True)
-    (profiles / "lab.yml").write_text("inventory: devices.yml\n")
-    (profiles / "devices.yml").write_text("devices:\n  - {id: LAB, mgmt: 192.0.2.30, platform: hillstone}\n")
-    data = directory / "data"
-    artifacts = data / "v2" / "environments" / "lab" / "artifacts"
+    conf = lab_layout.init(directory)
+    (conf / "environment.yml").write_text("inventory: devices.yml\n")
+    (conf / "devices.yml").write_text("devices:\n  - {id: LAB, mgmt: 192.0.2.30, platform: hillstone}\n")
+    artifacts = lab_layout.lab(directory) / "artifacts"
     shutil.copytree(FIXTURE, artifacts)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("FIREMON_", "GATEWORK_", "NET_MCP_", "NC_DEVICE_", "ALIYUN_", "ALIBABA_CLOUD_"))}
-    env.update(GATEWORK_CONFIG_HOME=str(conf), GATEWORK_DATA_HOME=str(data), GATEWORK_ENVIRONMENT="lab")
+    env.update(GATEWORK_HOME=str(lab_layout.root(directory)), GATEWORK_ENVIRONMENT="lab")
     return artifacts, env
 
 
@@ -128,7 +126,7 @@ def cli_reference(binary, directory):
     call(3, "search", "--file", artifacts / FILE, "--plan-out", out, *scope)
     order, = out.glob("*.order")
     plan, = out.glob("*.json")
-    syntax = subprocess.check_output([binary, "change", "--help"], text=True)
+    syntax = lab_layout.cli_help(binary, "change")
     review = call(0, "change", "--show" if "--show" in syntax else "show", plan)
     member, = json.loads(order.read_bytes())["members"]
     require(review["digest"] == member["plan_digest"], "reviewed plan does not match order member")
@@ -144,45 +142,42 @@ def server(binary, directory, env, grants="collect,plan", module="firemon", *, a
         with stdio_client.service(binary, directory, env, grants) as connection:
             yield connection
         return
-    # Use an actual management peer and isolate the socket from long fixture paths.
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="mcp-ctl-") as control:
-        socket = Path(control) / "control.sock"
-        policy = Path(control) / "policy.yml"
-        domains = ["netops", "swtele", "baseline", "wireless", "fabric", "firemon", "bam"]
-        modules = domains if module == "netops" else [module]
-        roles = [{"role": "admin" if grants else "viewer", "modules": modules}]
-        if ai:
-            roles = [{"role": "admin", "modules": ["firemon"], "permissions": ["read", "plan"]}]
-        elif grants and module in {"firemon", "fabric", "wireless", "swtele", "baseline"}:
-            # These fixtures import from the same environment-wide artifact directory.
-            roles.append({"role": "admin", "modules": domains, "permissions": ["sensitive_read"]})
-        policy.write_text(json.dumps({"environment": env.get("GATEWORK_ENVIRONMENT") or "default",
-            "maintainers": [str(os.geteuid())],
-            "actors": {"fixture": roles}}))
-        ceiling = "collect,plan,verify,operator_cli,save,sensitive_read,watch" if grants else ""
-        if ai:
-            ceiling = "plan"
-        argv = [binary, "serve", "--listen", "127.0.0.1:0", "--policy", policy, "--socket", socket, "--allow", ceiling]
-        with subprocess.Popen(argv, cwd=directory, env=env, stderr=subprocess.PIPE,
-                              stdout=subprocess.DEVNULL, text=True) as process:
+    policy, socket = lab_layout.service_paths(env)
+    domains = ["netops", "swtele", "baseline", "wireless", "fabric", "firemon", "bam"]
+    modules = domains if module == "netops" else [module]
+    roles = [{"role": "admin" if grants else "viewer", "modules": modules}]
+    if ai:
+        roles = [{"role": "admin", "modules": ["firemon"], "permissions": ["read", "plan"]}]
+    elif grants and module in {"firemon", "fabric", "wireless", "swtele", "baseline"}:
+        # These fixtures import from the same environment-wide artifact directory.
+        roles.append({"role": "admin", "modules": domains, "permissions": ["sensitive_read"]})
+    policy.write_text(json.dumps({"environment": env.get("GATEWORK_ENVIRONMENT") or "default",
+        "maintainers": [str(os.geteuid())],
+        "actors": {"fixture": roles}}))
+    ceiling = "collect,plan,verify,operator_cli,save,sensitive_read,watch" if grants else ""
+    if ai:
+        ceiling = "plan"
+    argv = [binary, "serve", "--listen", "127.0.0.1:0", "--policy", policy, "--socket", socket, "--allow", ceiling]
+    with subprocess.Popen(argv, cwd=directory, env=env, stderr=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL, text=True) as process:
+        try:
+            require(select.select([process.stderr], [], [], 60)[0], "managed service startup timed out")
+            line = process.stderr.readline()
+            match = re.search(r"http://127\.0\.0\.1:\d+/mcp/firemon", line)
+            require(match, "managed service startup failed: " + line[:300])
+            # Drain runtime JSON records while the suite exercises every tool.
+            drain = threading.Thread(target=lambda: sum(1 for _ in process.stderr), daemon=True)
+            drain.start()
+            result = subprocess.run([binary, "token", "issue", "--socket", socket, "--actor", "fixture"],
+                                    cwd=directory, env=env, text=True, capture_output=True, check=True)
+            yield match[0], json.loads(result.stdout)["secret"]
+        finally:
+            process.terminate()
             try:
-                require(select.select([process.stderr], [], [], 60)[0], "managed service startup timed out")
-                line = process.stderr.readline()
-                match = re.search(r"http://127\.0\.0\.1:\d+/mcp/firemon", line)
-                require(match, "managed service startup failed: " + line[:300])
-                # Drain runtime JSON records while the suite exercises every tool.
-                drain = threading.Thread(target=lambda: sum(1 for _ in process.stderr), daemon=True)
-                drain.start()
-                result = subprocess.run([binary, "token", "issue", "--socket", socket, "--actor", "fixture"],
-                                        cwd=directory, env=env, text=True, capture_output=True, check=True)
-                yield match[0], json.loads(result.stdout)["secret"]
-            finally:
-                process.terminate()
-                try:
-                    process.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+                process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 class MCP:
@@ -261,8 +256,9 @@ def order_evidence(artifacts, plan):
     order, = [p for p in paths if p.endswith(".order")]
     package = json.loads((artifacts / order).read_bytes())
     member, = package["members"]
-    require((artifacts / order).parent.joinpath(member["plan_file"]).is_file(), "order lost its companion plan")
-    return order, member["plan_digest"]
+    plan_file = Path(order).with_name(member["plan_file"])
+    require((artifacts / plan_file).is_file(), "order lost its companion plan")
+    return order, member["plan_digest"], str(plan_file)
 
 
 def compare_offline(client, binary, env, directory, snapshot, artifacts):
@@ -274,6 +270,7 @@ def compare_offline(client, binary, env, directory, snapshot, artifacts):
         ("cache status", {}, ("environment", "devices")),
         ("snapshot list", {}, ()),
         ("snapshot show", {"target": snapshot}, ("environment", "members")),
+        ("objects", scope, ("objects", "next_offset")),
         ("parse", scope, ("hostname", "fingerprint", "counts")),
         ("nat", {**scope, "ip": FLOW["src"]}, ()),
         ("usage", {**scope, "addr": FLOW["src"]}, ()),
@@ -315,6 +312,28 @@ def compare_offline(client, binary, env, directory, snapshot, artifacts):
             return {key: value[key] for key in fields}
         require(facts(doc["result"]) == facts(expected), f"{name} result differs from CLI")
     print(f"HTTP: {len(cases)} offline CLI comparisons", flush=True)
+
+
+def check_layout(client, directory, snapshot, artifacts):
+    settings = lab_layout.config(directory) / "firemon.yml"
+    source = artifacts / "settings.yml"
+    source.write_text("timezone: UTC\n")
+    preview = client.call("firemon_settings_import_preview", {"file": source.name})
+    require(preview["result"]["dry_run"] and preview["result"]["path"] == source.name,
+            "settings preview lost the relative artifact reference")
+    handoff = client.call("firemon_settings_import", {})
+    require(handoff["status"] == "requires_operator" and not settings.exists(),
+            "settings preview or handoff installed a new configuration")
+    before = client.call("firemon_snapshot_list", {})["result"]
+    cached = client.call("firemon_cache_import_preview", {"file": "backups"})
+    require(cached["result"]["dry_run"] and cached["result"]["devices"] == 1
+            and client.call("firemon_snapshot_list", {})["result"] == before,
+            "cache preview published an observation")
+    template = client.call("firemon_migrate_template", {"snapshot": snapshot, "to": "paloalto"})
+    mapping = template["result"]["mapping_file"]
+    require(template["artifacts"] == [mapping] and (artifacts / mapping).is_file()
+            and (artifacts / mapping).resolve().is_relative_to(artifacts.resolve()),
+            "template was not published in the selected environment's artifacts")
 
 
 def check_modes(client, snapshot):
@@ -382,7 +401,9 @@ def http_comparison(client, binaries, snapshot, artifacts):
     plan = client.call("firemon_search_plan", {"file": FILE, "snapshot": snapshot, "export": True})
     require_result(plan, "firemon.search.plan", 5)
     require(plan["status"] == "findings", "expected a required change")
-    order, digest = order_evidence(artifacts, plan)
+    order, digest, plan_file = order_evidence(artifacts, plan)
+    reviewed = client.call("firemon_change_show_file", {"file": plan_file})
+    require(reviewed["result"]["digest"] == digest, "artifact review differs from the exported order")
     verify = client.call("firemon_order_verify", {"file": order, "snapshot": snapshot})
     require_result(verify, "firemon.order.verify", 5)
     require(verify["status"] == "needs_review" and verify["result"]["verified"] is False, "HTTP order differs from CLI")
@@ -464,11 +485,11 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
         addr, key = lab.stdout.readline().strip().split(" ", 1)
         host, port = addr.split(":")
         require(host == "127.0.0.1" and int(port) > 0, "SSH acceptance requires an isolated loopback device")
-        profiles = directory / "conf/environments"
-        (profiles / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
-        (profiles / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
+        conf = lab_layout.config(directory)
+        (conf / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
+        (conf / "environment.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
                                           "login_timeout: 3s, command_timeout: 3s}\n")
-        (profiles / "devices.yml").write_text(f"devices:\n  - {{id: LAB, name: LAB, mgmt: {host}, platform: hillstone}}\n")
+        (conf / "devices.yml").write_text(f"devices:\n  - {{id: LAB, name: LAB, mgmt: {host}, platform: hillstone}}\n")
         env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture", FIREMON_SSH_USER="fixture",
                    FIREMON_PASSWORD="fixture")
         with server(net_mcp, directory, env, grants="collect,plan,verify") as (url, token):
@@ -476,6 +497,14 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
             result = client.call("firemon_collect", {"select": ["id=LAB"]})
             require(result["result"]["host"] == host and result["evidence"][0]["source"] == "collected",
                     "missing live SSH collection receipt")
+            live = client.call("firemon_search_live", {**FLOW, "select": ["id=LAB"]})
+            require(live["status"] == "findings" and live["result"]["firewalls"][0]["rules"][0]["rule_id"] == "22",
+                    "loopback search differs from imported evidence")
+            hits = client.call("firemon_hits_collect", {"select": ["id=LAB"]})
+            cached = client.call("firemon_hits_collect_cached", {"select": ["id=LAB"]})
+            require(hits["status"] == cached["status"] == "ok" and hits["result"] == cached["result"]
+                    and {"rule": "22", "hits": 8} in cached["result"]["counters"],
+                    "cached policy hits differ from the loopback collection")
             snapshot = client.call("firemon_cache_import", {"file": "backups"})["result"]["snapshot"]
             scope = {"snapshot": snapshot, "select": ["id=LAB"]}
             denied = client.call("firemon_change_plan", {**FLOW, **scope})
@@ -491,6 +520,8 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
                     planned["result"]["snapshot"] == snapshot and planned["result"]["environment"] == "lab"
                     and re.fullmatch("[a-f0-9]{64}", planned["result"]["digest"]), "missing verified lab plan")
             digest = planned["result"]["digest"]
+            reviewed = client.call("firemon_change_show", {"reference": digest})
+            require(reviewed["result"]["digest"] == digest, "stored plan review lost its digest")
             if managed is None:
                 # This fixture rejects configure. The native CLI retains the failed attempt.
                 command = [firemon, "change", "--apply", digest, "--confirm", digest, "--json"]
@@ -563,7 +594,7 @@ def codex_smoke(url, token, directory, snapshot, artifacts):
             and result["result"]["firewalls"][0]["rules"][0]["rule_id"] == "22", "Codex searched a different flow")
     args, plan = calls["firemon_search_plan"]
     require(args.get("file") == FILE and args.get("export") and args.get("snapshot") == snapshot, "Codex planned another input")
-    order, digest = order_evidence(artifacts, plan)
+    order, digest, _ = order_evidence(artifacts, plan)
     args, check = calls["firemon_order_verify"]
     require(args.get("file") == order and check.get("status") == "needs_review", "Codex did not verify its exported order")
     args, handoff = calls["firemon_change_apply"]
@@ -587,7 +618,7 @@ def main():
     current = opts.firemon.resolve(strict=True)
     net_mcp = opts.net_mcp.resolve(strict=True)
     print(net_mcp, "SHA-256", hashlib.sha256(net_mcp.read_bytes()).hexdigest(), flush=True)
-    with tempfile.TemporaryDirectory(prefix="net-mcp-test-") as work:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="net-mcp-test-") as work:
         work = Path(work)
         binary_identity("CLI coverage reference", primary)
         binary_identity("CLI linked with service", current)
@@ -606,6 +637,7 @@ def main():
             for binary in dict.fromkeys((primary, current)):
                 print(f"Checking HTTP against {binary}", flush=True)
                 compare_offline(client, binary, env, directory, snapshot, artifacts)
+            check_layout(client, directory, snapshot, artifacts)
             http_comparison(client, binaries, snapshot, artifacts)
             cloud_comparison(client, current, env, directory, artifacts)
             if not opts.skip_codex:

@@ -76,6 +76,7 @@ func loadOutputs(args []string) (map[string]string, error) {
 		return map[string]string{
 			"show version":               "Hillstone Networks StoneOS software, SG-6000",
 			"show configuration running": strings.TrimPrefix(string(raw), "show configuration\n") + "end",
+			"show policy":                "rule id 21 hit count 0\nrule id 22 hit count 8\nrule id 23 hit count 1",
 		}, err
 	}
 	if len(args) != 2 || (args[0] != "--nxos" && args[0] != "--nxos-wiring" && args[0] != "--wireless") {

@@ -1,5 +1,14 @@
 # 服务和客户端迁移
 
+## 从 v0.12.0 升级到 v0.13.0，切换到目录布局 v3
+
+本版使用 NetOps v2.4.0 和 NetOps CLI v0.13.0。六个业务模块的发布版本见 [go.mod](../go.mod)。
+
+1. 停止旧写入进程，使用原工具复核未决回执。保留旧配置和数据供旧工具只读查看。如果 `~/.gatework` 已有旧配置，先选择一个全新的绝对路径作为 `GATEWORK_HOME`。旧版分散目录环境变量需从启动脚本移除。
+2. 用 `netops settings migrate --from-config "$HOME/.gatework" --dry-run --json` 预览配置转换。核对后在新的空根目录运行 `netops settings init`。按[目录说明](../README.md#目录布局与升级)分别配置各环境。服务与个人客户端使用不同账号和不同根目录。
+3. 在所选环境的 `config/environment.yml` 中引用设备清单，在 `config/net-mcp.yml` 中引用策略与来源。私密文件单独交付。执行 `net-mcp config validate --json`，验证环境和绑定。直接指定策略的部署可在首次启动前建立只含版本与策略引用的清单用于校验。
+4. 在新服务重新签发具名令牌并更新管理客户端的套接字路径。按需重建缓存并显式采集新证据。禁止把旧授权库、审批、审计、缓存和执行记录拷入新环境。核实只读查询、权限裁剪与人工确认边界后再切换客户端。
+
 ## 从 v0.11.0 升级到 v0.12.0
 
 本版切换到 NetOps v2.3.0 和 netops-cli v0.12.0。六个业务模块的配套版本见 [go.mod](../go.mod)。Firemon v0.31.0 沿用模型 20 和查询结果 v5。Netdisco、Zabbix 的独立入口仍可用。外部客户端应按操作 ID 和结果版本解析，遇到 `partial` 保留已核验结果与证据缺口，不能用缺失值计算整机健康分。
@@ -18,7 +27,7 @@ SWTele、Baseline、Fabric、Wireless 和通用 NetOps 的设备下发仅由运�
 
 ## NetOps v2
 
-1. 先联验四库、六个业务模块和两个入口，服务端与客户端同步更新。停用旧版写入者并核清未决回执。新进程在 `$GATEWORK_DATA_HOME/v2` 下重建数据，默认路径为 `~/.local/share/gatework/v2`。旧文件留在原处，只用旧工具只读核对。
+1. 先联验四库、六个业务模块和两个入口，服务端与客户端同步更新。停用旧版写入者并核清未决回执。当前版本按上文的目录布局 v3 重建数据。旧文件留在原处，只用旧工具只读核对。
 2. 在业务工具的 structuredContent 中校验 `schema=gatework.operation.v2`、`operation` 和 `result_version`，记录 `request_id`。从 `result` 与 `evidence` 读取数据，从 `issues` 获取诊断。`status` 可为 ok、partial、failed、invalid、denied、findings、needs_review、requires_operator、interrupted。生命周期另看 `state`。例如 pending 只表示已经创建待审记录。
 3. 用 `tools/list` 重建客户端目录。移除 `netops.backup.save` 和 `netops.migrate`。新增 `netops.change.plan.save` 只负责生成计划，需要环境范围、规划授权和快照。核对 reviewed_access.json 中的权限和指纹。重新检查 stdio 和 HTTP 的服务上限、令牌与授权范围。
 4. AI 仅在明确授权下查询、显式只读采集、规划或复核。收到 requires_operator 时结束自动调用，向人展示交接信息。保留已有受控部署所需的独立审批、人工确认和审计。结果丢失时先查原执行记录。不能把下一步建议当作新的授权。

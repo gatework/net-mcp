@@ -73,6 +73,23 @@ func TestJSONUsage(t *testing.T) {
 	}
 }
 
+func TestVersionBeforeInstallation(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "uninitialized")
+	t.Setenv("GATEWORK_HOME", root)
+	t.Setenv("GATEWORK_MODULE", "")
+	for _, name := range []string{"net-mcp", "netdisco", "zabbix"} {
+		for _, args := range [][]string{{"--version"}, {"--json", "--version"}, {"--version", "--format=json"}} {
+			var out, diag bytes.Buffer
+			if code := Start(name, args, &out, &diag); code != term.ExitOK || out.Len() != 0 || diag.Len() != 0 {
+				t.Fatalf("%s %q unexpectedly read configuration: %d %s %s", name, args, code, &out, &diag)
+			}
+		}
+	}
+	if os.Getenv("GATEWORK_MODULE") != "" {
+		t.Fatal("version should not bind the process environment")
+	}
+}
+
 func TestRoutes(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ bin, argv, id string }{
@@ -233,6 +250,48 @@ func TestInvalidRemoteReply(t *testing.T) {
 	} {
 		if _, err := in.validateReply(reply); err == nil {
 			t.Error("invalid reply accepted")
+		}
+	}
+}
+
+func TestManagedDiagnosticMetadata(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GATEWORK_HOME", root)
+	t.Setenv("GATEWORK_ENVIRONMENT", "lab")
+	t.Setenv("GATEWORK_LOG_LEVEL", "info")
+	t.Setenv("GATEWORK_DEPLOY_ENV_FILE", "")
+	t.Setenv("NET_MCP_CONFIG", "")
+	conf := filepath.Join(root, "environments", "lab", "config")
+	if err := os.MkdirAll(conf, 0700); err != nil {
+		t.Fatal(err)
+	}
+	configFile(t, root, "gatework.yml", "layout_version: 3\nlogging: {file: {enabled: true}}\n")
+	configFile(t, conf, "net-mcp.yml", "version: 1\nprofiles: {test: https://example.test}\n")
+	logs := filepath.Join(filepath.Dir(conf), "logs", "net-mcp")
+	for _, action := range []string{"config show", "evidence list"} {
+		var out, diag bytes.Buffer
+		code := Run(t.Context(), "net-mcp", strings.Fields(action+" --json"), &out, &diag)
+		var row object
+		if json.Unmarshal(diag.Bytes(), &row) != nil || !json.Valid(out.Bytes()) || row["environment"] != "lab" ||
+			row["module"] != "net-mcp" || row["exit_code"] != float64(code) || row["request_id"] == nil || row["request_id"] == "" || row["duration_ms"] == nil {
+			t.Fatalf("%s: exit %d: %s / %s", action, code, &out, &diag)
+		}
+		if action == "config show" {
+			if _, err := os.Stat(logs); !os.IsNotExist(err) || code != term.ExitOK {
+				t.Fatalf("inspection wrote logs or failed: %d %v", code, err)
+			}
+			continue
+		}
+		entries, err := os.ReadDir(logs)
+		if err != nil || len(entries) != 1 {
+			t.Fatal("unexpected diagnostic files", entries, err)
+		}
+		body, err := os.ReadFile(filepath.Join(logs, entries[0].Name()))
+		if err != nil || !bytes.Equal(body, diag.Bytes()) {
+			t.Fatal("stderr and file disagree", err)
 		}
 	}
 }

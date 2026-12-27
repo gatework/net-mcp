@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import zipfile
 
+import lab_layout
 import replay_checks
 import runtime_fixture
 import stdio_client
@@ -37,34 +38,31 @@ ROWS = [(HOST, IP, "h3c"), ("LAB2-LEF01", "192.0.2.21", "cisco_nxos"),
 
 def env_for(directory):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("BASELINE_", "GATEWORK_", "NET_MCP_", "NC_"))}
-    env.update(GATEWORK_CONFIG_HOME=str(directory / "conf"), GATEWORK_DATA_HOME=str(directory / "data"),
+    env.update(GATEWORK_HOME=str(lab_layout.root(directory)),
                GATEWORK_ENVIRONMENT="lab")
     return env
 
 
 def artifacts(directory):
-    return directory / "data/v2/environments/lab/artifacts"
+    return lab_layout.lab(directory) / "artifacts"
 
 
 def setup(directory, source, live=False):
     """Create a new, isolated Gatework lab. Source is the Baseline checkout root."""
     directory.mkdir(parents=True, exist_ok=False)
-    conf = directory / "conf"
-    profiles = conf / "environments"
-    profiles.mkdir(parents=True)
-    (conf / "netops.yml").write_text("environment: lab\n")
-    (conf / "baseline.yml").write_text("environment: lab\npolicy: policy.yml\n")
+    conf = lab_layout.init(directory)
+    (conf / "baseline.yml").write_text("policy: policy.yml\n")
     (conf / "policy.yml").write_text(POLICY)
     rows = [(HOST, "127.0.0.1", "h3c")] if live else ROWS
-    (profiles / "devices.yml").write_text("devices:\n" + "".join(
+    (conf / "devices.yml").write_text("devices:\n" + "".join(
         f"  - {{id: {name}, name: {name}, mgmt: {ip}, platform: {platform}, vendor: {platform}, site: {name.split('-')[0]}}}\n"
         for name, ip, platform in rows))
-    (profiles / "lab.yml").write_text("inventory: devices.yml\n")
+    (conf / "environment.yml").write_text("inventory: devices.yml\n")
     work = artifacts(directory)
     work.mkdir(parents=True)
     (work / "trial.yml").write_text(POLICY + "    disable: [service.telnet]\n")
     (work / "retired.yml").write_text(POLICY + "text_rules: [{dialect: comware, rules: [{id: retired, title: retired, require: ['^synthetic retired statement$']}]}]\n")
-    (work / "candidate.yml").write_text("environment: lab\nparallel: 2\n")
+    (work / "candidate.yml").write_text("parallel: 2\n")
     if not live:
         cfg = f"{HOST}-{IP}.txt"
         for index, label in enumerate(("before", "after", "missing")):
@@ -149,9 +147,9 @@ def switch(fixture, directory, source):
             address, key = proc.stdout.readline().strip().split(" ", 1)
             host, port = address.split(":")
             require(host == "127.0.0.1" and 0 < int(port) < 65536, "unexpected SSH endpoint")
-            conf = directory / "conf/environments"
+            conf = lab_layout.config(directory)
             (conf / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
-            (conf / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, login_timeout: 3s, command_timeout: 3s}}\n")
+            (conf / "environment.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, login_timeout: 3s, command_timeout: 3s}}\n")
             env = env_for(directory)
             env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture", GATEWORK_BASELINE_PROBE=str(state / "probe.py"))
             yield proc, env
@@ -193,7 +191,7 @@ def rejected(client, name, args):
 
 def catalog(client, binary):
     def walk(path):
-        helptext = subprocess.check_output([binary, *path, "--help"], text=True).partition("操作选项：")[0]
+        helptext = lab_layout.cli_help(binary, *path).partition("操作选项：")[0]
         names = [n for n in re.findall(r"^  ([a-z][a-z0-9-]*) {2,}\S", helptext, re.M) if n not in ("help", "completion")]
         if not names:
             return {"baseline_" + "_".join(path)}
@@ -214,7 +212,7 @@ def catalog(client, binary):
 
 
 def stdio(binary, directory):
-    env = {**env_for(directory), "GATEWORK_DATA_HOME": str(directory / "personal-data")}
+    env = {**env_for(directory), "GATEWORK_HOME": lab_layout.personal(directory)}
     proc = subprocess.Popen([binary], cwd=directory, env=env, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     def request(method, params, identifier=None):
@@ -313,22 +311,22 @@ def reads(client, cli, directory, ids, reference=None):
     inline_draft = call(client,"survey",**scope,draft=True)["result"]
     require("layers:" in str(inline_draft), "inline survey draft missing YAML")
     link = artifacts(directory)/"external-policy.yml"
-    link.symlink_to(directory/"conf/policy.yml")
+    link.symlink_to(lab_layout.config(directory) / "policy.yml")
     rejected(client,"check_trial",{**scope,"policy":link.name})
 
     imp = call(client, "cache_import_preview", file="before")["result"]
     require(imp["snapshot"] == ids["before"] and imp["dry_run"], "import dry-run parity")
-    previous = (directory / "conf/baseline.yml").read_bytes()
+    previous = (lab_layout.config(directory) / "baseline.yml").read_bytes()
     for name in ("settings_show", "settings_validate"):
         require(call(client, name)["status"] == "ok", name)
     require(call(client, "settings_import_preview", file="candidate.yml", replace=True)["status"] == "ok" and
-            previous == (directory / "conf/baseline.yml").read_bytes(), "settings preview mutated installed file")
+            previous == (lab_layout.config(directory) / "baseline.yml").read_bytes(), "settings preview mutated installed file")
     handoff = call(client, "settings_import", file="candidate.yml", replace=True)
     expected = ["baseline", "settings", "import", "--environment", "lab", "--replace=true", "--", "candidate.yml"]
     argv = handoff["result"]["cli"]
     require(handoff["status"] == "requires_operator" and stdio_client.cli_environment(argv) == expected and
             handoff["next_actions"][0]["route"] == argv, f"unexpected settings handoff {handoff}")
-    require(previous == (directory / "conf/baseline.yml").read_bytes(), "settings handoff changed the installed file")
+    require(previous == (lab_layout.config(directory) / "baseline.yml").read_bytes(), "settings handoff changed the installed file")
     for n, a in (("snapshot_show", {"target": "../outside"}), ("cache_import_preview", {"file": "../outside"}),
                  ("check", {"environment": "other"}), ("check_trial", {**scope, "policy": "../policy.yml"}),
                  ("change_verify", {"reference": ids["before"]})):
@@ -606,7 +604,7 @@ def main():
             root = args.lab.resolve()
             root.mkdir(parents=True,exist_ok=False)
         else:
-            root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="baseline-acceptance-"))).resolve()
+            root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp", prefix="baseline-acceptance-"))).resolve()
         fixture = args.ssh_fixture
         if fixture:
             fixture = fixture.resolve(strict=True)
@@ -616,7 +614,7 @@ def main():
         directory = root/"offline"
         env = setup(directory,source)
         ids = seed(cli,directory)
-        policy = directory/"conf/policy.yml"
+        policy = lab_layout.config(directory) / "policy.yml"
         previous = policy.read_bytes()
         try:
             policy.write_bytes((artifacts(directory)/"retired.yml").read_bytes())

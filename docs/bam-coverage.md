@@ -2,7 +2,7 @@
 
 `net-mcp serve` 在 `/mcp/bam` 提供 BAM 工具。HTTP 服务在启动时绑定 Gatework 环境，工具参数不接受 `environment`。聚合 stdio 客户端按各工具声明的参数选择环境。
 
-默认环境读取 `~/.gatework/bam.yml`。环境 `lab` 读取 `~/.gatework/environments/lab/bam.yml`。可用 `GATEWORK_CONFIG_HOME` 更换配置根目录。若通过 `BAM_CONFIG` 为非默认环境指定文件，须在 YAML 顶层声明同名环境，例如 `environment: lab`。使用 HTTPS 连接 BAM，内部 CA 可通过 `bam.ca_file` 指定。凭据由服务进程读取。
+默认环境读取 `~/.gatework/environments/default/config/bam.yml`。环境 `lab` 读取 `~/.gatework/environments/lab/config/bam.yml`。可用 `GATEWORK_HOME` 搬迁整个根目录。`BAM_CONFIG` 仅可指定当前环境 `config/` 下的配置文件，请移除 YAML 顶层的 `environment`。使用 HTTPS 连接 BAM，内部 CA 可通过 `bam.ca_file` 指定。凭据由服务进程读取。
 
 ## 查询与人工交接
 
@@ -21,7 +21,7 @@ MCP 的查询工具读取本地登记或公开快照。缺少快照时，按 `ne
 | 哪些地址属于 DHCP 池，是否已有保留？ | 将网段 CIDR 作为 `network` 传给 `bam_dhcp-pool`，再用 `bam_dhcp_reservation_list` 查看该网段保留记录。 |
 | 部署到了哪台 BDDS，任务是否完成？ | 用 `bam_bdds` 查服务器，用 `bam_deploy_status` 按 `task` 查观测状态。提交部署时向 `bam_deploy` 传入 `service`，取值为 `dns` 或 `dhcp`。提交和持续等待工具均返回人工交接。 |
 
-例如，以 `net-mcp serve --policy /etc/net-mcp/access.yml` 启动，使用拥有 BAM 模块权限的具名 Token 在同一客户端依次调用以下工具。
+例如，以 `net-mcp serve --policy "$GATEWORK_HOME/environments/lab/config/net-mcp/policy.yml"` 启动，使用拥有 BAM 模块权限的具名 Token 在同一客户端依次调用以下工具。
 
 1. `bam_ip`，参数为 `{"target":"192.0.2.20"}`。先读取所选环境的登记。
 2. 需要刷新且已获 online_read 授权时，调用 `bam_ip_refresh` 并传相同参数，记录观测时间和查询 ID。

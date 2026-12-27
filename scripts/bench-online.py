@@ -16,6 +16,8 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 
+import lab_layout
+
 ROOT = Path(__file__).resolve().parents[1]
 wireless = runpy.run_path(str(ROOT / "scripts/verify-wireless.py"))
 require = wireless["require"]
@@ -24,7 +26,7 @@ require = wireless["require"]
 @contextlib.contextmanager
 def controllers(directory, fixture, source):
     wireless["setup"](directory, source, live=True)
-    profile = directory / "conf/environments"
+    profile = lab_layout.config(directory)
     hosts = ("127.0.0.1", "::1")
     (profile / "devices.yml").write_text("devices:\n" + "".join(
         f'  - {{id: ac{i}, platform: h3c_wireless, mgmt: "{host}"}}\n' for i, host in enumerate(hosts)))
@@ -47,7 +49,7 @@ def controllers(directory, fixture, source):
             port = actual_port
             keys.append(f"[{host}]:{port} {key}\n")
         (profile / "known_hosts").write_text("".join(keys))
-        (profile / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts}}\n")
+        (profile / "environment.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts}}\n")
         env = wireless["env_for"](directory)
         env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture")
         yield env, logs
@@ -100,7 +102,7 @@ def cancel_and_reuse(client, log):
         refs = [e["collection_id"] for e in events if e["kind"] == "collection_committed"]
         require(refs and any(e["kind"] == "batch" and e["completed"] == e["total"] == 1 for e in events),
                 "missing native controller progress or durable collection reference")
-        database = log.parent / "data/v2/lab.sqlite"
+        database = lab_layout.lab(log.parent) / "data/environment.sqlite"
         with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
             saved = db.execute("SELECT module FROM v1_collections WHERE collection_id=?", (refs[-1],)).fetchone()
         require(saved == ("wireless",), "progress referred to a missing collection")
@@ -156,7 +158,7 @@ def main():
     parser.add_argument("--ssh-fixture", type=Path, help="prebuilt testdata/stoneos with IPv6 loopback binding")
     parser.add_argument("--wireless-source", type=Path, default=ROOT.parent / "wireless")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="mcp-online-") as tmp:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="mcp-online-") as tmp:
         directory = Path(tmp)
         fixture = args.ssh_fixture
         if not fixture:

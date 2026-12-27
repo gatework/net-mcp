@@ -15,6 +15,8 @@ import (
 	"github.com/gatework/net-mcp/internal/netdisco"
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/targets"
+	"github.com/gatework/netops-cli/gatewayconfig"
+	"github.com/gatework/netops/v2/bootstrap"
 	"github.com/gatework/netops/v2/device"
 	"github.com/gatework/netops/v2/operator"
 )
@@ -82,6 +84,10 @@ func Managed(ctx context.Context, c Config, name, path string, discover bool) (*
 }
 
 func open(ctx context.Context, c Config, r *Runtime, discover bool) (*Runtime, error) {
+	if err := c.CheckPaths(); err != nil {
+		return nil, err
+	}
+	env := layout()
 	r.slots = make(chan struct{}, 4)
 	valid := false
 	defer func() {
@@ -98,7 +104,11 @@ func open(ctx context.Context, c Config, r *Runtime, discover bool) (*Runtime, e
 		if r.managed {
 			r.Netdisco, err = netdisco.NewManaged(data, r.environment, r.path, discover)
 		} else {
-			r.Netdisco, err = netdisco.NewPersonal(data)
+			var base string
+			if env.Managed() {
+				base = filepath.Dir(c.Netdisco)
+			}
+			r.Netdisco, err = netdisco.NewPersonalAt(data, base)
 		}
 		if err != nil {
 			return nil, err
@@ -110,10 +120,9 @@ func open(ctx context.Context, c Config, r *Runtime, discover bool) (*Runtime, e
 			return nil, err
 		}
 	}
-	if r.environment == "" || layout().ToolDir(r.environment) == "" || !filepath.IsAbs(r.path) {
-		return nil, errConfig
+	if err := r.observationRoot(env); err != nil {
+		return nil, err
 	}
-	r.root = filepath.Join(layout().ToolDir(r.environment), "observations")
 	inv, err := r.inventory.Read(ctx, r.path)
 	if err != nil {
 		return nil, errors.New("observe: cannot load inventory")
@@ -139,9 +148,28 @@ func (r *Runtime) Close() {
 	}
 }
 
+func (r *Runtime) observationRoot(env bootstrap.Env) error {
+	if r.environment == "" || !filepath.IsAbs(r.path) {
+		return errConfig
+	}
+	if env.Managed() {
+		r.root = env.Paths(r.environment).Observations()
+		if env.EnvironmentName(nil) != r.environment || env.CheckConfigPath(r.path) != nil || env.CheckPath(r.root) != nil {
+			return errConfig
+		}
+	} else {
+		dir := env.ToolDir(r.environment)
+		if dir == "" {
+			return errConfig
+		}
+		r.root = filepath.Join(dir, "observations")
+	}
+	return nil
+}
+
 func (r *Runtime) openZabbix(path string) error {
 	var cfg zConfig
-	if private(path, &cfg) != nil || cfg.Environment == "" || !validURL(cfg.URL) || strings.TrimSpace(cfg.ReadToken) == "" {
+	if private(path, &cfg) != nil || cfg.Environment == "" || !gatewayconfig.ValidEndpoint(cfg.URL) || strings.TrimSpace(cfg.ReadToken) == "" {
 		return errConfig
 	}
 	if r.managed {
@@ -149,6 +177,9 @@ func (r *Runtime) openZabbix(path string) error {
 			return errConfig
 		}
 	} else {
+		if layout().Managed() && cfg.Inventory != "" && !filepath.IsAbs(cfg.Inventory) {
+			cfg.Inventory = filepath.Join(filepath.Dir(path), cfg.Inventory)
+		}
 		sel, err := device.ParseSelection(cfg.Scope, nil)
 		if err != nil || len(cfg.Scope) == 0 || !filepath.IsAbs(cfg.Inventory) || r.path != "" && r.path != cfg.Inventory {
 			return errConfig

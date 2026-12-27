@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 
+import lab_layout
 import stdio_client
 
 LOCAL_ACTIONS = {"swtele_" + name for name in (
@@ -16,7 +17,7 @@ MCP_ONLY = {"swtele_" + name for name in (
 
 
 def environment_dir(directory):
-    return Path(directory) / "data/v2/environments/lab"
+    return lab_layout.lab(directory)
 
 
 def verify_catalog(actions, tools):

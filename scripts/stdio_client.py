@@ -149,8 +149,8 @@ def local_import(module: str, env: dict, source: Path, *, cli=None) -> dict:
     """Seed an isolated fixture through the operator CLI. No MCP write grant."""
     if module not in ("fabric", "baseline", "swtele", "wireless"):
         raise ValueError("unknown device fixture")
-    if not env.get("GATEWORK_DATA_HOME") or not env.get("GATEWORK_CONFIG_HOME"):
-        raise ValueError("the fixture must set private data and configuration directories")
+    if not env.get("GATEWORK_HOME"):
+        raise ValueError("the fixture must set a private Gatework directory")
     if cli is None:
         with tempfile.TemporaryDirectory(prefix="local-import-") as temp:
             binary = Path(temp) / module

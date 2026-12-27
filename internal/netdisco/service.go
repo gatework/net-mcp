@@ -95,9 +95,18 @@ func NewManaged(data []byte, environment, inventoryPath string, discover bool) (
 
 // NewPersonal binds a dedicated read-only stdio catalog to an explicit local selection.
 func NewPersonal(data []byte) (*Service, error) {
+	return NewPersonalAt(data, "")
+}
+
+// NewPersonalAt resolves a local inventory relative to the provider document.
+// The caller checks its environment boundary before loading the inventory.
+func NewPersonalAt(data []byte, base string) (*Service, error) {
 	cfg, err := decodeConfig(data)
 	if err != nil {
 		return nil, err
+	}
+	if base != "" && cfg.Inventory != "" && !filepath.IsAbs(cfg.Inventory) {
+		cfg.Inventory = filepath.Join(base, cfg.Inventory)
 	}
 	sel, err := device.ParseSelection(cfg.Scope, nil)
 	if err != nil || len(cfg.Scope) == 0 || !filepath.IsAbs(cfg.Inventory) || cfg.Discovery != nil || cfg.Management != nil {

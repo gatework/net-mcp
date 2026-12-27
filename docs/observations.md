@@ -20,46 +20,46 @@
 
 ## 个人配置
 
-建议使用专门目录，目录权限 `0700`，私有文件 `0600`，只读令牌按服务分别签发。配置路径按 `--config`、`NET_MCP_CONFIG`、Gatework 配置目录中的 `net-mcp.yml` 依次选取。引用文件的相对路径从该清单所在目录解析。YAML 仅允许单文档，未知字段、重复标识和环境不一致会被拒绝。
+以下示例在个人账号下使用 `~/.gatework/environments/lab/`，在空根目录先运行 `netops settings init`，再创建 `config/environment.yml` 并填写 `inventory: devices.yml`。建议使用专门目录，目录权限 `0700`，私有文件 `0600`，只读令牌按服务分别签发。配置路径按 `--config`、`NET_MCP_CONFIG`、当前环境的 `config/net-mcp.yml` 依次选取，且必须位于该环境的 `config/`。引用文件的相对路径从该清单所在目录解析。YAML 仅允许单文档，未知字段、重复标识和环境不一致会被拒绝。
 
 示例中的域名、设备地址、ID、绝对路径和令牌都需按实际安装替换。令牌是 YAML 字符串，不会做环境变量或命令替换。`net-mcp.yml` 只保存引用。
 
 ```yaml
 version: 1
-netdisco: netdisco.yml
-zabbix: zabbix.yml
-bindings: bindings.yml
+netdisco: ../secrets/providers/netdisco.yml
+zabbix: ../secrets/providers/zabbix.yml
+bindings: net-mcp/bindings.yml
 ```
 
-`devices.yml` 使用 Gatework 的设备清单格式。
+`config/devices.yml` 使用 Gatework 的设备清单格式。
 
 ```yaml
 devices:
   - {id: sw1, mgmt: 192.0.2.10, site: west, platform: cisco_nxos}
 ```
 
-`netdisco.yml` 的 URL 指向安装根目录。使用租户时另填 `tenant`。个人配置不接受 `management` 或 `discovery`。
+`secrets/providers/netdisco.yml` 的 URL 指向安装根目录。使用租户时另填 `tenant`。个人配置不接受 `management` 或 `discovery`。
 
 ```yaml
 environment: lab
 url: https://netdisco.example.org
 read_token: REPLACE_WITH_NETDISCO_READ_TOKEN
-inventory: /absolute/path/devices.yml
+inventory: ../../config/devices.yml
 scope: ["site=west"]
 ```
 
-`zabbix.yml` 选择对应的 API 主次版本 `"7.4"` 或 `"8.0"`。个人模式下两个来源各自指定范围，指向同一份绝对路径清单。联合操作取两者交集。
+`secrets/providers/zabbix.yml` 选择对应的 API 主次版本 `"7.4"` 或 `"8.0"`。个人模式下两个来源各自指定范围，指向同一份设备清单。相对路径从提供方文件所在目录开始解析。联合操作取两者交集。
 
 ```yaml
 environment: lab
 url: https://zabbix.example.org/api_jsonrpc.php
 version: "7.4"
 read_token: REPLACE_WITH_ZABBIX_READ_TOKEN
-inventory: /absolute/path/devices.yml
+inventory: ../../config/devices.yml
 scope: ["site=west"]
 ```
 
-`bindings.yml` 用清单设备 ID 和规范端口名作为业务键。Netdisco 用管理 IP 和原始端口名，Zabbix 用主机 ID、ifIndex 与精确监控项 ID。将 ID 写成字符串可以保留超出 JavaScript 精确整数范围的值。
+`config/net-mcp/bindings.yml` 用清单设备 ID 和规范端口名作为业务键。Netdisco 用管理 IP 和原始端口名，Zabbix 用主机 ID、ifIndex 与精确监控项 ID。将 ID 写成字符串可以保留超出 JavaScript 精确整数范围的值。
 
 ```yaml
 version: 1
@@ -82,8 +82,7 @@ bindings:
 可只配置 Netdisco 在线读取。启用它的证据功能需填写绑定，单源可以省略绑定中的 `zabbix` 段。单独启用 Zabbix 时沿用设备和端口映射，不需 Netdisco 凭据。主机搜索只返回获准设备已绑定的主机，监控项搜索返回该主机可见的速率候选，读取值和流量要求监控项已绑定。
 
 ```sh
-export GATEWORK_CONFIG_HOME="$HOME/.config/gatework"
-export GATEWORK_DATA_HOME="$HOME/.local/share/gatework-personal"
+export GATEWORK_HOME="$HOME/.gatework" GATEWORK_ENVIRONMENT=lab
 net-mcp config validate --json
 net-mcp config show --json
 netdisco device get --device 192.0.2.10 --json
@@ -94,23 +93,20 @@ zabbix traffic batch --host-id 10624 --item-ids 42002,42003 --since 1h --json
 net-mcp query assurance binding candidates --device sw1 --port Ethernet1/1 --json
 net-mcp diagnose port --device sw1 --port Ethernet1/1 --since 1h --json
 net-mcp diagnose endpoint --ip 198.51.100.7 --json
-net-mcp --catalog assurance --config "$GATEWORK_CONFIG_HOME/net-mcp.yml"
+net-mcp --catalog assurance
 ```
 
 `config show` 只给出模块开关和 profile 名。`config validate` 进行本地结构、清单和绑定检查，在线身份由 `binding check` 核验。最后一条命令在标准输入输出上运行 MCP，也可选择 `zabbix` 或 `netdisco`。个人 stdio 不注册 `refresh`，需要保存时显式使用 CLI。不同账号分开设置数据目录，个人模式拒绝部署凭据环境和含服务安全库的数据根。
 
 ## 托管服务
 
-服务端清单引用 `policy: access.yml`，两个提供方文件移除 `inventory` 和 `scope`。使用 Gatework 套件的 `netops.yml` 选择环境，服务端的身份、权限和目标范围由策略、令牌和部署上限共同决定。
+在独立服务根下的 `config/net-mcp.yml` 追加 `policy: net-mcp/policy.yml`，两个提供方文件移除 `inventory` 和 `scope`。使用环境内的 `config/environment.yml` 指定设备清单，服务端的身份、权限和目标范围由策略、令牌和部署上限共同决定。
 
 ```yaml
-environment: lab
-environments:
-  lab:
-    inventory: devices.yml
+inventory: devices.yml
 ```
 
-`access.yml` 的示例只授权西区读取。按部署实际补充维护人员、独立账号和令牌范围，参见 [HTTP 部署](../README.md#生产-http-服务)。
+`config/net-mcp/policy.yml` 的示例只授权西区读取。按部署实际补充维护人员、独立账号和令牌范围，参见 [HTTP 部署](../README.md#生产-http-服务)。
 
 ```yaml
 environment: lab
@@ -122,10 +118,11 @@ actors:
 ```
 
 ```sh
-net-mcp serve --config /etc/net-mcp/net-mcp.yml --listen 127.0.0.1:8080
+export GATEWORK_HOME=/srv/gatework GATEWORK_ENVIRONMENT=lab
+net-mcp serve --listen 127.0.0.1:8080
 ```
 
-- `/mcp/netdisco` 沿用已有工具和审批边界。`/mcp/zabbix` 仅接入已审查的查询，联合诊断从 `/mcp/assurance` 访问。单独的 `--netdisco-config`、`--zabbix-config`、`--bindings`、`--policy` 可覆盖清单对应路径。
+- `/mcp/netdisco` 沿用已有工具和审批边界。`/mcp/zabbix` 仅接入已审查的查询，联合诊断从 `/mcp/assurance` 访问。单独的 `--netdisco-config`、`--zabbix-config`、`--bindings`、`--policy` 可覆盖清单对应路径，目录约束与清单一致。证据保存在所选环境的 `data/observations/net-mcp/`。
 - `read` 允许历史读取，`online_read` 允许在线查询。保存还需 `--allow collect` 及相应的 `collect` 授权。联合操作逐设备核对三个模块的对应权限。`collect` 也会影响其他模块，部署时为令牌设置最小模块和权限范围。仅在可信环境中开启。
 - 清单每次重新读取并按内容摘要复用解析结果，缺失、重复或非法时停止授权。服务端和长期 stdio 的来源、凭据及绑定在启动时加载，更换后重启会话。Web 服务仍按请求核对访问策略。SDK 不读取配置文件或设置全局日志器。
 

@@ -8,6 +8,7 @@ import runpy
 import subprocess
 import tempfile
 
+import lab_layout
 import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,8 +48,8 @@ def exercise(args, directory):
     env = tele["setup"](directory, ("127.0.0.1",))
     env = {k: v for k, v in env.items() if not k.startswith("NETOPS_")}
     env.update(NETOPS_DEVICE_USERNAME="fixture", NETOPS_DEVICE_PASSWORD="fixture")
-    data = Path(env["GATEWORK_DATA_HOME"]) / "v2"
-    subprocess.run([args.fixture, "evidence", data], check=True)
+    data = lab_layout.lab(directory) / "data"
+    subprocess.run([args.fixture, "evidence", data / "environment.sqlite"], check=True)
     now = datetime.now(timezone.utc).isoformat()
     # Replace the empty CDP answer before export so one ordered command set
     # serves the offline import and the loopback SSH fixture.
@@ -162,7 +163,7 @@ def exercise(args, directory):
             require(reviewed["result"] == cli(args.cli, directory, env, "change", "--show", plan["digest"])["result"],
                     "review differs from the persisted native plan")
             # A durable started journal with no finish marker must stay explicitly incomplete.
-            attempt = subprocess.check_output([args.fixture, "attempt", data / "environments/lab/tools/netops/changes",
+            attempt = subprocess.check_output([args.fixture, "attempt", data / "changes/netops",
                                                plan["digest"]], text=True).strip()
             doc = client.call("netops_change_verify", {"reference": attempt})
             require(doc["result"]["state"] == "incomplete" and doc["result"]["attempt"] == attempt,
@@ -175,7 +176,7 @@ def main():
     for name in ("net-mcp", "cli", "fixture", "ssh"):
         parser.add_argument("--" + name, required=True, type=lambda path: Path(path).resolve(strict=True))
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="netops-routes-") as tmp:
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="netops-routes-") as tmp:
         exercise(args, Path(tmp) / "lab")
 
 

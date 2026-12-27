@@ -14,8 +14,12 @@ DOMAINS = ("netops", "fabric", "wireless", "swtele", "baseline", "firemon", "bam
 # These provider fixtures validate representative end-to-end workflows; their
 # uncovered routes are enumerated in the report. Other domains cover every tool.
 SCENARIOS = {
-    "firemon": ["search", "search_plan", "collect", "change_verify", "change_apply", "order_verify", "change_cloud_review"],
-    "bam": ["ip", "ip_refresh", "dns_zone_list", "dns_zone_list_refresh", "ipam_network_list_refresh", "host", "host_resume", "deploy"],
+    "firemon": ["search", "search_plan", "search_live", "collect", "change_verify", "change_apply", "order_verify",
+                "change_cloud_review", "change_show", "change_show_file", "cache_import_preview", "migrate_template",
+                "objects", "hits_collect", "hits_collect_cached", "settings_import", "settings_import_preview"],
+    "bam": ["ip", "ip_refresh", "dns_zone_list", "dns_zone_list_refresh", "ipam_network_list_refresh", "host",
+            "host_resume", "deploy", "config_show", "config_check", "ipam_address_get", "dns_zone_get",
+            "dns_zone_get_refresh", "ipam_network_get", "ipam_network_get_refresh"],
 }
 
 
@@ -37,50 +41,48 @@ def verify(args, work):
         packages.append("github.com/gatework/netops-cli/cmd/netops")
     go("build", "-trimpath", "-o", str(binary) + os.sep, *packages)
     sources = {name: go("list", "-m", "-f", "{{.Dir}}", module) for name, module in modules.items()}
-    with tempfile.TemporaryDirectory(prefix="private-recordings-", dir=work) as recording:
-        for name in args.domains:
-            if name == "netops":
-                command = ["scripts/verify-netops-routes.py", "--cli", binary / name, "--fixture",
-                           binary / "routefixture", "--ssh", binary / "stoneos"]
-            else:
-                command = [f"scripts/verify-{name}.py", "--" + name, binary / name, "--skip-codex"]
-                if name in ("fabric", "wireless", "baseline"):
-                    command += ["--" + name + "-source", sources[name]]
-                if name == "firemon":
-                    command += ["--stoneos", binary / "stoneos", "--reference-firemon", binary / name,
-                                "--current-version-only"]
-                elif name != "bam":
-                    command += ["--ssh-fixture", binary / "stoneos"]
-                if name in ("bam", "fabric"):
-                    command += ["--netops", binary / "netops"]
-            def exercise(transport):
-                directory = Path(recording) / name / transport
-                directory.mkdir(parents=True)
-                trace = work / f"{name}.{transport}.jsonl"
-                trace.write_text("")  # A previous invocation cannot satisfy this run.
-                trace.chmod(0o600)
-                env = {**os.environ, "GATEWORK_VERIFY_TRACE": str(trace), "GATEWORK_VERIFY_TRANSPORT": transport,
-                       "EXPECT_RECORD_DIR": str(directory), "PYTHONDONTWRITEBYTECODE": "1",
-                       "GATEWORK_VERIFY_FIXTURE": str(binary / "routefixture")}
-                print(f"Verifying {name} over {transport}", flush=True)
-                subprocess.run([sys.executable, *command, "--net-mcp", binary / "net-mcp"], check=True, cwd=ROOT, env=env)
-                required = [name + "_" + suffix for suffix in SCENARIOS.get(name, [])]
-                checked = subprocess.check_output([binary / "routecheck", name, trace, *required], text=True)
-                print(f"{transport} {checked.strip()}", flush=True)
-                catalog = {
-                    row["tool"] for line in trace.read_text().splitlines()
-                    if (row := json.loads(line)).get("schema") and row["tool"].startswith(name + "_")
-                }
-                return transport, catalog, outcomes(name, trace)
+    for name in args.domains:
+        if name == "netops":
+            command = ["scripts/verify-netops-routes.py", "--cli", binary / name, "--fixture",
+                       binary / "routefixture", "--ssh", binary / "stoneos"]
+        else:
+            command = [f"scripts/verify-{name}.py", "--" + name, binary / name, "--skip-codex"]
+            if name in ("fabric", "wireless", "baseline"):
+                command += ["--" + name + "-source", sources[name]]
+            if name == "firemon":
+                command += ["--stoneos", binary / "stoneos", "--reference-firemon", binary / name,
+                            "--current-version-only"]
+            elif name != "bam":
+                command += ["--ssh-fixture", binary / "stoneos"]
+            if name in ("bam", "fabric"):
+                command += ["--netops", binary / "netops"]
+        def exercise(transport):
+            trace = work / f"{name}.{transport}.jsonl"
+            trace.write_text("")  # A previous invocation cannot satisfy this run.
+            trace.chmod(0o600)
+            env = {**os.environ, "GATEWORK_VERIFY_TRACE": str(trace), "GATEWORK_VERIFY_TRANSPORT": transport,
+                   "EXPECT_RECORD": "off", "PYTHONDONTWRITEBYTECODE": "1",
+                   "GATEWORK_VERIFY_FIXTURE": str(binary / "routefixture")}
+            env.pop("EXPECT_RECORD_DIR", None)
+            print(f"Verifying {name} over {transport}", flush=True)
+            subprocess.run([sys.executable, *command, "--net-mcp", binary / "net-mcp"], check=True, cwd=ROOT, env=env)
+            required = [name + "_" + suffix for suffix in SCENARIOS.get(name, [])]
+            checked = subprocess.check_output([binary / "routecheck", name, trace, *required], text=True)
+            print(f"{transport} {checked.strip()}", flush=True)
+            catalog = {
+                row["tool"] for line in trace.read_text().splitlines()
+                if (row := json.loads(line)).get("schema") and row["tool"].startswith(name + "_")
+            }
+            return transport, catalog, outcomes(name, trace)
 
-            coverage, catalogs = {}, {}
-            with ThreadPoolExecutor(max_workers=2 if args.parallel_transports else 1) as pool:
-                for transport, catalog, observed in pool.map(exercise, ("http", "stdio")):
-                    catalogs[transport] = catalog
-                    coverage[transport] = observed
-            report = compare(name, catalogs, coverage)
-            report["unexercised"] = {t: sorted(catalogs[t] - set(coverage[t])) for t in catalogs}
-            (work / (name + ".routes.json")).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+        coverage, catalogs = {}, {}
+        with ThreadPoolExecutor(max_workers=2 if args.parallel_transports else 1) as pool:
+            for transport, catalog, observed in pool.map(exercise, ("http", "stdio")):
+                catalogs[transport] = catalog
+                coverage[transport] = observed
+        report = compare(name, catalogs, coverage)
+        report["unexercised"] = {t: sorted(catalogs[t] - set(coverage[t])) for t in catalogs}
+        (work / (name + ".routes.json")).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
 
 
 def outcomes(name, trace):
