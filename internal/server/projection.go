@@ -9,7 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // View returns only the operations permitted to this request. Cached views

@@ -5,8 +5,8 @@ import (
 	"net/netip"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // Discovery is narrower than a general-purpose device change executor.

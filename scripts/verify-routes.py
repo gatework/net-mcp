@@ -60,7 +60,8 @@ def verify(args, work):
                 trace.write_text("")  # A previous invocation cannot satisfy this run.
                 trace.chmod(0o600)
                 env = {**os.environ, "GATEWORK_VERIFY_TRACE": str(trace), "GATEWORK_VERIFY_TRANSPORT": transport,
-                       "EXPECT_RECORD_DIR": str(directory), "PYTHONDONTWRITEBYTECODE": "1"}
+                       "EXPECT_RECORD_DIR": str(directory), "PYTHONDONTWRITEBYTECODE": "1",
+                       "GATEWORK_VERIFY_FIXTURE": str(binary / "routefixture")}
                 print(f"Verifying {name} over {transport}", flush=True)
                 subprocess.run([sys.executable, *command, "--net-mcp", binary / "net-mcp"], check=True, cwd=ROOT, env=env)
                 required = [name + "_" + suffix for suffix in SCENARIOS.get(name, [])]
@@ -89,10 +90,15 @@ def outcomes(name, trace):
             row = json.loads(line)
             tool = row["tool"]
             doc = row.get("document")
-            if not tool.startswith(name + "_") or not doc or doc["result"] is None:
+            if not tool.startswith(name + "_") or not doc:
                 continue
-            if doc["status"] not in ("error", "invalid", "failed", "interrupted"):
+            if (doc["schema"] != "gatework.operation.v2" or doc["operation"].replace(".", "_") != tool
+                    or not isinstance(doc["request_id"], str) or not doc["request_id"].strip()
+                    or type(doc["result_version"]) is not int or doc["result_version"] < 1):
+                raise RuntimeError(f"{tool}: invalid operation identity or version")
+            if doc["result"] is not None and doc["status"] in ("ok", "partial", "findings", "needs_review", "requires_operator"):
                 results.setdefault(tool, []).append({"schema": doc["schema"], "status": doc["status"],
+                                                     "operation": doc["operation"], "result_version": doc["result_version"],
                                                      "arguments": row["arguments"]})
     return results
 
@@ -105,11 +111,11 @@ def compare(name, catalogs, by_transport):
         if right - left != scoped or left - right:
             raise RuntimeError(f"{name}: transport {label} differ: {sorted(left ^ right)}")
     for tool in http:
-        http_shapes = {(doc["schema"], doc["status"]) for doc in http[tool]}
-        stdio_shapes = {(doc["schema"], doc["status"]) for doc in stdio[tool]}
+        http_shapes = {(doc["schema"], doc["operation"], doc["result_version"], doc["status"]) for doc in http[tool]}
+        stdio_shapes = {(doc["schema"], doc["operation"], doc["result_version"], doc["status"]) for doc in stdio[tool]}
         # HTTP watch returns the completed samples, including partial rounds.
         # Stdio returns a ticket; callers retrieve the outcome separately.
-        if tool in ("wireless_watch", "swtele_watch"):
+        if tool == "wireless_watch":
             if not http_shapes.intersection(stdio_shapes):
                 raise RuntimeError(f"{tool}: incompatible watch results: {http_shapes} vs {stdio_shapes}")
         elif http_shapes != stdio_shapes:

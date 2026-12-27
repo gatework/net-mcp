@@ -1,6 +1,6 @@
 # Fabric 的 CLI 与 MCP 覆盖
 
-同一构建中的 `bin/fabric` 和 `bin/net-mcp` 共用 Fabric 业务实现。验收脚本递归读取原生 CLI 的帮助，按 `change` 的五个模式拆分，共 37 个动作或模式。完整授权的 `/mcp/fabric` 公布 49 个工具。下表的工具名均省略 `fabric_` 前缀。脚本同时取回五个 MCP 提示词和实际内容。
+同一套 Fabric 用例在 CLI 和 MCP 复用。当前分模块目录包含 51 个工具、5 个工作流提示。验收从帮助树映射 35 个动作或模式，正式缓存导入在本机完成。 实际可用项由服务、角色和调用范围决定。设备变更均止于人工交接。
 
 | 原生操作 | MCP 工具 | 核对内容 |
 | --- | --- | --- |
@@ -10,7 +10,7 @@
 | `diff`、`impact` | 同名工具 | 固定两个快照比较新增 VLAN。维护评估逐项对照 CLI，并验证缺少 MAC 表时返回“无法判断” |
 | `parse` | `parse` | 按相对路径解析 NX-OS 配置，比较主机名、配置指纹与其余结构化字段 |
 | `collect` | `collect_preview`、`collect` | 预览返回清单成员，SSH 日志为空。实际采集 14 条命令并检查回执 |
-| `cache import`、`cache status` | `cache_import_preview`、`cache_import`、`cache_status` | 核对导入预览、设备数以及 CLI 和 HTTP 的快照摘要。状态工具逐成员核对已存命令数量 |
+| `cache import`、`cache status` | `cache_import_preview`、`cache_status` | 核对导入预览、设备数以及 CLI 和 HTTP 的快照摘要。状态工具逐成员核对已存命令数量 |
 | `snapshot list`、`snapshot show` | `snapshot_list`、`snapshot_show` | 对照 CLI 的快照列表与逐成员完整性回执 |
 | `adopt`、`baseline derive`、`switch day0` | `adopt`、`baseline_derive`、`switch_day0` | 分别导出意图草稿、基线 YAML、原生配置，逐字节与 CLI 对照 |
 | `template`、`assign` | `template_list`、`template`、`assign`、`assign_save` | 对照样式列表、YAML 模板，实际导出 XLSX。两份等价的 YAML/XLSX 申请必须给出相同接线和逐台命令。HTTP 实际保存申请，并核对正式意图。回环执行使用原生 CLI 保存的一端口计划 |

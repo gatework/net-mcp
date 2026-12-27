@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/gatework/net-mcp/internal/netdiscochange"
-	"github.com/gatework/netops/device"
+	"github.com/gatework/netops/v2/device"
 )
 
 // Plan freezes the provider-owned plan, targets, and exact operator-visible review.
@@ -127,6 +127,9 @@ func scanChange(row scanner) (Change, error) {
 
 // Change reads a prepared change. The caller must authorize any disclosure.
 func (s *Store) Change(ctx context.Context, id string) (Change, error) {
+	if err := s.reconcile(ctx, id); err != nil {
+		return Change{}, err
+	}
 	return scanChange(s.db.QueryRowContext(ctx, "SELECT "+changeColumns+" FROM changes WHERE id=?", id))
 }
 
@@ -144,6 +147,9 @@ func active(ctx context.Context, tx *sql.Tx, id, actor string) error {
 
 // Prepare creates an immutable pending request. Retries of the same plan reuse it.
 func (s *Store) Prepare(ctx context.Context, t Token, p Plan) (Change, error) {
+	if err := s.reconcile(ctx, ""); err != nil {
+		return Change{}, err
+	}
 	doc, err := p.document()
 	if err != nil {
 		return Change{}, err
@@ -225,6 +231,11 @@ func (s *Store) Approve(ctx context.Context, id, actor, peer, digest string, ttl
 // Claim consumes the confirmation and journals intent before the caller starts I/O.
 // Only a true result permits a provider write. Later calls return the recorded state.
 func (s *Store) Claim(ctx context.Context, t Token, id string, p Plan) (Change, bool, error) {
+	// The target admission lock is held by the caller. A failed repair must
+	// never be mistaken for a free slot for another write.
+	if err := s.reconcile(ctx, ""); err != nil {
+		return Change{}, false, err
+	}
 	doc, err := p.document()
 	if err != nil {
 		return Change{}, false, err

@@ -7,10 +7,12 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/gatework/netops/v2/term"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/gatework/netops/cli"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/cli"
+	"github.com/gatework/netops/v2/operator"
 )
 
 type catalogKey struct{}
@@ -28,14 +30,14 @@ func invalidArguments(err error) bool {
 
 // Validation feedback comes from the projected declaration. Provider errors
 // and user-supplied values can include credentials and must never be echoed.
-func operationFailure(op operator.Operation, code string) *mcp.CallToolResult {
+func operationFailure(ctx context.Context, op operator.Operation, code string) *mcp.CallToolResult {
 	if code != "invalid_arguments" {
-		return failure(op.ID, code)
+		return failure(ctx, op.ID, code)
 	}
-	return validationFailure(op, operator.ErrArguments)
+	return validationFailure(ctx, op, operator.ErrArguments)
 }
 
-func validationFailure(op operator.Operation, err error, inputs ...map[string]any) *mcp.CallToolResult {
+func validationFailure(ctx context.Context, op operator.Operation, err error, inputs ...map[string]any) *mcp.CallToolResult {
 	properties, _ := op.InputSchema["properties"].(map[string]any)
 	field, reason := "", "constraint"
 	var native interface{ ArgumentIssue() (string, string) }
@@ -44,7 +46,7 @@ func validationFailure(op operator.Operation, err error, inputs ...map[string]an
 		if _, declared := properties[field]; !declared {
 			field = ""
 		}
-		if !slices.Contains([]string{"unknown_field", "required", "invalid_value", "constraint"}, reason) {
+		if !slices.Contains([]string{"unknown_field", "required", "invalid_value", "constraint", "unknown"}, reason) {
 			reason = "constraint"
 		}
 	} else if len(inputs) != 0 {
@@ -77,10 +79,10 @@ func validationFailure(op operator.Operation, err error, inputs ...map[string]an
 	if required := op.InputSchema["required"]; required != nil {
 		issue["required"] = required
 	}
-	body, _ := json.Marshal(map[string]any{
-		"schema": op.ID + ".error.v1", "status": "error", "result": nil,
+	body, _ := json.Marshal(term.OperationDocument(op.ID, term.RequestID(ctx), map[string]any{
+		"schema": op.ID + ".v1", "status": "invalid", "result": nil,
 		"evidence": []any{}, "issues": []any{issue}, "next_actions": []any{},
-	})
+	}))
 	return response(body, true)
 }
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestFiremonDefaultsAtMCPBoundary(t *testing.T) {

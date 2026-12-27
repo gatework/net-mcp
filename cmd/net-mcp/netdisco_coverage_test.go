@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/gatework/net-mcp/internal/netdisco"
-	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // Cross-check the independently pinned route list, documented access and
@@ -141,7 +141,7 @@ func verifyReadRoute(ctx context.Context, t *testing.T, r *operator.Registry, re
 		t.Fatalf("%s: %v", row[2], err)
 	}
 	issues, _ := doc["issues"].([]ndArgs)
-	if doc["status"] != "error" || doc["result"] != nil || len(issues) != 1 || issues[0]["code"] != "not_found" {
+	if doc["status"] != "failed" || doc["result"] != nil || len(issues) != 1 || issues[0]["code"] != "not_found" {
 		t.Errorf("%s: unexpected 404 projection: %v", row[2], doc)
 	}
 	port, _ := args["port"].(string)

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 const testInventory = "devices:\n  - {id: sw1, mgmt: 192.0.2.10, site: west, platform: cisco_nxos}\n"
@@ -155,7 +155,7 @@ func TestJointDiagnosis(t *testing.T) {
 	}
 	args := object{"device": "sw1", "port": "Ethernet1/1"}
 	for _, tc := range []struct{ mode, status, state string }{
-		{"up", "ok", "observed_up"}, {"down", "needs_review", "conflicting_states"}, {"unavailable", "partial", "insufficient_evidence"}, {"wrong_index", "error", ""},
+		{"up", "ok", "observed_up"}, {"down", "needs_review", "conflicting_states"}, {"unavailable", "partial", "insufficient_evidence"}, {"wrong_index", "failed", ""},
 	} {
 		l.mode.Store(tc.mode)
 		doc := invoke(t, reg, "assurance.port.observe", tc.status, args)

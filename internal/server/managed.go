@@ -13,13 +13,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gatework/netops/v2/term"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/targets"
 
-	failurecode "github.com/gatework/netops/failure"
-	"github.com/gatework/netops/operator"
+	failurecode "github.com/gatework/netops/v2/failure"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // Identity is established by the HTTP listener for one authenticated request.
@@ -34,7 +36,7 @@ type identityKey struct{}
 
 // WithIdentity supplies the transport-authenticated principal.
 func WithIdentity(ctx context.Context, id Identity) context.Context {
-	return context.WithValue(security.WithRequestID(ctx, id.RequestID), identityKey{}, id)
+	return context.WithValue(security.WithRequestID(term.WithRequestID(ctx, id.RequestID), id.RequestID), identityKey{}, id)
 }
 
 func caller(ctx context.Context) (Identity, bool) {
@@ -66,7 +68,7 @@ type Managed struct {
 // NewManaged compiles every schema before admitting any requests.
 func NewManaged(module, version, inventory, policy string, ops []operator.Operation, ceiling map[string]bool, store *security.Store, logger *slog.Logger, limits *Limits, middleware ...mcp.Middleware) (*Managed, error) {
 	rules := make(map[string]access, len(ops))
-	ops = addManagedChanges(slices.Clone(ops), store, policy, ceiling, limits)
+	ops = addManagedChanges(deviceCatalog(ops), store, policy, ceiling, limits)
 	for i, op := range ops {
 		ops[i].InputSchema = managedInputSchema(op.InputSchema)
 		permission, scope := op.ManagedAccess()
@@ -164,7 +166,7 @@ func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.Call
 	start := time.Now()
 	id, ok := caller(ctx)
 	if !ok {
-		return failure(op.ID, "permission_denied"), nil
+		return failure(ctx, op.ID, "permission_denied"), nil
 	}
 	args := map[string]any{}
 	var code string
@@ -191,12 +193,12 @@ func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.Call
 			code = "interrupted"
 		}
 		if err := m.record(logCtx, id, op.ID, "denied", code, time.Since(start)); err != nil {
-			return failure(op.ID, "audit_unavailable"), nil
+			return failure(ctx, op.ID, "audit_unavailable"), nil
 		}
 		if code == "invalid_arguments" {
-			return validationFailure(op, m.registry.ValidateArguments(op.ID, args), args), nil
+			return validationFailure(ctx, op, m.registry.ValidateArguments(op.ID, args), args), nil
 		}
-		return operationFailure(op, code), nil
+		return operationFailure(ctx, op, code), nil
 	}
 	if m.access[op.ID].Scope == "receipt" {
 		ref, _ := args["reference"].(string)
@@ -205,11 +207,11 @@ func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.Call
 		}
 	}
 	if err := m.record(ctx, id, op.ID, "started", "", 0); err != nil {
-		return failure(op.ID, "audit_unavailable"), nil
+		return failure(ctx, op.ID, "audit_unavailable"), nil
 	}
 	nativeStart := time.Now()
 	var resultTime time.Duration
-	reply, status := isolateOperation(op.ID, func() (*mcp.CallToolResult, string) {
+	reply, status := isolateOperation(ctx, op.ID, func() (*mcp.CallToolResult, string) {
 		ctx, progress := observeWork(ctx, req, op, true)
 		doc, err := m.invoke(ctx, op, args, visible)
 		// Only link identities returned by the authorized journal. Never trust
@@ -223,7 +225,7 @@ func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.Call
 		defer func() { resultTime = time.Since(resultStart) }()
 		reply, status := managedResult(ctx, op, args, doc, err, m.registry, func(row map[string]any) bool { return m.projectSuggestion(ctx, id, row) })
 		if err != nil && (status == "interrupted" || status == "limit_exceeded") {
-			reply = progress.failed(op.ID, status)
+			reply = progress.failed(ctx, op.ID, status)
 		}
 		return reply, status
 	})
@@ -231,7 +233,7 @@ func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.Call
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := m.record(logCtx, id, op.ID, "finished", status, time.Since(start), slog.Int64("native_us", nativeTime.Microseconds()), slog.Int64("result_us", resultTime.Microseconds())); err != nil {
-		return failure(op.ID, "audit_unavailable"), nil
+		return failure(ctx, op.ID, "audit_unavailable"), nil
 	}
 	return reply, nil
 }
@@ -252,29 +254,31 @@ func managedResult(ctx context.Context, op operator.Operation, args, doc map[str
 			code = "permission_denied"
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			code = "interrupted"
+		case operator.ErrorIssue(err).Code == "invalid_config":
+			code = "invalid_config"
 		}
 		if invalidArguments(err) {
-			return validationFailure(op, err, args), code
+			return validationFailure(ctx, op, err, args), code
 		}
 		if errors.Is(err, operator.ErrNotFound) {
-			return operationFailure(op, "unknown_operation"), "unknown_operation"
+			return operationFailure(ctx, op, "unknown_operation"), "unknown_operation"
 		}
-		return operationFailure(op, code), code
+		return operationFailure(ctx, op, code), code
 	}
 	body, err := json.Marshal(doc)
 	if err != nil {
-		return failure(op.ID, "invalid_result"), "invalid_result"
+		return failure(ctx, op.ID, "invalid_result"), "invalid_result"
 	}
 	var clean map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	if err = decoder.Decode(&clean); err != nil {
-		return failure(op.ID, "invalid_result"), "invalid_result"
+		return failure(ctx, op.ID, "invalid_result"), "invalid_result"
 	}
 	status, _ := clean["status"].(string)
 	failed, known := resultStatus(status)
 	if !known {
-		return failure(op.ID, "invalid_result"), "invalid_result"
+		return failure(ctx, op.ID, "invalid_result"), "invalid_result"
 	}
 	// Call already validated the native result. A scope projection can
 	// remove required fields or rewrite arguments, so recheck those results.
@@ -282,14 +286,14 @@ func managedResult(ctx context.Context, op operator.Operation, args, doc map[str
 	// example next_action) describe a field rather than an actual action.
 	if op.Effect != "operator_cli" && op.ID != "netops.describe" && cleanSuggestions(clean, allow) {
 		if err := registry.ValidateResult(op.ID, clean); err != nil {
-			return failure(op.ID, "invalid_result"), "invalid_result"
+			return failure(ctx, op.ID, "invalid_result"), "invalid_result"
 		}
 	}
 	// Always publish normalized JSON. Reusing a native RawMessage can expose
 	// overwritten fields that disappeared when decoding duplicate keys.
 	body, err = json.Marshal(clean)
 	if err != nil {
-		return failure(op.ID, "invalid_result"), "invalid_result"
+		return failure(ctx, op.ID, "invalid_result"), "invalid_result"
 	}
 	reply := response(body, failed)
 	addCatalogActions(ctx, reply, clean, args)
@@ -352,10 +356,11 @@ func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[st
 				return nil, err
 			}
 			// The legacy discovery adapter produces its own result outside Call.
+			doc = term.OperationDocument(op.ID, term.RequestID(ctx), doc)
 			return doc, m.registry.ValidateResult(op.ID, doc)
 		}
 	}
-	return m.registry.Call(ctx, op.ID, args, operator.Grants{"collect": true, "plan": true, "verify": true, "deploy": true})
+	return m.registry.Call(ctx, op.ID, args, operator.Grants{"collect": true, "plan": true, "verify": true, "deploy": !localDeviceWrites(op.ID)})
 }
 
 func describeVisible(visible []operator.Operation, args map[string]any) (map[string]any, error) {

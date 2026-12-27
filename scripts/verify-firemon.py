@@ -29,6 +29,14 @@ def require(ok, message):
         raise RuntimeError(message)
 
 
+def require_result(doc, operation, version):
+    # NetOps versions the envelope separately from the Firemon payload.
+    require(doc.get("schema") == "gatework.operation.v2" and doc.get("operation") == operation
+            and isinstance(doc.get("request_id"), str) and doc["request_id"].strip()
+            and type(doc.get("result_version")) is int and doc["result_version"] == version,
+            f"expected gatework.operation.v2 with {operation} result v{version}")
+
+
 @functools.cache
 def cli_actions(binary):
     def walk(path):
@@ -53,7 +61,7 @@ def prepare(directory):
     (profiles / "lab.yml").write_text("inventory: devices.yml\n")
     (profiles / "devices.yml").write_text("devices:\n  - {id: LAB, mgmt: 192.0.2.30, platform: hillstone}\n")
     data = directory / "data"
-    artifacts = data / "v1" / "environments" / "lab" / "artifacts"
+    artifacts = data / "v2" / "environments" / "lab" / "artifacts"
     shutil.copytree(FIXTURE, artifacts)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("FIREMON_", "GATEWORK_", "NET_MCP_", "NC_DEVICE_", "ALIYUN_", "ALIBABA_CLOUD_"))}
     env.update(GATEWORK_CONFIG_HOME=str(conf), GATEWORK_DATA_HOME=str(data), GATEWORK_ENVIRONMENT="lab")
@@ -296,6 +304,8 @@ def compare_offline(client, binary, env, directory, snapshot, artifacts):
             require(expected["needs_review"] and expected["review_issues"], "migration lost required review")
         name = "firemon_" + action.replace(" ", "_")
         doc = client.call(name, params)
+        if action in ("audit", "health", "converge", "converge plan"):
+            require_result(doc, "firemon." + action.replace(" ", "."), 3)
         require(doc["status"] == exits[proc.returncode], f"{name} status {doc['status']}")
         def facts(value):
             if not fields:
@@ -310,9 +320,10 @@ def compare_offline(client, binary, env, directory, snapshot, artifacts):
 def check_modes(client, snapshot):
     args = {**FLOW, "snapshot": snapshot}
     doc = client.call("firemon_search", args)
-    require(doc["schema"].endswith(".v5"), "expected Firemon v5 contract")
+    require_result(doc, "firemon.search", 5)
     require(doc["result"]["evaluation_mode"] == "strict", "omitted strict did not reach provider")
     explicit = client.call("firemon_search", {**args, "strict": False})
+    require_result(explicit, "firemon.search", 5)
     require(explicit["result"]["evaluation_mode"] == "inferred", "explicit inference was ignored")
     return doc
 
@@ -331,9 +342,10 @@ def check_ai(binary, directory, env, snapshot):
                 return session.rpc("tools/call", {"name": tool, "arguments": args})
             flow = {**FLOW, "snapshot": snapshot}
             doc = call("firemon_search", flow)["structuredContent"]
-            require(doc["schema"].endswith(".v5"), "expected Firemon v5 contract")
+            require_result(doc, "firemon.search", 5)
             require(doc["result"]["evaluation_mode"] == "strict", "stdio default must be strict")
             result = call("netops_operation_run", {"operation": "firemon.search.plan", "arguments": flow})
+            require_result(result["structuredContent"], "firemon.search.plan", 5)
             require(result["structuredContent"]["result"]["evaluation_mode"] == "strict", "plan must be strict")
             for field, value in (("file", FILE), ("device-dns-file", FILE), ("export", True), ("verbose", 2)):
                 require(call("firemon_search", {**flow, field: value}).get("isError"), "stdio accepted " + field)
@@ -368,11 +380,14 @@ def http_comparison(client, binaries, snapshot, artifacts):
     require(doc["status"] == "findings" and doc["result"]["firewalls"][0]["rules"][0]["rule_id"] == "22",
             "HTTP search differs from CLI")
     plan = client.call("firemon_search_plan", {"file": FILE, "snapshot": snapshot, "export": True})
+    require_result(plan, "firemon.search.plan", 5)
     require(plan["status"] == "findings", "expected a required change")
     order, digest = order_evidence(artifacts, plan)
     verify = client.call("firemon_order_verify", {"file": order, "snapshot": snapshot})
+    require_result(verify, "firemon.order.verify", 5)
     require(verify["status"] == "needs_review" and verify["result"]["verified"] is False, "HTTP order differs from CLI")
     handoff = client.call("firemon_change_apply", {"reference": digest})
+    require_result(handoff, "firemon.change.apply", 1)
     require(handoff["status"] == "requires_operator" and digest in json.dumps(handoff), "missing bound handoff")
     argv = handoff["result"]["cli"]
     require(argv[argv.index("--confirm") + 1] == "CONFIRM_DIGEST", "handoff supplied a confirmation")
@@ -464,13 +479,14 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
             snapshot = client.call("firemon_cache_import", {"file": "backups"})["result"]["snapshot"]
             scope = {"snapshot": snapshot, "select": ["id=LAB"]}
             denied = client.call("firemon_change_plan", {**FLOW, **scope})
-            require(denied["schema"].endswith(".v5"), "expected Firemon v5 contract")
+            require_result(denied, "firemon.change.plan", 5)
             require(denied["result"]["evaluation_mode"] == "strict", "single-device plan lost strict mode")
             require(denied["status"] == "needs_review" and denied["result"]["status"] == "conflict"
                     and [r["rule_id"] for r in denied["result"]["conflicts"]] == ["22"]
                     and not denied["result"].get("digest"), "explicit denial produced an executable plan")
             # Request new access outside the explicit denies and HTTP permit.
             planned = client.call("firemon_change_plan", {**FLOW, **scope, "src": "10.0.0.7", "service": "tcp/8443"})
+            require_result(planned, "firemon.change.plan", 5)
             require(planned["status"] == "ok" and planned["result"]["verified"] and
                     planned["result"]["snapshot"] == snapshot and planned["result"]["environment"] == "lab"
                     and re.fullmatch("[a-f0-9]{64}", planned["result"]["digest"]), "missing verified lab plan")
@@ -484,8 +500,11 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
                 proof = client.call("firemon_change_verify", {"reference": attempt})
         if managed:
             proof = managed(env, digest, path)
-        check = proof["result"]["execution"]
-        require(check["observed"] == planned["result"]["baseline"] and proof["status"] == "incomplete",
+        require_result(proof, "firemon.change.verify", 5)
+        receipt = proof["result"]
+        require(proof["status"] == "needs_review" and receipt["status"] == "incomplete"
+                and receipt["operation"] == "verify" and receipt["readback"] == "confirmed"
+                and receipt["writes"] == "skipped" and receipt["execution"]["observed"] == planned["result"]["baseline"],
                 "readback should retain the original observation and report the missing change")
     finally:
         lab.terminate()
@@ -535,7 +554,7 @@ def codex_smoke(url, token, directory, snapshot, artifacts):
                         break
                     except ValueError:
                         pass
-        if isinstance(data, dict) and data.get("status") not in ("error", "invalid", "failed", "incomplete"):
+        if isinstance(data, dict) and data.get("status") in ("ok", "findings", "needs_review", "requires_operator"):
             calls[item["tool"]] = (item["arguments"], data)
     for tool in ("firemon_search", "firemon_search_plan", "firemon_order_verify", "firemon_change_apply"):
         require(tool in calls, f"missing successful Codex {tool}, observed {sorted(calls)}")

@@ -17,8 +17,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/gatework/netops/cli"
-	"github.com/gatework/netops/term"
+	"github.com/gatework/netops/v2/cli"
+	"github.com/gatework/netops/v2/operator"
+	"github.com/gatework/netops/v2/term"
 )
 
 func configFile(t *testing.T, dir, name, data string) string {
@@ -214,9 +215,19 @@ func TestInvalidRemoteReply(t *testing.T) {
 	t.Parallel()
 	in := new(invocation)
 	in.op.ID = "zabbix.host.get"
-	in.op.OutputSchema = object{"type": "object"}
+	in.op.OutputSchema = operator.ResultSchema()
+	v2 := func(field string, value any) *mcp.CallToolResult {
+		doc := term.OperationDocument(in.op.ID, "query-1", success(in.op.ID, object{}))
+		doc[field] = value
+		return &mcp.CallToolResult{StructuredContent: doc}
+	}
+	if _, err := in.validateReply(v2("result_version", 1)); err != nil {
+		t.Fatal(err)
+	}
 	for _, reply := range []*mcp.CallToolResult{
 		nil, {Content: []mcp.Content{&mcp.TextContent{Text: "provider error"}}},
+		v2("operation", "other.tool"), v2("result_version", 2),
+		v2("request_id", ""), v2("status", "denied"), v2("status", "unknown"),
 		{StructuredContent: success("other.tool", object{})},
 		{StructuredContent: success("zabbix.host.get", object{}), IsError: true},
 	} {

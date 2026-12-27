@@ -12,7 +12,7 @@ import (
 
 	"github.com/gatework/net-mcp/internal/server"
 	"github.com/gatework/netops-cli/suite"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func reviewedAccessRules(t *testing.T) map[string][]string {
@@ -142,4 +142,29 @@ func sameJSON(left, right any) bool {
 	a, err := json.Marshal(left)
 	b, other := json.Marshal(right)
 	return err == nil && other == nil && bytes.Equal(a, b)
+}
+
+// An elevated ceiling is required by unrelated providers. It must not
+// synthesize prepare/execute tools for the device domains.
+func TestManagedDeviceChangesStayLocal(t *testing.T) {
+	t.Parallel()
+	covered := 0
+	for _, module := range httpModules {
+		if module.path == firemonEndpoint || module.path == bamEndpoint {
+			continue
+		}
+		name := strings.TrimPrefix(module.path, "/mcp/")
+		ops := module.operations("fixture", "artifacts")
+		endpoint, err := server.NewManaged(name, "test", "fixture", "", ops, map[string]bool{"deploy": true, "rollback": true}, nil, nil, server.NewLimits())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if endpoint.SupportsChanges() {
+			t.Fatalf("%s exposes managed execution", name)
+		}
+		covered++
+	}
+	if covered != 5 {
+		t.Fatalf("unexpected device module count %d", covered)
+	}
 }

@@ -45,19 +45,25 @@ def handoffs(client, tools):
 
 def exercise(args, directory):
     env = tele["setup"](directory, ("127.0.0.1",))
-    data = Path(env["GATEWORK_DATA_HOME"]) / "v1"
+    env = {k: v for k, v in env.items() if not k.startswith("NETOPS_")}
+    env.update(NETOPS_DEVICE_USERNAME="fixture", NETOPS_DEVICE_PASSWORD="fixture")
+    data = Path(env["GATEWORK_DATA_HOME"]) / "v2"
     subprocess.run([args.fixture, "evidence", data], check=True)
     now = datetime.now(timezone.utc).isoformat()
-    captures = tele["captures"](directory, "after", ("127.0.0.1",), now)
+    # Replace the empty CDP answer before export so one ordered command set
+    # serves the offline import and the loopback SSH fixture.
+    cdp = "Device-ID: peer\nInterface: Ethernet1/7, Port ID (outgoing port): Ethernet1/2\nTotal entries displayed: 1"
+    captures = tele["captures"](directory, "after", ("127.0.0.1",), now,
+                                 extra={"show cdp neighbors detail": cdp}, fixture=args.fixture)
     switch = captures / "127.0.0.1"
-    # A real CDP neighbor on the synthetic port produces a reviewed topology plan.
-    (switch / "cdp.json").write_text(json.dumps({"command": "show cdp neighbors detail", "recorded_at": now,
-                                                  "prompt": "LAB-EDGE#"}))
-    (switch / "cdp.txt").write_text("Device-ID: peer\nInterface: Ethernet1/7, Port ID (outgoing port): Ethernet1/2\n"
-                                    "Total entries displayed: 1\n")
-    with tele["switch"](directory, args.ssh, switch, env):
+    with tele["switch"](directory, args.ssh, switch, env) as trace:
         imported = cli(args.cli, directory, env, "cache", "import", str(captures))["result"]
+        require(imported and imported.get("snapshot"), "missing bound runtime import")
         snapshot = imported["snapshot"]
+        backup = directory / "config-backup"
+        backup.mkdir()
+        (backup / "LAB-EDGE-127.0.0.1.txt").write_text("hostname LAB-EDGE\ninterface Ethernet1/7\n  switchport\n")
+        config = cli(args.cli, directory, env, "cache", "import", str(backup))["result"]["snapshot"]
         with common["server"](args.net_mcp, directory, env, "collect,plan,verify", module="netops") as (first, token):
             client = MCP(first.removesuffix("firemon") + "netops", token)
             tools = {}
@@ -98,7 +104,7 @@ def exercise(args, directory):
             ]:
                 expected = cli(args.cli, directory, env, *cli_args)
                 actual = client.call("netops_" + key, fields)
-                for field in ("schema", "status", "result", "evidence", "issues", "next_actions", "pagination"):
+                for field in ("schema", "operation", "result_version", "status", "result", "evidence", "issues", "next_actions", "pagination"):
                     require(actual.get(field) == expected.get(field), f"{key}: native and HTTP differ on {field}")
                 require(actual["evidence"], key + ": lost stored evidence")
                 if key == "check":
@@ -110,7 +116,10 @@ def exercise(args, directory):
                     require("swtele-fixture" in [r["collection_id"] for r in actual["result"]["collections"]],
                             "path ignored fixed collection")
             if client.stdio:
-                ticket = client.call("swtele_watch", {"once": True})["result"]
+                # SWTele exposes no watch task. Exercise session-local job controls
+                # with the wireless provider in this loopback-only environment.
+                require("swtele_watch" not in client.stdio.session.catalog, "SWTele exposed a watch job")
+                ticket = client.call("wireless_watch", {"rounds": 1})["result"]
                 key = {"id": ticket["id"]}
                 stopped = client.call("netops_watch_cancel", key)["result"]
                 observed = client.call("netops_watch_status", key)["result"]
@@ -128,8 +137,27 @@ def exercise(args, directory):
                 if name in tools and tools[name]["_meta"]["gatework.dev/effect"] != "operator_cli":
                     doc = client.call(name, fixed)
                     require(doc["result"] is not None, name + ": missing scoped preview")
-            plan = client.call("netops_change_plan", {"snapshot": snapshot, **fixed})["result"]
-            require("digest" in plan, f"expected a saved topology plan, got {plan}")
+            save = client.call("netops_change_plan_save", {"snapshot": config, **fixed})["result"]
+            require(save["kind"] == "save" and save["save"] and save["snapshot"] == config
+                    and set(save["save_procedures"]) == set(save["configuration_baselines"]) == {"LAB-EDGE"}
+                    and save == cli(args.cli, directory, env, "change", "--show", save["digest"])["result"],
+                    "save procedure or reviewed configuration was not bound to the selected device")
+            rejected = client.send("tools/call", {"name": "netops_change_plan",
+                                                  "arguments": {"snapshot": snapshot, **fixed}})
+            denied = rejected.get("structuredContent", {})
+            failed = denied.get("result") or {}
+            require(not rejected.get("isError") and denied.get("status") == "partial"
+                    and failed.get("success") is False and not failed.get("digest")
+                    and [(r.get("identity"), r.get("failure")) for r in failed.get("receipts", [])] ==
+                    [("unavailable", "incomplete")], f"expected explicit rejection of untrusted import: {denied}")
+            # The explicit collection above verified both answers over the
+            # loopback session. Only that private active cache can be reused.
+            commands = tele["trace_commands"](trace)
+            require("show cdp neighbors detail" in commands and "show running-config" in commands,
+                    "the loopback switch was not queried for both inputs")
+            plan = client.call("netops_change_plan", fixed)["result"]
+            require("digest" in plan and tele["trace_commands"](trace) == commands,
+                    f"expected a cached topology plan, got {plan}")
             reviewed = client.call("netops_change_show", {"reference": plan["digest"]})
             require(reviewed["result"] == cli(args.cli, directory, env, "change", "--show", plan["digest"])["result"],
                     "review differs from the persisted native plan")

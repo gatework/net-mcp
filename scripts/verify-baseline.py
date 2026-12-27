@@ -17,6 +17,7 @@ import tempfile
 import zipfile
 
 import replay_checks
+import runtime_fixture
 import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +43,7 @@ def env_for(directory):
 
 
 def artifacts(directory):
-    return directory / "data/v1/environments/lab/artifacts"
+    return directory / "data/v2/environments/lab/artifacts"
 
 
 def setup(directory, source, live=False):
@@ -82,15 +83,11 @@ def setup(directory, source, live=False):
         runtime = work / "runtime"
         for name, ip, platform in rows[:2]:
             host = runtime / ip
-            host.mkdir(parents=True)
             command = "show running-config" if platform == "cisco_nxos" else "display version"
             body = ((work / "after" / f"{name}-{ip}.txt").read_bytes() if platform == "cisco_nxos"
                     else b"display version\nH3C Comware 7\n<LAB1-10-SW01>\n")
-            (host / "01-capture.txt").write_bytes(body)
-            meta = {"command":command, "success":True, "recorded_at":"2026-01-10T12:30:00Z",
-                    "bytes":len(body), "sha256":hashlib.sha256(body).hexdigest(),
-                    "prompt_after":name+"#" if platform == "cisco_nxos" else "<"+name+">"}
-            (host / "01-capture.json").write_text(json.dumps(meta))
+            prompt = name+"#" if platform == "cisco_nxos" else "<"+name+">"
+            runtime_fixture.export(directory, host, [runtime_fixture.sample(command, body, "2026-01-10T12:30:00Z", prompt)])
         (work / "targets.json").write_text(json.dumps({HOST:{"ntp.servers":{"approved":True}}}))
     env = env_for(directory)
     (directory / "env.sh").write_text("".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()
@@ -203,8 +200,11 @@ def catalog(client, binary):
         return set().union(*(walk(path + [n]) for n in names))
     actions = walk([])
     actions.remove("baseline_change")
+    actions.remove("baseline_cache_import")
+    actions.add("baseline_cache_import_preview")
     actions.update("baseline_change_" + v for v in ("plan", "show", "apply", "verify"))
     tools = client.tools()
+    require("baseline_cache_import" not in tools, "local import exposed remotely")
     require(actions <= tools and all(t.startswith("baseline_") for t in tools), f"missing native routes {actions-tools}")
     prompts = client.send("prompts/list", {})["prompts"]
     require(len(prompts) >= 4 and all(p["name"].startswith("baseline_") for p in prompts), "missing workflow prompts")
@@ -252,6 +252,11 @@ def reads(client, cli, directory, ids, reference=None):
     empty = client.send("tools/call", {"name": "baseline_snapshot_list", "arguments": {"select": []}})
     require(empty.get("isError") and empty["structuredContent"]["issues"][0]["code"] == "invalid_arguments",
             "an explicitly empty scope must fail input validation")
+    bad_topic = client.send("tools/call", {"name": "baseline_checks", "arguments": {"topic": ["private-topic"]}})
+    issue = bad_topic["structuredContent"]["issues"][0]
+    require(bad_topic.get("isError") and issue["code"] == "invalid_arguments" and issue.get("field") == "topic"
+            and issue.get("reason") == "unknown" and "private-topic" not in json.dumps(bad_topic),
+            "metadata query must preserve a safe, structured reason")
     cases = [
         ("checks", ["checks"], {"topics": True}), ("checks", ["checks"], {"topic": ["snmp"]}),
         ("capabilities", ["capabilities"], {}), ("coverage", ["coverage"], scope),
@@ -311,9 +316,8 @@ def reads(client, cli, directory, ids, reference=None):
     link.symlink_to(directory/"conf/policy.yml")
     rejected(client,"check_trial",{**scope,"policy":link.name})
 
-    for name in ("cache_import_preview", "cache_import"):
-        imp = call(client, name, file="before")["result"]
-        require(imp["snapshot"] == ids["before"] and imp["dry_run"] == name.endswith("preview"), "import dry-run parity")
+    imp = call(client, "cache_import_preview", file="before")["result"]
+    require(imp["snapshot"] == ids["before"] and imp["dry_run"], "import dry-run parity")
     previous = (directory / "conf/baseline.yml").read_bytes()
     for name in ("settings_show", "settings_validate"):
         require(call(client, name)["status"] == "ok", name)
@@ -331,7 +335,7 @@ def reads(client, cli, directory, ids, reference=None):
         if client.stdio and "environment" in a:
             continue  # Environment selection is part of the aggregate CLI contract.
         rejected(client, n, a)
-    runtime = call(client, "cache_import", file="runtime")["result"]["snapshot"]
+    runtime = stdio_client.local_import("baseline", env_for(directory), artifacts(directory)/"runtime", cli=cli)["result"]["snapshot"]
     require(runtime in call(client, "snapshot_list",kind="runtime")["result"] and
             runtime not in call(client, "snapshot_list")["result"], "runtime appeared in default configuration list")
     observation = call(client, "snapshot_show", target=runtime)["result"]
@@ -350,6 +354,8 @@ def exports(client, directory, ids):
     raw = call(client, "report_export", **check, format="json")
     file, ref = output_path(directory, raw, ".json")
     report = json.loads(file.read_bytes())["result"]
+    require(report["schema_version"] == 5 and report["devices"][0]["source"]["snapshot_id"] == ids["before"],
+            "formal report lost its configuration snapshot")
     require(report["policy_basis"] == "formal" and report["environment"] == "lab", "formal provenance not bound")
     explained = call(client, "explain", target="snmp.default_community", device=HOST, report=ref)
     require(report["devices"][0]["source"]["sha256"] in json.dumps(explained) and
@@ -383,7 +389,7 @@ def exports(client, directory, ids):
     for op in ("recheck", "change_plan"):
         bad = client.send("tools/call", {"name": "baseline_"+op, "arguments": {**scope, "report": trialref}})
         require(bad.get("structuredContent", {}).get("status") not in ("ok","findings"), "trial report entered formal workflow")
-    # Recheck also accepts a legacy report containing verifiable per-device provenance.
+    # Historical reports are view-only even when the source is identifiable.
     old = json.loads(file.read_bytes())
     old["result"].pop("policy_basis")
     old["result"].pop("environment")
@@ -400,10 +406,8 @@ def exports(client, directory, ids):
         payload = {"report":name,"snapshot":ids["after"],"check":["clock.timezone"]}
         reply = client.send("tools/call", {"name":"baseline_recheck","arguments":payload})
         checked = reply["structuredContent"]
-        if state == "bound":
-            require(checked["result"][0]["state"] == "config_resolved", "verified legacy report rejected")
-        else:
-            require(checked.get("result") is None, f"{state} legacy report entered formal recheck")
+        require(checked.get("result") is None and checked["status"] not in ("ok", "findings"),
+                f"{state} historical report entered formal recheck")
     retired = call(client, "recheck", report="retired-report.json", snapshot=ids["after"],
                    check=["text.comware.retired"])["result"]
     require(len(retired) == 1 and retired[0]["state"] == "policy_changed", "retired rule silently closed")
@@ -412,6 +416,8 @@ def exports(client, directory, ids):
     require(call(client, "check_trial", **scope, policy=draft_ref)["result"]["policy_basis"] == "trial", "draft not consumable")
     planned = call(client, "change_plan", snapshot=ids["before"], select=[HOST], report=ref, targets="targets.json", check=["ntp.servers"], export=True)
     plan = planned["result"]
+    require(plan["readiness"] == "review_only" and "no_executable_actions" in plan["reasons"],
+            "review-only plan advertised execution")
     digest = plan["digest"]
     review = call(client, "change_show", reference=digest)["result"]
     from_dir = call(client, "change_show_file", file=plan["directory"])["result"]
@@ -420,7 +426,7 @@ def exports(client, directory, ids):
     script, _ = output_path(directory, entry, ".cli")
     require(f"ntp-service unicast-server {NTP}" in script.read_text(), "exported incorrect NTP script")
     hand = call(client, "change_apply", reference=digest)
-    require(hand["status"] == "requires_operator" and digest in str(hand["result"]), "handoff lost digest")
+    require(hand["status"] == "requires_operator" and digest in str(hand["result"]) and "TICKET_ID" in str(hand["result"]), "handoff lost digest or ticket")
     bundle = call(client, "change_export", file=plan["directory"])
     by_file, _ = output_path(directory,bundle,".cli")
     require(script.read_bytes() == by_file.read_bytes(), "native scripts differ by directory vs issued digest")
@@ -458,7 +464,7 @@ def online(binary, cli, directory, fixture, source):
         row = replay_checks.verify_replay(client, "baseline", HOST, "nac", lambda: commands(directory),
                                           "display current-configuration")
         require(row["nac"]["dot1x"] and row["nac"]["mac_auth"], "missing H3C authentication facts")
-        snap = call(client, "cache_import", file=initial["result"]["path"])["result"]["snapshot"]
+        snap = stdio_client.local_import("baseline", env, artifacts(directory)/initial["result"]["path"], cli=cli)["result"]["snapshot"]
         for name in ("check_live", "report_live", "check_collect", "report_collect", "coverage_live", "survey_live", "explain_live"):
             args = {"select":[HOST]}
             if name.startswith(("check","report")):
@@ -482,23 +488,19 @@ def online(binary, cli, directory, fixture, source):
             require(any(r["state"] == "still_open" for r in out["result"]), f"{name} missed original NTP finding")
         plan = call(client, "change_plan", **scope)["result"]
         manual = plan["waves"] == 0 and plan["actions"] == {"manual": 1}
-        require(manual or plan["waves"] == 1 and plan["actions"] == {"ready": 1}, "unexpected NTP plan")
+        require(manual and plan["readiness"] == "review_only", "unexpected automatic write qualification")
         digest = plan["digest"]
         review = call(client, "change_show", reference=digest)["result"]
         require(review["devices"][0]["device"]["mgmt"] == "127.0.0.1" and
                 review["environment"] == "lab" and review["snapshot"] == snap, "native application must be loopback bound")
         require(call(client, "change_apply", reference=digest)["status"] == "requires_operator", "unexpected MCP deployment")
         before = commands(directory)
-        applied = native(cli, directory, "change", "--apply", digest, "--confirm", digest, env=env,
-                         codes=(1,) if manual else (0,))["result"]
-        if manual:
-            require(applied["status"] == "incomplete" and applied["action_counts"] == {"manual": 1} and
-                    commands(directory) == before, "manual apply must only register the attempt")
-            action, = review["devices"][0]["actions"]
-            manual_ntp(directory, action)
-        else:
-            require(applied["status"] == "complete" and applied["devices"][HOST]["business_verified"] and
-                    applied["devices"][HOST]["persisted"], f"native NTP remediation failed: {applied}")
+        applied = native(cli, directory, "change", "--apply", digest, "--confirm", digest, "--ticket", "LAB-42", env=env,
+                         codes=(1,))["result"]
+        require(applied["status"] == "incomplete" and applied["action_counts"] == {"manual": 1} and
+                commands(directory) == before, "manual apply must only register the attempt")
+        action, = review["devices"][0]["actions"]
+        manual_ntp(directory, action)
         execution = applied["execution_id"]
         require(re.fullmatch("[0-9a-f]{32}", execution), "invalid issued execution ID")
         mark = len(commands(directory))
@@ -518,8 +520,7 @@ def online(binary, cli, directory, fixture, source):
         failed = call(client, "change_verify", reference=execution)["result"]
         require(failed["status"] == "incomplete" and not failed["devices"].get(HOST, {}).get("config_verified"),
                 "offline switch reported confirmed")
-        mode = "manual fixture correction" if manual else "native apply/save"
-        print(f"Loopback Comware: SSH collection, max-age reuse, live checks, NTP {mode}; verified {execution},"
+        print(f"Loopback Comware: SSH collection, max-age reuse, live checks, manual fixture correction, verified {execution},"
               " distinguished clock failure and host unavailable", flush=True)
 
 

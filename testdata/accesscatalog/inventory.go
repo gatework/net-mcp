@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/gatework/netops-cli/suite"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // inventory uses the same declarations as both transports. A bound operation

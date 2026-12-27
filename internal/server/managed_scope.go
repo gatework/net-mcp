@@ -10,9 +10,9 @@ import (
 	"strings"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/device"
-
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/operator"
+	wireless "github.com/gatework/wireless/operator"
 )
 
 func (m *Managed) authorizeArgs(ctx context.Context, id Identity, op operator.Operation, args map[string]any, visible []operator.Operation) (context.Context, string) {
@@ -38,6 +38,9 @@ func (m *Managed) authorizeArgs(ctx context.Context, id Identity, op operator.Op
 	}
 	if v, ok := wireNumber(args["parallel"]); ok && (v < 1 || v > maxParallel) {
 		return ctx, "invalid_arguments"
+	}
+	if strings.HasPrefix(op.ID, "wireless.") && args["include_sensitive"] == true && grants.wirelessSensitive {
+		ctx = wireless.WithSensitiveRead(ctx)
 	}
 	ctx, code := m.authorizeScope(ctx, id, op, rule, args)
 	if code == "" && rule.Scope == "inventory" && m.registry.ValidateArguments(op.ID, args) != nil {

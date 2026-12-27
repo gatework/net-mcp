@@ -57,7 +57,7 @@ def build(version, work, go):
         folder = work / f"net-mcp_{version}_{system}_{arch}"
         folder.mkdir()
         subprocess.run([go, "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
-                        "-ldflags", f"-s -w -X github.com/gatework/netops/cli.releaseVersion={version}",
+                        "-ldflags", f"-s -w -X github.com/gatework/netops/v2/cli.releaseVersion={version}",
                         "-o", str(folder) + os.sep, *("./cmd/" + name for name in COMMANDS)],
                        cwd=source, env=dict(env, GOOS=system, GOARCH=arch), check=True)
         for name in ("README.md", "CHANGELOG.md"):

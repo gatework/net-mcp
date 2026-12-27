@@ -62,7 +62,7 @@ def seed_fixture(root, fixture):
     (profiles / "devices.yml").write_text("devices:\n"
         "  - {id: LAB-EDGE, name: LAB-EDGE, site: campus, platform: cisco_nxos, mgmt: 127.0.0.1}\n"
         "  - {id: AC, site: campus, platform: h3c_wireless, mgmt: 127.0.0.2}\n")
-    subprocess.run([fixture, "routing", root / "data/v1"], check=True, cwd=root)
+    subprocess.run([fixture, "routing", root / "data/v2"], check=True, cwd=root)
 
 
 def new_environment(root):
@@ -175,7 +175,17 @@ def routing_regressions(client, audit, batches):
         require(len(ports) == 1 and ports[0]["crc"] == crc and ports[0]["port"] == "Ethernet1/7", "wrong CRC batch")
         require(len(optics) == 1 and optics[0]["optic"]["lanes"][0]["rx_dbm"]["value"] == power, "wrong optics batch")
     require(read("baseline.coverage")["result"]["rows"], "missing baseline coverage assessment")
-    require(read("wireless.conflicts")["status"] == "incomplete", "wireless conflict search hid coverage gap")
+    # The fixture contains one unavailable controller and no usable conflict rows.
+    response = client.send("tools/call", {"name": "netops_operation_read", "arguments": {
+        "operation": "wireless.conflicts", "arguments": {}}})
+    unavailable = response["structuredContent"]
+    controllers = unavailable["evidence"]["controllers"]
+    require(response.get("isError") and unavailable["operation"] == "wireless.conflicts"
+            and unavailable["schema"] == "gatework.operation.v2" and unavailable["result_version"] == 2
+            and unavailable["status"] == "failed" and unavailable["result"] == []
+            and len(controllers) == 1 and controllers[0]["failure"] == "incomplete"
+            and any(issue.get("code") == "insufficient_evidence" and issue.get("exit_code") == 1
+                    for issue in unavailable["issues"]), "wireless conflict search hid unavailable evidence")
     invalid = client.send("tools/call", {"name": "netops_check", "arguments": {"select": ["site:campus"]}})
     doc = invalid["structuredContent"]
     require(invalid.get("isError") and not doc.get("result") and any(
@@ -194,7 +204,7 @@ def offline(args, seed, tmp, cases):
     stdio = tmp / "stdio"
     shutil.copytree(seed, stdio)
     result = {"stdio": compact_stdio(args.net_mcp, stdio), "cases": []}
-    batches = json.loads(subprocess.check_output([args.fixture, "routing-ledger", seed / "data/v1"]))
+    batches = json.loads(subprocess.check_output([args.fixture, "routing-ledger", seed / "data/v2"]))
     with service(args.net_mcp, seed, tmp / "http", [{"id": "regression"}]) as (base, issue, audit):
         token = issue("catalog")
         client = MCP(base, token)
@@ -316,11 +326,11 @@ def codex(binary, base, root, arm, case, credential, token, schema):
                         operation = args.get("operation", "")
                     status = body.get("status", "") if isinstance(body, dict) else ""
                     failed = item.get("status") != "completed" or bool(item.get("error") or result.get("isError")
-                                or result.get("is_error") or status in ("error", "invalid", "failed", "interrupted"))
+                                or result.get("is_error") or status in ("denied", "error", "invalid", "failed", "interrupted"))
                     # A documented gap with concrete evidence can be useful. The search directory itself is excluded.
                     useful = (operation not in DISCOVERY and not failed and isinstance(body, dict)
                               and (status in ("ok", "findings") and body.get("result") is not None or
-                                   status in ("partial", "incomplete") and bool(body.get("result"))
+                                   status == "partial" and bool(body.get("result"))
                                    and bool(body.get("evidence"))))
                     if useful:
                         locations.append(elapsed)
@@ -376,12 +386,12 @@ def domain_state(root):
     # Some SQLite builds cannot open a closed WAL-mode database read-only
     # without creating its shared-memory index. Only the quiescent fixture
     # without a journal can be treated as immutable. Never ignore a live WAL.
-    path = root / "data/v1/lab.sqlite"
+    path = root / "data/v2/lab.sqlite"
     journaled = any(path.with_name(path.name + suffix).exists() for suffix in ("-wal", "-journal"))
     mode = "mode=ro" if journaled else "mode=ro&immutable=1"
     with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + "?" + mode, uri=True)) as db:
         business = hashlib.sha256("\n".join(db.iterdump()).encode()).hexdigest()
-    evidence = root / "data/v1/environments/lab"
+    evidence = root / "data/v2/environments/lab"
     return business, fingerprint(root / "config"), fingerprint(evidence, [evidence / "tools/net-mcp"])
 
 

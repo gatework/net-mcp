@@ -14,7 +14,7 @@ import (
 
 	_ "modernc.org/sqlite" // register the portable SQLite driver
 
-	"github.com/gatework/netops/store/disk"
+	"github.com/gatework/netops/v2/store/disk"
 )
 
 //go:embed schema.sql
@@ -24,6 +24,7 @@ const applicationID = 1196903763
 
 // Store persists credentials, security events, and change state for one environment.
 type Store struct {
+	repairs     claimRepairs
 	policies    policyCache
 	audits      auditQueue
 	writer      chan struct{}

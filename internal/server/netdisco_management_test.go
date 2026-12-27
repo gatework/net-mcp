@@ -11,7 +11,8 @@ import (
 
 	"github.com/gatework/net-mcp/internal/netdiscochange"
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/device"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/term"
 )
 
 type testDeletion struct {
@@ -102,6 +103,16 @@ func TestNetdiscoDeletionAcknowledgement(t *testing.T) {
 				got, err := m.apply(callCtx, token, c.ID)
 				if err != nil || got.Status != tc.wantStatus || got.Receipt != tc.wantReceipt {
 					t.Errorf("status %q receipt %q error %v", got.Status, got.Receipt, err)
+				}
+			}
+			if tc.wantStatus == "unconfirmed" {
+				current, err := store.Change(t.Context(), c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc := term.OperationDocument("netdisco.queue_delete.change.execute", "request", managementStatus("netdisco.queue_delete.change.execute", current))
+				if doc["status"] != "needs_review" || doc["result"].(map[string]any)["change_id"] != c.ID {
+					t.Fatal("missing recovery reference")
 				}
 			}
 			if provider.calls != 1 {

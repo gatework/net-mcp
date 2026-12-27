@@ -17,9 +17,9 @@ import (
 	firemon "github.com/gatework/firemon/operator"
 	"github.com/gatework/net-mcp/internal/server"
 	"github.com/gatework/netops-cli/suite"
-	"github.com/gatework/netops/bootstrap"
-	ncli "github.com/gatework/netops/cli"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/bootstrap"
+	ncli "github.com/gatework/netops/v2/cli"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func run(ctx context.Context, args []string, out io.Writer) error {

@@ -51,6 +51,10 @@ func main() {
 	fmt.Printf("%s %s", listener.Addr(), ssh.MarshalAuthorizedKey(signer.PublicKey()))
 	device := &fixtureDevice{outputs: responses, wiring: len(os.Args) == 3 && os.Args[1] == "--nxos-wiring",
 		wireless: len(os.Args) == 3 && os.Args[1] == "--wireless"}
+	device.hostname = "LAB"
+	if len(os.Args) == 3 && os.Args[1] == "--nxos" {
+		device.hostname = "LAB-EDGE"
+	}
 	if len(os.Args) == 3 && os.Args[1] == "--baseline" {
 		device.baselineDir = os.Args[2]
 	}
@@ -142,7 +146,7 @@ func dialog(terminal io.ReadWriter, device *fixtureDevice) {
 	}
 	mode := ""
 	scanner := bufio.NewScanner(terminal)
-	fmt.Fprint(terminal, "LAB# ")
+	fmt.Fprint(terminal, device.hostname+"# ")
 	for scanner.Scan() {
 		command := strings.TrimSpace(scanner.Text())
 		fmt.Fprintf(os.Stderr, "received %q\n", command)
@@ -165,6 +169,6 @@ func dialog(terminal io.ReadWriter, device *fixtureDevice) {
 				fmt.Fprint(terminal, "Unknown command\r\n")
 			}
 		}
-		fmt.Fprintf(terminal, "LAB%s# ", mode)
+		fmt.Fprintf(terminal, "%s%s# ", device.hostname, mode)
 	}
 }

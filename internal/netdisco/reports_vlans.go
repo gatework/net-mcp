@@ -4,7 +4,7 @@ import (
 	"context"
 
 	sdk "github.com/gatework/go-netdisco"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func vlanListRow(row sdk.DeviceVLANListRow) (sdk.DeviceVLANListRow, reportOwner) {

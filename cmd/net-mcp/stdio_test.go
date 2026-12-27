@@ -30,6 +30,9 @@ func TestStdio(t *testing.T) {
 		if grants := os.Getenv("GATEWORK_TEST_MCP_GRANTS"); grants != "" {
 			flags = []string{"--allow", grants}
 		}
+		if catalog := os.Getenv("GATEWORK_TEST_MCP_CATALOG"); catalog != "" {
+			flags = append(flags, "--catalog", catalog)
+		}
 		if err := run(context.Background(), flags, os.Stdout); err != nil {
 			t.Fatal(err)
 		}
@@ -48,9 +51,18 @@ func TestStdio(t *testing.T) {
 		checkToolContract(t, item)
 		names = append(names, item.Name)
 	}
+	for _, forbidden := range []string{"swtele_watch", "swtele_collect", "swtele_devices_live", "swtele_health_collect", "swtele_ledger_build", "swtele_ledger_backfill"} {
+		if slices.Contains(names, forbidden) {
+			t.Errorf("operator-only tool %s exposed", forbidden)
+		}
+	}
 	catalog, closeCatalog := suite.Session()
 	defer closeCatalog()
 	for _, op := range catalog {
+		switch op.ID {
+		case "baseline.cache.import", "fabric.cache.import", "wireless.cache.import", "swtele.cache.import":
+			continue // Publishing local command files requires a human operator.
+		}
 		want = append(want, strings.ReplaceAll(op.ID, ".", "_"))
 	}
 	slices.Sort(names)
@@ -66,11 +78,11 @@ func TestStdio(t *testing.T) {
 		isError bool
 	}{
 		{"fabric_change_apply", map[string]any{"reference": strings.Repeat("a", 64)}, "requires_operator", false},
-		{"swtele_watch", map[string]any{}, "error", true},
+		{"swtele_refresh", map[string]any{"select": []string{"id=leaf"}}, "denied", true},
 		{"netops_locate", map[string]any{"target": "192.0.2.50", "environment": "test"}, "partial", false},
 		{"netops_diagnose", map[string]any{"target": "192.0.2.50", "environment": "test"}, "partial", false},
-		{"netops_diagnose", map[string]any{"target": "192.0.2.50", "collect": true}, "error", true},
-		{"netops_locate", map[string]any{"target": "192.0.2.50", "script": "input"}, "error", true},
+		{"netops_diagnose", map[string]any{"target": "192.0.2.50", "collect": true}, "invalid", true},
+		{"netops_locate", map[string]any{"target": "192.0.2.50", "script": "input"}, "invalid", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := s.CallTool(ctx, &mcp.CallToolParams{Name: tc.name, Arguments: tc.args})
@@ -78,7 +90,7 @@ func TestStdio(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, ok := got.StructuredContent.(map[string]any)
-			if tc.name == "swtele_watch" && !strings.Contains(got.Content[0].(*mcp.TextContent).Text, "permission_denied") {
+			if tc.name == "swtele_refresh" && !strings.Contains(got.Content[0].(*mcp.TextContent).Text, "permission_denied") {
 				t.Fatal("watch did not require the collect grant")
 			}
 			if !ok || result["status"] != tc.status || got.IsError != tc.isError {
@@ -201,29 +213,29 @@ func TestStdioWire(t *testing.T) {
 	}
 	for i, tc := range []struct{ name, args, status string }{
 		{"firemon_predefined-service", `{"vendor":"hillstone"}`, "ok"},
-		{"firemon_search", `{"unexpected":"PRIVATE_VALUE"}`, "error"},
+		{"firemon_search", `{"unexpected":"PRIVATE_VALUE"}`, "invalid"},
 		{"firemon_change_apply", `{}`, "requires_operator"},
 		{"fabric_settings_show", `{}`, "ok"},
-		{"fabric_locate", `{"unexpected":true}`, "error"},
+		{"fabric_locate", `{"unexpected":true}`, "invalid"},
 		{"fabric_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("a", 64)), "requires_operator"},
 		{"swtele_settings_show", `{}`, "ok"},
-		{"swtele_locate", `{"unexpected":true}`, "error"},
+		{"swtele_locate", `{"unexpected":true}`, "invalid"},
 		{"swtele_inventory_sync", `{}`, "requires_operator"},
 		{"baseline_checks", `{"topics":true}`, "ok"},
-		{"baseline_check", `{"unexpected":true}`, "error"},
+		{"baseline_check", `{"unexpected":true}`, "invalid"},
 		{"baseline_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("a", 64)), "requires_operator"},
 		{"wireless_settings_show", `{}`, "ok"},
-		{"wireless_find", `{"unexpected":true}`, "error"},
+		{"wireless_find", `{"unexpected":true}`, "invalid"},
 		{"wireless_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("a", 64)), "requires_operator"},
 		{"netops_locate", `{"target":"192.0.2.71","environment":"lab"}`, "partial"},
-		{"netops_locate", `{"target":"192.0.2.71","live":true}`, "error"},
-		{"netops_collect", `{}`, "error"},
+		{"netops_locate", `{"target":"192.0.2.71","live":true}`, "invalid"},
+		{"netops_collect", `{}`, "denied"},
 		{"netops_change_apply", `{}`, "requires_operator"},
 		{"netops_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("b", 64)), "requires_operator"},
 		{"bam_config_check", `{}`, "ok"},
-		{"bam_ip", `{"target":"192.0.2.71","live":true}`, "error"},
-		{"bam_host_resume", `{"execution-id":"00112233445566778899aabbccddeeff","apply":true}`, "error"},
-		{"netops_locate", `{}`, "error"},
+		{"bam_ip", `{"target":"192.0.2.71","live":true}`, "invalid"},
+		{"bam_host_resume", `{"execution-id":"00112233445566778899aabbccddeeff","apply":true}`, "invalid"},
+		{"netops_locate", `{}`, "invalid"},
 		{"bam_deploy", `{"service":"dns"}`, "requires_operator"},
 	} {
 		reply := request(i+2, "tools/call", fmt.Sprintf(`{"name":%q,"arguments":%s}`, tc.name, tc.args))
@@ -275,6 +287,10 @@ func TestStdioWire(t *testing.T) {
 
 func dialFixture(t *testing.T, grants string) (context.Context, *mcp.ClientSession, string) {
 	t.Helper()
+	return dialCatalog(t, grants, "full")
+}
+func dialCatalog(t *testing.T, grants, catalog string) (context.Context, *mcp.ClientSession, string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), transportTestTimeout)
 	t.Cleanup(cancel)
 	home := t.TempDir()
@@ -284,7 +300,7 @@ func dialFixture(t *testing.T, grants string) (context.Context, *mcp.ClientSessi
 	}
 	child := exec.CommandContext(ctx, exe, "-test.run=^TestStdio$")
 	child.Dir = home
-	child.Env = []string{"GATEWORK_TEST_MCP_CHILD=1", "GATEWORK_TEST_MCP_GRANTS=" + grants, "HOME=" + home,
+	child.Env = []string{"GATEWORK_TEST_MCP_CHILD=1", "GATEWORK_TEST_MCP_CATALOG=" + catalog, "GATEWORK_TEST_MCP_GRANTS=" + grants, "HOME=" + home,
 		"GATEWORK_CONFIG_HOME=" + filepath.Join(home, "conf"), "GATEWORK_DATA_HOME=" + filepath.Join(home, "data")}
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 	s, err := client.Connect(ctx, &mcp.CommandTransport{Command: child}, nil)
@@ -314,7 +330,6 @@ func TestStdioWatchGrant(t *testing.T) {
 		args map[string]any
 	}{
 		{"wireless_watch", map[string]any{"environment": "no-devices", "interval": "30s", "rounds": 1}},
-		{"swtele_watch", map[string]any{"every": "@every 1h"}},
 	} {
 		ticket := invoke(tc.name, tc.args)
 		id, ok := ticket["id"].(string)
@@ -423,5 +438,24 @@ func TestStdioStartupDiagnosticsRedactInputs(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "PRIVATE") || out.Len() != 0 {
 			t.Fatalf("unsafe diagnostic or stdout: %v %q", err, out.String())
 		}
+	}
+}
+
+func expectedFailure(t *testing.T, doc map[string]any) string {
+	t.Helper()
+	items, _ := doc["issues"].([]any)
+	if len(items) == 0 {
+		t.Fatal("missing error diagnostic")
+	}
+	issue, _ := items[0].(map[string]any)
+	switch issue["code"] {
+	case "permission_denied", "access_denied":
+		return "denied"
+	case "invalid_arguments", "invalid_config":
+		return "invalid"
+	case "cancelled", "interrupted":
+		return "interrupted"
+	default:
+		return "failed"
 	}
 }

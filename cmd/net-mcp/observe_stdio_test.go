@@ -47,7 +47,7 @@ func TestObservationStdio(t *testing.T) {
 				t.Fatal(names)
 			}
 			doc := ndCall(t, session, name+"_collections", ndArgs{}, "ok")
-			if doc["schema"] != name+".collections.v1" {
+			if doc["operation"] != name+".collections" || doc["result_version"] != float64(1) {
 				t.Fatal(doc)
 			}
 		})

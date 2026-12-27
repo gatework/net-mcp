@@ -8,9 +8,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gatework/netops/v2/term"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
+	swteleop "github.com/gatework/swtele/operator"
 )
 
 // New binds each operation at startup so a duplicate or incompatible route
@@ -20,6 +23,7 @@ func New(version string, operations []operator.Operation, grants string) (*mcp.S
 	if err != nil {
 		return nil, err
 	}
+	operations = personalCatalog(operations, allowed)
 	registry, err := newCatalogRegistry(operations)
 	if err != nil {
 		return nil, err
@@ -64,26 +68,26 @@ func stdioHandler(registry *catalogRegistry, op operator.Operation, grants opera
 			return nil, err
 		}
 		if !allowed {
-			return failure(op.ID, "permission_denied"), nil
+			return failure(ctx, op.ID, "permission_denied"), nil
 		}
 		if resolved, ok := ctx.Value(resolvedOperationKey{}).(*string); ok {
 			*resolved = op.ID
 		}
 		args := map[string]any{}
 		if raw := req.Params.Arguments; !decodeArguments(raw, &args) {
-			return validationFailure(op, operator.ErrArguments), nil
+			return validationFailure(ctx, op, operator.ErrArguments), nil
 		}
-		reply, _ := isolateOperation(op.ID, func() (*mcp.CallToolResult, string) {
+		reply, _ := isolateOperation(ctx, op.ID, func() (*mcp.CallToolResult, string) {
 			ctx, progress := observeWork(ctx, req, op, false)
 			result, err := registry.Call(ctx, op.ID, args, grants)
 			if err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-				return progress.interrupted(op.ID), "interrupted"
+				return progress.interrupted(ctx, op.ID), "interrupted"
 			}
 			reply, status := managedResult(ctx, op, args, result, err, registry, func(row map[string]any) bool {
 				return registry.stdioSuggestion(grants, row)
 			})
 			if err != nil && status == "limit_exceeded" {
-				reply = progress.failed(op.ID, status)
+				reply = progress.failed(ctx, op.ID, status)
 			}
 			return reply, status
 		})
@@ -94,10 +98,10 @@ func stdioHandler(registry *catalogRegistry, op operator.Operation, grants opera
 // isolateOperation keeps provider panics and runtime.Goexit out of the SDK's
 // request goroutine. Wait for cleanup even on cancellation: a write can still
 // commit, and its admission slot and audit must remain open until it finishes.
-func isolateOperation(id string, run func() (*mcp.CallToolResult, string)) (*mcp.CallToolResult, string) {
+func isolateOperation(ctx context.Context, id string, run func() (*mcp.CallToolResult, string)) (*mcp.CallToolResult, string) {
 	reply, status, returned := isolated(run)
 	if !returned || reply == nil {
-		return failure(id, "operation_failed"), "operation_failed"
+		return failure(ctx, id, "operation_failed"), "operation_failed"
 	}
 	return reply, status
 }
@@ -132,7 +136,7 @@ func toolDefinition(op operator.Operation, allowed bool) *mcp.Tool {
 // argument). Advertise their structured representation as well.
 func wireSchema(domain map[string]any) map[string]any {
 	errSchema := map[string]any{"allOf": []any{operator.ResultSchema(), map[string]any{"properties": map[string]any{
-		"status": map[string]string{"const": "error"}, "result": map[string]string{"type": "null"},
+		"status": map[string]any{"enum": []string{"invalid", "denied", "failed", "interrupted"}}, "result": map[string]string{"type": "null"},
 	}}}}
 	wire := map[string]any{"type": "object", "anyOf": []any{domain, errSchema}}
 	if defs, ok := domain["$defs"]; ok {
@@ -141,20 +145,29 @@ func wireSchema(domain map[string]any) map[string]any {
 	return wire
 }
 
-func failure(id, code string) *mcp.CallToolResult {
-	return failureWithEvidence(id, code, nil)
+func failure(ctx context.Context, id, code string) *mcp.CallToolResult {
+	return failureWithEvidence(ctx, id, code, nil)
 }
 
-func failureWithEvidence(id, code string, evidence []any) *mcp.CallToolResult {
+func failureWithEvidence(ctx context.Context, id, code string, evidence []any) *mcp.CallToolResult {
 	if evidence == nil {
 		evidence = []any{}
 	}
 	// Raw schema and provider error messages can contain the rejected input.
-	body, _ := json.Marshal(map[string]any{
-		"schema": id + ".error.v1", "status": "error", "result": nil,
+	status := "failed"
+	switch code {
+	case "invalid_arguments", "invalid_config":
+		status = "invalid"
+	case "permission_denied", "access_denied":
+		status = "denied"
+	case "interrupted", "cancelled":
+		status = "interrupted"
+	}
+	body, _ := json.Marshal(term.OperationDocument(id, term.RequestID(ctx), map[string]any{
+		"schema": id + ".v1", "status": status, "result": nil,
 		"evidence": evidence, "issues": []any{map[string]string{"code": code}},
 		"next_actions": []any{},
-	})
+	}))
 	return response(body, true)
 }
 
@@ -175,7 +188,7 @@ func decodeArguments(raw json.RawMessage, args *map[string]any) bool {
 // Unknown provider text must never reach the audit journal as a status code.
 func resultStatus(value string) (failed, known bool) {
 	switch value {
-	case "error", "invalid", "failed", "interrupted":
+	case "denied", "error", "invalid", "failed", "interrupted":
 		return true, true
 	case "ok", "findings", "unknown", "partial", "incomplete", "needs_review", "requires_operator",
 		"pending", "approved", "running", "completed", "verified", "accepted", "unconfirmed":
@@ -183,4 +196,51 @@ func resultStatus(value string) (failed, known bool) {
 	default:
 		return false, false
 	}
+}
+
+// The device domains permit observations, scoped collection, planning and
+// verification. Importing files into the active cache and executing changes
+// remain local operator actions, even for a privileged HTTP identity.
+func localDeviceWrites(id string) bool {
+	module, _, _ := strings.Cut(id, ".")
+	switch module {
+	case "netops", "baseline", "fabric", "swtele", "wireless":
+		return true
+	}
+	return false
+}
+
+func deviceCatalog(ops []operator.Operation) []operator.Operation {
+	return slices.DeleteFunc(slices.Clone(ops), func(op operator.Operation) bool {
+		// Keep operator-only collection routes out of both discovery and
+		// dispatch, even in sessions with permission for scoped refresh.
+		if swteleop.HumanOnly(op) {
+			return true
+		}
+		if !localDeviceWrites(op.ID) {
+			return false
+		}
+		_, name, _ := strings.Cut(op.ID, ".")
+		return op.Effect == "deploy" || op.Effect != "operator_cli" && (name == "cache.import" || name == "settings.import" || name == "change.apply" || name == "change.execute" || name == "change.prepare")
+	})
+}
+
+// Project discovery onto the same allowed descriptors as compact dispatch.
+func personalCatalog(ops []operator.Operation, allowed operator.Grants) []operator.Operation {
+	ops = deviceCatalog(ops)
+	var visible []operator.Operation
+	for i, op := range ops {
+		if ok, _ := allowed.Permits(op.Effect); ok {
+			visible = append(visible, op)
+		}
+		if op.ID == "netops.describe" {
+			ops[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
+				if scoped, ok := op.ProjectCatalog(ctx, visible); ok {
+					return op.Invoke(scoped, args)
+				}
+				return describeVisible(visible, args)
+			}
+		}
+	}
+	return ops
 }

@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/netip"
 
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // On a link, detail and peer_detail are the duplex values or the VLANs

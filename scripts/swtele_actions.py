@@ -5,6 +5,29 @@ import subprocess
 
 import stdio_client
 
+LOCAL_ACTIONS = {"swtele_" + name for name in (
+    "cache_import", "collect", "watch", "ledger_build", "ledger_backfill",
+)}
+MCP_ACTION_COUNT = 66
+MCP_ONLY = {"swtele_" + name for name in (
+    "cache_import_preview", "collect_preview", "ledger_prune_preview", "settings_import_preview",
+    "discover_export", "report_export", "topology_export", "collections", "members", "model", "refresh",
+)}
+
+
+def environment_dir(directory):
+    return Path(directory) / "data/v2/environments/lab"
+
+
+def verify_catalog(actions, tools):
+    """Assert the complete allowlist even for an administrator with collect privileges."""
+    expected = actions - LOCAL_ACTIONS
+    public = expected | MCP_ONLY
+    if not LOCAL_ACTIONS <= actions or len(expected) != MCP_ACTION_COUNT or tools != public:
+        raise AssertionError(f"SWTele catalog mismatch: {len(actions)} CLI actions, "
+                             f"missing {public - tools}, unexpected {tools - public}")
+    return expected
+
 
 def command(cli, env, *args):
     result = subprocess.run([cli, *args, "--json"], cwd=env["HOME"], env=env,
@@ -82,6 +105,12 @@ def verify_actions(client, cli, env, records, actions=None):
         if not page.get("nextCursor"):
             break
         params = {"cursor": page["nextCursor"]}
+    for name, effect in effects.items():
+        if name == "swtele_refresh":
+            if effect != "collect":
+                raise AssertionError("scoped refresh must require the collect grant")
+        elif effect not in {"read", "plan", "operator_cli"}:
+            raise AssertionError(f"unexpected SWTele effect {effect} for {name}")
     outcomes = {}
     for name, (args, fields) in read_actions(records).items():
         native = command(cli, env, *name.split("_"), *args, "--offline")
@@ -112,33 +141,26 @@ def verify_actions(client, cli, env, records, actions=None):
             raise AssertionError(f"{name}: expected handoff {expected}, got {resp}")
         outcomes[name] = resp["status"]
 
-    imported = client.call("swtele_cache_import", {"file": "after"})
-    if imported["result"]["snapshot"] != records[-1]["snapshot"]:
-        raise AssertionError("reimport changed snapshot identity")
-    built = client.call("swtele_ledger_build", {"snapshot": records[-1]["snapshot"]})
-    if not built["result"]["batch"]["batch"]:
-        raise AssertionError("ledger build did not publish a batch")
-    backfill = client.call("swtele_ledger_backfill", {})
-    if backfill["result"] is None:
-        raise AssertionError("backfill omitted its counts")
-    outcomes.update(cache_import=imported["status"], ledger_build=built["status"], ledger_backfill=backfill["status"])
-    # The live suite runs these two against an actual SSH listener.
-    outcomes.update(collect="pending SSH", watch="pending SSH")
-    if len(outcomes) != 71:
-        raise AssertionError(f"verified {len(outcomes)} native actions, expected 71")
-    if actions is not None and {"swtele_"+n for n in outcomes} != set(actions):
+    preview = client.call("swtele_cache_import_preview", {"file": "after"})
+    if (not preview["result"]["dry_run"] or preview["result"]["environment"] != "lab"
+            or preview["result"]["snapshot"] != records[-1]["snapshot"]):
+        raise AssertionError("import preview did not match the local snapshot")
+    source = environment_dir(env["HOME"]) / "artifacts/after"
+    imported = stdio_client.local_import("swtele", env, source, cli=cli)
+    if imported["status"] != "ok" or imported["result"]["snapshot"] != records[-1]["snapshot"]:
+        raise AssertionError("local reimport changed snapshot identity")
+    built = command(cli, env, "ledger", "build", "--snapshot", records[-1]["snapshot"], "--offline")
+    if not built["batch"]["batch"]:
+        raise AssertionError("local ledger build did not publish a batch")
+    if command(cli, env, "ledger", "backfill", "--offline") is None:
+        raise AssertionError("local backfill omitted its counts")
+    if len(outcomes) != MCP_ACTION_COUNT:
+        raise AssertionError(f"verified {len(outcomes)} native actions, expected {MCP_ACTION_COUNT}")
+    if actions is not None and {"swtele_"+n for n in outcomes} != verify_catalog(actions, set(effects)):
         raise AssertionError("native action tree differs from exercised actions")
     report = Path(env["HOME"]) / "action-results.json"
     rows = {name: {"cli": "swtele " + name.replace("_", " "), "tool": "swtele_" + name,
                    "effect": effects["swtele_"+name], "status": status}
             for name, status in outcomes.items()}
     report.write_text(json.dumps(rows, indent=2, sort_keys=True)+"\n")
-    return report
-
-
-def finish_report(report, live):
-    rows = json.loads(report.read_text())
-    for name in ("collect", "watch"):
-        rows[name].update(live[name])
-    report.write_text(json.dumps(rows, indent=2, sort_keys=True)+"\n")
-    print(f"71 native actions verified; results in {report}", flush=True)
+    print(f"{len(rows)} MCP actions verified against the native CLI. Results in {report}", flush=True)

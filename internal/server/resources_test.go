@@ -13,7 +13,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
+	"github.com/gatework/netops/v2/term"
 )
 
 func TestAmbiguousArgumentsRejectedBeforeDispatch(t *testing.T) {
@@ -139,7 +140,43 @@ func TestCompactDirectoryInvokesActualEntrypoint(t *testing.T) {
 		t.Fatal(got)
 	}
 	result, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: got[0].Tool, Arguments: map[string]any{"operation": got[0].Operation, "arguments": map[string]any{}}})
-	if err != nil || result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "unit.model.v1") {
+	if err != nil || result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, `"operation":"unit.model"`) {
 		t.Fatal(result, err)
+	}
+}
+
+func TestFailuresCarryTrustedRequestID(t *testing.T) {
+	t.Parallel()
+	ctx := term.WithRequestID(t.Context(), "audit-request")
+	op := operator.Operation{ID: "demo.query"}
+	for _, reply := range []*mcp.CallToolResult{validationFailure(ctx, op, operator.ErrArguments), failure(ctx, op.ID, "permission_denied"), failure(ctx, op.ID, "audit_unavailable")} {
+		var doc struct {
+			Request           string `json:"request_id"`
+			Schema, Operation string
+		}
+		if !reply.IsError || json.Unmarshal([]byte(reply.Content[0].(*mcp.TextContent).Text), &doc) != nil || doc.Schema != term.OperationSchema || doc.Request != "audit-request" || doc.Operation != op.ID {
+			t.Fatalf("request correlation lost: %+v", doc)
+		}
+	}
+}
+
+func TestMetadataIssueProjection(t *testing.T) {
+	t.Parallel()
+	op := operator.Operation{ID: "baseline.checks", InputSchema: map[string]any{
+		"properties": map[string]any{"topic": map[string]any{"type": "array"}},
+	}}
+	for _, tt := range []struct {
+		err                error
+		code, want, reject string
+	}{
+		{term.WithIssue(operator.ErrArguments, term.Issue{Code: "invalid_arguments", Field: "topic", Reason: "unknown"}), "invalid_arguments", `"reason":"unknown"`, "private"},
+		{term.WithIssue(operator.ErrArguments, term.Issue{Code: "invalid_arguments", Field: "private", Reason: "private"}), "invalid_arguments", `"reason":"constraint"`, "private"},
+		{term.WithIssue(os.ErrInvalid, term.Issue{Code: "invalid_config", Field: "private", Reason: "private"}), "invalid_config", `"status":"invalid"`, "private"},
+	} {
+		reply, code := managedResult(t.Context(), op, nil, nil, tt.err, nil, nil)
+		body, err := json.Marshal(reply.StructuredContent)
+		if err != nil || !reply.IsError || code != tt.code || !strings.Contains(string(body), tt.want) || strings.Contains(string(body), tt.reject) {
+			t.Fatalf("diagnostic %s = %s, err = %v", code, body, err)
+		}
 	}
 }

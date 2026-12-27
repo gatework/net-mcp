@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gatework/netops/device"
+	"github.com/gatework/netops/v2/device"
 )
 
 // Limits narrows a credential to named modules, operations' permissions and devices.

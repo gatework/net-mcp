@@ -19,7 +19,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestOperationIsolationWaitsForCommitAfterCancellation(t *testing.T) {
@@ -160,6 +160,7 @@ func managedIsolationClient(t *testing.T, ops []operator.Operation, logger *slog
 	if err != nil {
 		t.Fatal(err)
 	}
+	BindCatalogs(map[string]*Managed{"/mcp/wireless": m}, "lab", ops)
 	id := Identity{Policy: policy, Token: token, RequestID: "test"}
 	srv, err := m.View(t.Context(), id)
 	if err != nil {

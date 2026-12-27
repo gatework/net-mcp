@@ -10,9 +10,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/gatework/netops/cache"
-	"github.com/gatework/netops/operator"
-	env "github.com/gatework/netops/store/environment"
+	"github.com/gatework/netops/v2/cache"
+	"github.com/gatework/netops/v2/operator"
+	env "github.com/gatework/netops/v2/store/environment"
 )
 
 var errStorage = errors.New("observe: cannot publish collection")

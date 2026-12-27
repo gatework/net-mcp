@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/bootstrap"
+	"github.com/gatework/netops/v2/bootstrap"
 )
 
 // Config holds deployment references. Provider secrets stay in separate files.

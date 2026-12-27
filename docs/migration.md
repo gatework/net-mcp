@@ -1,4 +1,33 @@
-# 网关与 Netdisco 接入迁移
+# 服务和客户端迁移
+
+## 从 v0.11.0 升级到 v0.12.0
+
+本版切换到 NetOps v2.3.0 和 netops-cli v0.12.0。六个业务模块的配套版本见 [go.mod](../go.mod)。Firemon v0.31.0 沿用模型 20 和查询结果 v5。Netdisco、Zabbix 的独立入口仍可用。外部客户端应按操作 ID 和结果版本解析，遇到 `partial` 保留已核验结果与证据缺口，不能用缺失值计算整机健康分。
+
+SWTele 先用读取权限查询固定批次。新鲜度不足时，需显式授权补采并指定环境和目标设备。每次最多 50 台，多台设备的清单不能全选。新批次使用独立标识。整网采集、长期巡检和旧数据核对留给运维人员。切换前请按 [SWTele 迁移指南](https://github.com/gatework/swtele/blob/v0.23.0/docs/migration-v2.md) 分开旧库和新环境。
+
+### NetOps v2 业务模块切换
+
+SWTele、Baseline、Fabric、Wireless 和通用 NetOps 的设备下发仅由运维人员在 CLI 完成。删除旧客户端中串联 prepare、approve 和 execute 的自动流程。四个业务模块保留缓存导入预览，正式导入移到本机。MCP 允许授权采集写入受管证据库，导出和拟案仍须具备对应权限。服务其他提供者的写权限不能扩大到这五个命名空间。
+
+完整 stdio 目录会标识未授权项。精简搜索和 describe 只返回可用范围。按工具声明检查 operation、result_version 和权限，勿将旧目录快照作为授权依据。切换时重建目录和索引，旧环境封存，重新采集和审批。管理主机保留 SSH 及变更权限。
+
+## 查询命令与 MCP 结果
+
+`netdisco`、`zabbix` 和 `net-mcp query`、`diagnose`、`evidence` 的 JSON 输出保留 v0.10.0 的六字段格式。托管查询客户端同时接受 v0.10.0 的单操作结果和 v2 网关的 `gatework.operation.v2`，校验操作标识、结果版本、错误标记及结果结构。直接使用 MCP 的调用方按下节升级。
+
+## NetOps v2
+
+1. 先联验四库、六个业务模块和两个入口，服务端与客户端同步更新。停用旧版写入者并核清未决回执。新进程在 `$GATEWORK_DATA_HOME/v2` 下重建数据，默认路径为 `~/.local/share/gatework/v2`。旧文件留在原处，只用旧工具只读核对。
+2. 在业务工具的 structuredContent 中校验 `schema=gatework.operation.v2`、`operation` 和 `result_version`，记录 `request_id`。从 `result` 与 `evidence` 读取数据，从 `issues` 获取诊断。`status` 可为 ok、partial、failed、invalid、denied、findings、needs_review、requires_operator、interrupted。生命周期另看 `state`。例如 pending 只表示已经创建待审记录。
+3. 用 `tools/list` 重建客户端目录。移除 `netops.backup.save` 和 `netops.migrate`。新增 `netops.change.plan.save` 只负责生成计划，需要环境范围、规划授权和快照。核对 reviewed_access.json 中的权限和指纹。重新检查 stdio 和 HTTP 的服务上限、令牌与授权范围。
+4. AI 仅在明确授权下查询、显式只读采集、规划或复核。收到 requires_operator 时结束自动调用，向人展示交接信息。保留已有受控部署所需的独立审批、人工确认和审计。结果丢失时先查原执行记录。不能把下一步建议当作新的授权。
+
+### 复核入口与异常恢复
+
+- 执行前读取操作声明，按返回的输入约束提交摘要或执行 ID。复核遵守原计划和当前授权。禁止给不接受筛选的操作自行添加筛选。混合模块引用必须交给实际拥有该记录的模块。
+- `requires_operator` 交给人处理。`needs_review` 或中断后先查询原回执。执行记录认领后发生异常时，服务尝试在独立的有界上下文中收尾。事务暂时失败时保留修复项，同一存储的新写入等待修复。进程重启后通过服务租约核查遗留认领，不自动重发设备操作。
+- 变更操作的输入或输出变化后，用 `go run ./testdata/accesscatalog` 导出当前指纹并人工逐项复核权限和范围，再运行 `TestPublishedAccessBindings`。请同时核对变更规划、明细和导出中按设备绑定的保存规程及策略版本。不要把目录指纹当成人工批准。
 
 ## 从 v0.10.0 升级到 v0.11.0
 
@@ -74,3 +103,54 @@ v0.10.0 固定使用 [go-netdisco v0.5.0](https://github.com/gatework/go-netdisc
   make GOWORK=off GOFLAGS="-mod=readonly -modfile=$tmp/joint.mod" verify-netdisco
 )
 ```
+
+
+## v2 联调期间的权限契约复核
+
+本轮没有新增权限、操作或扩大授权范围。按操作 ID 比较联调前后完整目录，并逐项核对绑定环境后的 HTTP 权限和作用域。下表记录指纹前八位，完整新值见 [reviewed_access.json](../internal/server/reviewed_access.json)。其中 `netops.change.show` 和 `netops.change.verify` 分两次收紧输入、扩充输出。
+
+* 复核时传入原始引用，移除 `select` 和 `exclude`。NetOps 的 `verify` 只允许 32 位小写十六进制执行 ID，`show` 还可查看 64 位计划摘要。Firemon 的原生复核仍可读取历史云端摘要。环境名最多 64 个 ASCII 字符。HTTP 仍绑定服务环境。
+* 输出的命令回执和维度回执增加身份字段，命令回执另含采集 ID。计划可带保存策略。配置报告提供路径来源和校验范围。全环境校验只向本地 CLI 开放。
+* 托管执行在提供者异常退出后保留已有回执，以 `needs_review` 和原变更 ID 提示复核。落库失败时，同一进程会在后续读取和写入前重试记录，服务重启由既有恢复步骤兜底。修复只改动仍处于运行态的原认领记录，绝不重发。数据库不可用时先恢复数据库再查询原变更。
+
+| 操作 | 原指纹 | 新指纹 | 复核范围 |
+|---|---|---|---|
+| bam.change.show | 0f716fd7 | 11af5775 | 只允许 64 位 BAM 对象计划摘要 |
+| bam.change.verify | 849ed3a1 | 0ba5c0a1 | 只允许 32 位执行 ID |
+| firemon.change.show | 8272c8a5 | 7839b510 | 移除筛选 |
+| firemon.change.verify | 225aca4b | bbf96bb0 | 移除筛选 |
+| baseline.cache.status | 916dde19 | 7e5cd59f | 回执 |
+| baseline.check | c19c9922 | b1e3b38f | 回执 |
+| baseline.check.collect | 41d42436 | 61f4bf0d | 回执 |
+| baseline.check.live | fcc068e5 | e749d9c9 | 回执 |
+| baseline.check.trial | 6f1fc838 | f6893327 | 回执 |
+| baseline.coverage | d8d87f5c | 714400ab | 回执 |
+| baseline.coverage.live | 3816fe5c | 62d95096 | 回执 |
+| baseline.explain | 5b232360 | 272a6d37 | 回执 |
+| baseline.explain.live | 1fefe385 | e26a9995 | 回执 |
+| baseline.report | 69fa0243 | 52df5498 | 回执 |
+| baseline.report.collect | 4fa1a687 | 4d77e1e5 | 回执 |
+| baseline.report.live | ce4c7fe7 | 2e9b5446 | 回执 |
+| baseline.survey | 85373310 | e0a3e5d5 | 回执 |
+| baseline.survey.draft | d4e0d2a6 | 9902639f | 回执 |
+| baseline.survey.live | dd755aa0 | f90252b9 | 回执 |
+| netops.backup.plan | eb732769 | 75df2290 | 回执 |
+| netops.cache.status | 0811756b | bb6b564c | 回执 |
+| netops.change.plan | c6b65a94 | f30f2a2f | 回执、保存策略 |
+| netops.change.plan.collect | 907a563d | b7355693 | 回执、保存策略 |
+| netops.change.plan.live | 7f087bba | 20acfab0 | 回执、保存策略 |
+| netops.change.plan.save | 329d8151 | b10486e9 | 保存策略 |
+| netops.change.show | 4c3a1016 → 2b7fc40a | 13ae99cc | 复核输入、回执、保存策略 |
+| netops.change.verify | 68534c6c → 8074b626 | c33e5ab6 | 复核输入、回执 |
+| netops.collect | 20132c93 | 924a66dd | 回执 |
+| netops.inventory.list | 7831fdd7 | 2535b913 | 回执 |
+| netops.inventory.list.live | 7be1fc77 | b2b88bcc | 回执 |
+| netops.settings.defaults | 10983e8e | 3b38a0a6 | 路径来源 |
+| netops.settings.show | 687e8fb8 | 6271643e | 路径来源 |
+| netops.settings.validate | aa026587 | 7ac07138 | 校验范围 |
+| netops.topology.discover | 7649df71 | 0e79f557 | 回执 |
+| netops.topology.discover.collect | a050ec45 | c4bd64f3 | 回执 |
+| netops.topology.discover.live | 3495a805 | fbc2f5f8 | 回执 |
+| wireless.cache.status | 084d90fa | 181144db | 回执 |
+| wireless.collect | d9a70d33 | 3a027ec2 | 回执 |
+| wireless.status | d650d6ea | 21735f0f | 回执 |

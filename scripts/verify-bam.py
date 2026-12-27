@@ -177,7 +177,7 @@ def handoff(client, name, arguments):
 def collect_checks(client, binary, env, api, handoffs):
     kwargs = {"target": IP}
     missing = client.call("bam_ip", kwargs)
-    require(missing["status"] == "incomplete" and missing["evidence"]["reason"] == "not_collected",
+    require(missing["status"] == "partial" and missing["evidence"]["reason"] == "not_collected",
             "missing observation not identified")
     def follow(doc, operation, arguments, cli):
         action, = doc["next_actions"]
@@ -213,13 +213,13 @@ def collect_checks(client, binary, env, api, handoffs):
     api.fail_view = 10
     before = len(api.calls)
     failed = native(binary, env, "dns", "zone", "list", "--view", "10", code=1)
-    require(failed["status"] == "incomplete" and failed["result"] is None
+    require(failed["status"] == "failed" and failed["result"] is None
             and failed["issues"][0]["code"] == "operation_failed" and len(api.calls) > before,
             "failed refresh returned stored evidence")
     api.fail_view = None
     partial = client.call("bam_ipam_network_list_refresh", {})
     ref = native(binary, env, "ipam", "network", "list", code=1)
-    require(partial["status"] == ref["status"] == "incomplete"
+    require(partial["status"] == ref["status"] == "partial"
             and partial["evidence"]["source"] == ref["evidence"]["source"] == "partial"
             and [row["id"] for row in partial["result"]] == [row["id"] for row in ref["result"]] == [60],
             "lost partial evidence")
@@ -319,9 +319,11 @@ def main():
             env = lab(directory, api.server_port, cert)
             netops = opts.netops.resolve(strict=True)
             catalog_doc = native(netops, env, "describe")
-            if catalog_doc["schema"] == "netops.describe.v2":
-                catalog_doc = native(netops, env, "describe", "--full")
-            require(catalog_doc["schema"] == "netops.describe.v1", "unexpected full suite catalog")
+            require(catalog_doc["schema"] == "gatework.operation.v2" and catalog_doc["operation"] == "netops.describe"
+                    and catalog_doc["result_version"] == 2, "unexpected compact suite catalog")
+            catalog_doc = native(netops, env, "describe", "--full")
+            require(catalog_doc["schema"] == "gatework.operation.v2" and catalog_doc["operation"] == "netops.describe"
+                    and catalog_doc["result_version"] == 1, "unexpected full suite catalog")
             ops = catalog_doc["result"]
             with server(binary, directory, env, "", module="bam") as (base, token):
                 url = base.removesuffix("firemon") + "bam"

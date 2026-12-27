@@ -11,7 +11,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 const (
@@ -58,21 +58,7 @@ func NewCompact(version string, ops []operator.Operation, grants string) (*mcp.S
 	if err != nil {
 		return nil, err
 	}
-	ops = slices.Clone(ops)
-	var visible []operator.Operation
-	for i, op := range ops {
-		if ok, _ := allowed.Permits(op.Effect); ok {
-			visible = append(visible, op)
-		}
-		if op.ID == "netops.describe" {
-			ops[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
-				if scoped, ok := op.ProjectCatalog(ctx, visible); ok {
-					return op.Invoke(scoped, args)
-				}
-				return describeVisible(visible, args)
-			}
-		}
-	}
+	ops = personalCatalog(ops, allowed)
 	registry, err := newCatalogRegistry(ops)
 	if err != nil {
 		return nil, err
@@ -158,19 +144,19 @@ func catalogResult(ctx context.Context, audit catalogAudit, id, code string, val
 		decision = "denied"
 	}
 	if audit != nil && audit(ctx, id, decision, code) != nil {
-		return failure(id, "audit_unavailable")
+		return failure(ctx, id, "audit_unavailable")
 	}
 	if code != "" {
 		for _, op := range navigationRoutes() {
 			if op.ID == id {
-				return operationFailure(op, code)
+				return operationFailure(ctx, op, code)
 			}
 		}
-		return failure(id, code)
+		return failure(ctx, id, code)
 	}
 	body, err := json.Marshal(value)
 	if err != nil {
-		return failure(id, "invalid_result")
+		return failure(ctx, id, "invalid_result")
 	}
 	return response(body, false)
 }
@@ -207,9 +193,9 @@ func (idx *operationIndex) dispatch(name string, audit catalogAudit) mcp.ToolHan
 		e, ok := idx.byID[input.Operation]
 		if !ok || (e.op.Effect == "read") != (name == readTool) || e.op.Effect == "deploy" {
 			if audit != nil && audit(ctx, input.Operation, "denied", "tool_unavailable") != nil {
-				return failure(id, "audit_unavailable"), nil //nolint:nilerr // Return a sanitized tool error for an uncommitted audit.
+				return failure(ctx, id, "audit_unavailable"), nil //nolint:nilerr // Return a sanitized tool error for an uncommitted audit.
 			}
-			return failure(id, "tool_unavailable"), nil
+			return failure(ctx, id, "tool_unavailable"), nil
 		}
 		inner := *req.Params
 		inner.Name, inner.Arguments = nativeName(e.op.ID), input.Arguments

@@ -12,7 +12,7 @@ import (
 	"github.com/gatework/net-mcp/internal/netdisco"
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/server"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 const netdiscoEndpoint = "/mcp/netdisco"

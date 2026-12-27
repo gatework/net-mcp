@@ -12,7 +12,7 @@ import (
 
 	nd "github.com/gatework/go-netdisco"
 	z "github.com/gatework/go-zabbix"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 var errIdentity = errors.New("observe: binding identity conflict")

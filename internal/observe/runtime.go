@@ -15,8 +15,8 @@ import (
 	"github.com/gatework/net-mcp/internal/netdisco"
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/targets"
-	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/operator"
 )
 
 type zConfig struct {

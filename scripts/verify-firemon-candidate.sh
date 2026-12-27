@@ -12,8 +12,8 @@ export GOWORK=off GOTOOLCHAIN=local
 unset GOFLAGS
 fm=github.com/gatework/firemon
 cli=github.com/gatework/netops-cli
-fv=v0.30.0
-cv=v0.11.0
+fv=v0.31.0
+cv=v0.12.0
 
 candidate() (
     cd "$1"

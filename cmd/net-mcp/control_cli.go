@@ -18,7 +18,7 @@ import (
 
 	"github.com/gatework/net-mcp/internal/querycli"
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/bootstrap"
+	"github.com/gatework/netops/v2/bootstrap"
 )
 
 const controlUsage = `net-mcp token issue --actor USER [--module MODULE] [--permission PERMISSION] [--scope SELECTOR] [--ttl 720h]

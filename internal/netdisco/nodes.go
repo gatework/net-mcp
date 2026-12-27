@@ -7,7 +7,7 @@ import (
 	"time"
 
 	sdk "github.com/gatework/go-netdisco"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // Binding preserves IP association evidence separately from a switch sighting.

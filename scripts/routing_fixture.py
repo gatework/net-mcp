@@ -43,7 +43,7 @@ def enrich(root, scratch):
                 snapshot = cli(binary, isolated(root, module), "cache", "import", capture)["snapshot"]
                 cli(binary, isolated(root, module), "ledger", "build", "--snapshot", snapshot)
         else:
-            artifacts = module / "data/v1/environments/lab/artifacts"
+            artifacts = module / "data/v2/environments/lab/artifacts"
             if name == "firemon":
                 suite["prepare"](module)
                 source_path = artifacts / "backups"

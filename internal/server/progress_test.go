@@ -9,7 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/gatework/netops/job"
+	"github.com/gatework/netops/v2/job"
 )
 
 func TestInterruptedProgressKeepsOnlyCommittedEvidence(t *testing.T) {
@@ -44,7 +44,7 @@ func TestInterruptedProgressKeepsOnlyCommittedEvidence(t *testing.T) {
 	if bytes.Contains(public, []byte("private output")) || bytes.Contains(public, []byte("swtele")) {
 		t.Fatal("progress disclosed native text or an unrelated collection")
 	}
-	r := work.interrupted("wireless.watch")
+	r := work.interrupted(t.Context(), "wireless.watch")
 	var doc struct {
 		Evidence []struct {
 			Collection string                         `json:"collection_id"`
@@ -72,7 +72,7 @@ func TestProgressWithoutNotificationsBoundsPartialEvidence(t *testing.T) {
 		work.published("bam", "snapshot_id", fmt.Sprintf("%026d", i))
 	}
 	work.batch(2, 3)
-	r := work.interrupted("bam.dns.zone.list.refresh")
+	r := work.interrupted(t.Context(), "bam.dns.zone.list.refresh")
 	data, err := json.Marshal(r.StructuredContent)
 	if err != nil {
 		t.Fatal(err)

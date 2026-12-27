@@ -9,7 +9,7 @@ import (
 	"io"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/term"
+	"github.com/gatework/netops/v2/term"
 )
 
 var (

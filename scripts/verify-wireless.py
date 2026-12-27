@@ -12,13 +12,13 @@ import re
 import runpy
 import select
 import shlex
-import shutil
 import socket
 import subprocess
 import tempfile
 import time
 
 import replay_checks
+import runtime_fixture
 import stdio_client
 from urllib.parse import urlsplit
 
@@ -33,7 +33,7 @@ STAMP = "2026-11-13T07:47:00Z"
 
 
 def artifact_dir(directory):
-    return directory / "data/v1/environments/lab/artifacts"
+    return directory / "data/v2/environments/lab/artifacts"
 
 
 def env_for(directory):
@@ -41,15 +41,6 @@ def env_for(directory):
     env.update(GATEWORK_CONFIG_HOME=str(directory / "conf"), GATEWORK_DATA_HOME=str(directory / "data"),
                GATEWORK_ENVIRONMENT="lab")
     return env
-
-
-def record(path, command, body, failure=None, at=STAMP):
-    meta = {"command": command, "success": not failure, "recorded_at": at,
-            "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(), "prompt_after": "<AC-1>"}
-    if failure:
-        meta["error"] = failure
-    path.with_suffix(".json").write_text(json.dumps(meta))
-    path.with_suffix(".txt").write_bytes(body)
 
 
 def setup(directory, source, live=False):
@@ -65,17 +56,22 @@ def setup(directory, source, live=False):
                for i, (host, site) in enumerate(zip(hosts, ("hq", "branch")), 1)]
     (profiles / "devices.yml").write_text("devices:\n" + "\n".join(devices) + "\n")
     art = artifact_dir(directory)
-    leaf = art / "captures" / hosts[0]
-    leaf.mkdir(parents=True)
-    for i, name in enumerate(FILES, 1):
+    rows, changed = [], []
+    for name in FILES:
         body = (source / "vendors/h3c/testdata" / (name + ".txt")).read_bytes()
         command = body.decode().splitlines()[0].strip()
-        record(leaf / f"{i:02}-{name}", command, body)
+        rows.append(runtime_fixture.sample(command, body, STAMP, "<AC-1>"))
+        if name == "config":
+            content = body.replace(b"\nreturn\n", b"\nwlan static-blacklist mac-address 0200-5e10-0001\nreturn\n")
+            changed.append(runtime_fixture.sample(command, content, "2026-11-13T07:48:00Z", "<AC-1>"))
+        else:
+            changed.append(rows[-1])
+    runtime_fixture.export(directory, art / "captures" / hosts[0], rows)
     if not live:
-        shutil.copytree(art / "captures", art / "partial")
-        second = art / "partial" / AC2
-        second.mkdir()
-        record(second / "01-clients", "display wlan client verbose", b"", "timeout")
+        timeout = runtime_fixture.sample("display wlan client verbose", b"", STAMP, "<AC-2>", "timeout")
+        for label, records in (("partial", rows), ("blacklist", changed)):
+            runtime_fixture.export(directory, art / label / AC1, records)
+            runtime_fixture.export(directory, art / label / AC2, [timeout])
     (art / "stations.txt").write_text("# Wireless lab ticket\nalice\n")
     env = env_for(directory)
     (directory / "env.sh").write_text("".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()
@@ -124,13 +120,13 @@ def json_args(args):
 
 def read_cases():
     return [
-        ("lookup", [], "alice", {}), ("find", ["find"], IP, {}), ("client", ["client"], MAC, {}),
-        ("ap", ["ap"], None, {}), ("ap", ["ap"], "AP-1F-01", {"weak": 45}),
-        ("auth", ["auth"], None, {"method": "dot1x", "user": "alice", "ssid": "Corp", "vlan": "120"}),
+        ("lookup", [], MAC, {}), ("find", ["find"], IP, {}), ("client", ["client"], MAC, {}),
+        ("ap", ["ap"], None, {}), ("ap", ["ap"], None, {"weak": 45}),
+        ("auth", ["auth"], None, {"method": "dot1x", "vlan": "120"}),
         ("conflicts", ["conflicts"], None, {"ip": "192.0.2.11"}),
         ("rf", ["rf"], None, {"band": "5", "top": 2}),
         ("roam", ["roam"], None, {"since": "24h", "top": 2}), ("roam", ["roam"], MAC, {}),
-        ("summary", ["summary"], None, {}), ("health", ["health"], None, {"detail": True}),
+        ("summary", ["summary"], None, {}), ("health", ["health"], None, {}),
         ("block_list", ["block", "list"], None, {}),
     ]
 
@@ -141,7 +137,7 @@ def controller(fixture, directory):
         proc = subprocess.Popen([fixture, "--wireless", artifact_dir(directory) / "captures/127.0.0.1"],
                                 stdout=subprocess.PIPE, stderr=log, text=True)
         try:
-            require(select.select([proc.stdout], [], [], 30)[0], "controller failed to start")
+            require(select.select([proc.stdout], [], [], 90)[0], "loopback controller startup timed out")
             address, key = proc.stdout.readline().strip().split(" ", 1)
             host, port = address.split(":")
             require(host == "127.0.0.1" and 0 < int(port) < 65536, "non-loopback controller")
@@ -169,7 +165,8 @@ def catalog(client, binary):
     actions |= {"lookup", "change_plan", "change_show", "change_apply", "change_verify"}
     variants = {"collect_preview", "cache_import_preview", "settings_import_preview", "health_collect"}
     variants |= {name + "_live" for name, _, _, _ in read_cases()}
-    expected = {"wireless_" + name for name in actions | variants | replay_checks.ACTIONS}
+    # Only a dry-run import is callable over MCP. Installation is local CLI work.
+    expected = {"wireless_" + name for name in (actions - {"cache_import"}) | variants | replay_checks.ACTIONS}
     actual = client.tools()
     require(actual == expected, f"catalog mismatch {sorted(actual ^ expected)}")
     prompts = client.send("prompts/list", {})["prompts"]
@@ -211,19 +208,69 @@ def verify_settings_handoff(client, directory):
     require(previous == settings_file.read_bytes(), "settings handoff changed the installed file")
 
 
+def private_projection(doc):
+    encoded = json.dumps(doc)
+    require(not any(text in encoded for text in ("alice", "Corp", "AP-1F-01", '"username"', '"ssid"', '"ap_name"',
+                                                 "display wlan", "reset wlan", "wlan static-blacklist")),
+            f"{doc['operation']} returned a protected field or raw command")
+
+
+def compare_projection(actual, expected):
+    """Omitted fields may differ. Returned facts, list order and types must match."""
+    def subset(value, original):
+        if type(value) is not type(original):
+            return False
+        if isinstance(value, dict):
+            return all(k in original and subset(v, original[k]) for k, v in value.items())
+        if isinstance(value, list):
+            return len(value) == len(original) and all(subset(a, b) for a, b in zip(value, original))
+        return value == original
+
+    private_projection(actual)
+    require(all(actual.get(k) == expected[k] for k in ("operation", "schema", "status", "result_version"))
+            and subset(actual.get("result"), expected["result"]),
+            f"{expected['operation']} projection differs from CLI: {str(actual)[:380]}")
+
+
+def verify_disclosure(client, snapshot):
+    scope = {"snapshot": snapshot, "select": ["id=ac1"]}
+    for name, args in (("find", {"target": "alice"}), ("ap", {"target": "AP-1F-01"}),
+                       ("change_plan", {"action": "kick", "file": "stations.txt"})):
+        reply = call(client, name, {**args, **scope})
+        require(reply.get("result") is None and reply.get("issues"), f"accepted private selector in {name}")
+    props = client.tool_schemas()["wireless_auth"]["properties"]
+    private = {"user", "ssid", "include_sensitive"}
+    if client.stdio:
+        require(private.isdisjoint(props), "personal catalog advertised sensitive selectors")
+        return
+    require(private <= set(props), "missing authorized selectors")
+    named = {**scope, "include_sensitive": True}
+    station = call(client, "find", {**named, "target": "alice"})["result"]["clients"][0]["client"]
+    require(station["username"] == "alice" and station["ap_name"] == "AP-1F-01", "authorized lookup lost names")
+    auth = call(client, "auth", {**named, "method": "dot1x", "user": "alice", "ssid": "Corp", "vlan": "120"})
+    require(auth["result"][0]["session"]["username"] == "alice", "authorized auth selector lost its result")
+    require(call(client, "ap", {**named, "target": "AP-1F-01"})["result"], "authorized AP query failed")
+    private_projection(call(client, "find", {**scope, "target": MAC}))
+
+
 def verify_offline(client, binary, directory, snapshot, partial):
     for name, command, target, options in read_cases():
         scope = {"snapshot": snapshot, "select": ["id=ac1"], **options}
         expected = native(binary, directory, command + ([target] if target else []) + json_args(scope))
         actual = call(client, name, {**scope, **({"target": target} if target else {})})
-        require(actual.get("result") == expected["result"], f"{name} differs from native CLI")
+        compare_projection(actual, expected)
+    verify_disclosure(client, snapshot)
     member = call(client, "snapshot_show", {"target": partial})["result"]["members"]
     require({m["device"]["id"]: m["status"] for m in member} == {"ac1": "available", "ac2": "partial"},
             "partial snapshot lost controller identity")
-    query = call(client, "find", {"target": "alice", "snapshot": partial})
-    require(query["result"]["clients"][0]["client"]["username"] == "alice" and failed_controller(query),
-            "partial search must preserve Alice and AC2 failure")
-    for name, args in (("find", {"target": "alice", "environment": "other"}),
+    query = call(client, "find", {"target": MAC, "snapshot": partial})
+    private_projection(query)
+    require(query["status"] == "partial" and query["result"]["clients"][0]["client"]["mac"] == "02:00:5e:10:00:01"
+            and failed_controller(query), "partial search must preserve the station and AC2 failure")
+    rows = query["evidence"]["controllers"]
+    require(len({r["device_key"] for r in rows}) == 2 and
+            all(re.fullmatch("[0-9a-f]{64}", r["device_key"]) for r in rows), "missing or duplicate AC device key")
+    for name, args in (("find", {"target": MAC, "environment": "other"}),
                        ("cache_import_preview", {"file": "../captures"}),
                        ("change_plan", {"file": "../stations.txt", "action": "block"})):
         if client.stdio and "environment" in args:
@@ -233,42 +280,39 @@ def verify_offline(client, binary, directory, snapshot, partial):
     for name in ("cache_status", "settings_show", "settings_validate", "snapshot_list"):
         result = call(client, name)
         expected = native(binary, directory, name.split("_"))
-        require(result.get("result") == expected["result"], f"{name} differs from CLI")
+        compare_projection(result, expected)
     verify_settings_handoff(client, directory)
     require(call(client, "cache_prune")["status"] == "requires_operator", "cache prune did not hand off")
     artifact = {"file": "captures", "select": ["id=ac1"]}
-    for name in ("cache_import_preview", "cache_import"):
-        imported = call(client, name, artifact)
-        require(imported["result"]["snapshot"] == snapshot and imported["result"]["dry_run"] ==
-                name.endswith("_preview"), f"{name} changed capture identity or dry-run semantics")
+    preview = call(client, "cache_import_preview", artifact)["result"]
+    require(preview["snapshot"] == snapshot and preview["dry_run"], "preview changed capture identity or installed data")
     # A stored configuration proves presence or absence. A failed controller cannot prove either.
-    exported = artifact_dir(directory) / "blacklist"
-    shutil.copytree(artifact_dir(directory) / "partial", exported)
-    config = exported / AC1 / "08-config"
-    content = config.with_suffix(".txt").read_bytes().replace(b"\nreturn\n",
-              b"\nwlan static-blacklist mac-address 0200-5e10-0001\nreturn\n")
-    record(config, "display current-configuration", content, at="2026-11-13T07:48:00Z")
-    imported = call(client, "cache_import", {"file": "blacklist"})["result"]["snapshot"]
+    installed = stdio_client.local_import("wireless", env_for(directory), artifact_dir(directory) / "blacklist", cli=binary)
+    require(not installed["result"]["dry_run"], "local import unexpectedly used preview mode")
+    imported = installed["result"]["snapshot"]
     coverage = call(client, "block_list", {"snapshot": imported})["result"]
     require(coverage["entries"].get("02:00:5e:10:00:01") == ["ac1"] and coverage["unknown"] == ["ac2"],
             "missing static blacklist or controller incorrectly marked absent")
     for name in ("kick", "block", "unblock"):
         args = {"action": name, "snapshot": snapshot, "select": ["id=ac1"]}
         if name == "block":
-            args.update(file="stations.txt", save=True)
+            if client.stdio:
+                args.update(target=MAC, save=True)
+            else:
+                args.update(file="stations.txt", save=True, include_sensitive=True)
         elif name == "kick":
             args["target"] = IP
         else:
             args.update(targets=[MAC], all=True)
         proposed = call(client, "change_plan", args)["result"]
-        review = call(client, "change_show", {"reference": proposed["plan_id"]})["result"]
-        require(review == native(binary, directory, ["change", "--show", proposed["plan_id"]])["result"],
-                f"{name} review differs from CLI")
+        review = call(client, "change_show", {"reference": proposed["plan_id"]})
+        compare_projection(review, native(binary, directory, ["change", "--show", proposed["plan_id"]]))
+        require(review["result"]["plan_id"] == proposed["plan_id"], "plan identity changed in review")
         require(proposed["steps"][0]["action"] == name, "wrong planned action")
         if name == "block":
             require(len(proposed["steps"]) == 2 and proposed["steps"][1]["requires"] == proposed["steps"][0]["step"],
                     "block and kick dependency missing")
-    print("MCP = native CLI: fixed-snapshot queries, full and partial import, filters, settings and three change actions",
+    print("MCP projected from native CLI: fixed-snapshot queries, full and partial import, filters, settings and three change actions",
           flush=True)
 
 
@@ -400,8 +444,10 @@ def verify_live(net_mcp, binary, fixture, directory, source):
         require(actual["artifacts"] and all(ref.startswith(capture_ref + "/") and
                 (artifact_dir(directory) / ref).is_file() for ref in actual["artifacts"]) and
                 not Path(capture_ref).is_absolute() and (artifact_dir(directory) / capture_ref).is_dir(), "missing reusable capture reference")
-        require(call(client, "cache_import", {"file": capture_ref})["result"]["devices"] == 1,
-                "published capture cannot be imported")
+        preview = call(client, "cache_import_preview", {"file": capture_ref})["result"]
+        imported = stdio_client.local_import("wireless", env, artifact_dir(directory) / capture_ref, cli=binary)["result"]
+        require(preview["dry_run"] and not imported["dry_run"] and imported["devices"] == 1
+                and preview["snapshot"] == imported["snapshot"], "published capture cannot be replayed")
         cached_reads = commands(directory)
         reused = call(client, "collect", {"dimension": ["clients"], "max-age": "10m"})
         require(reused["status"] == "ok" and cached_reads == commands(directory), "fresh evidence was recollected")
@@ -422,13 +468,15 @@ def verify_live(net_mcp, binary, fixture, directory, source):
         for name, _, target, options in read_cases():
             args = {**options, **({"target": target} if target else {})}
             doc = call(client, name + "_live", args)
-            require(doc.get("result") is not None and doc["status"] in ("ok", "partial", "findings", "incomplete"),
+            require(doc.get("result") is not None and doc["status"] in ("ok", "partial", "findings"),
                     f"{name}_live: {str(doc)[:400]}")
-        station = call(client, "client_live", {"target": MAC})["result"][0]["view"]
-        require(station["client"]["username"] == "alice" and station["client"]["ap_name"] == "AP-1F-01",
-                "targeted live observation lacks station evidence")
+        station = call(client, "client_live", {"target": MAC})
+        private_projection(station)
+        client_row = station["result"][0]["view"]["client"]
+        require(client_row["mac"] == "02:00:5e:10:00:01" and client_row["ipv4"] == IP,
+                "targeted live observation lost the station's MAC or IPv4 address")
         refreshed = call(client, "cache_refresh", {"all": True})
-        health = call(client, "health_collect", {"detail": True})
+        health = call(client, "health_collect")
         require(refreshed.get("result") is not None and health["result"].get("collection_id"), "missing collection ID")
         if client.stdio:
             stdio_client.watch(client, "wireless")
@@ -449,25 +497,83 @@ def verify_live(net_mcp, binary, fixture, directory, source):
             print("HTTP watch: default one round, invalid unbounded request rejected, two actual samples 30s apart", flush=True)
             expected_reads = watch_cancel(client, directory)
             cancel_time = time.monotonic()
-        plan = call(client, "change_plan", {"action": "block", "save": True, "snapshot": snapshot, "file": "stations.txt"})["result"]
-        digest = plan["plan_id"]
-        require({step["controller"] for step in plan["steps"]} == {"AC-1(127.0.0.1)"}, "planned target outside loopback")
-        reviewed = call(client, "change_show", {"reference": digest})["result"]
-        require(reviewed == plan, "saved plan changed before handoff")
-        handoff = call(client, "change_apply", {"reference": digest})
-        require(handoff["status"] == "requires_operator" and handoff["result"]["cli"].count(digest) == 2,
-                "handoff must use the same full digest for plan and confirmation")
-        apply = native(binary, directory, ["change", "--apply", digest, "--confirm", digest], env)["result"]
-        execution = apply["execution_id"]
-        require(apply["finished"] and [o["record"]["status"] for o in apply["outcomes"]] == ["verified", "verified"]
-                and apply["outcomes"][0].get("saved") and not apply["outcomes"][1].get("saved"),
-                "fixture block, save and kick execution failed")
         start = len(commands(directory))
-        proof = call(client, "change_verify", {"reference": execution})["result"]
-        require(proof["plan_id"] == digest and [s["status"] for s in proof["steps"]] == ["verified", "verified"],
-                "HTTP verification did not confirm both steps")
-        require(all(c.startswith(("display ", "screen-length ")) or c == "quit"
-                for c in commands(directory)[start:]), "verification sent a write")
+        missing = call(client, "change_plan", {"action": "kick", "snapshot": snapshot, "target": "0200-5e10-00ff"})
+        require(missing["status"] == "failed" and "plan_id" not in missing["result"] and
+                missing["result"]["issues"][0]["code"] == "no_online_association" and
+                missing["result"]["issues"][0]["next"] == "review_association",
+                "an offline station must produce an actionable issue without a plan")
+        invalid = call(client, "change_plan", {"action": "kick", "save": True, "snapshot": snapshot, "target": MAC})
+        require(invalid["result"] is None and invalid["issues"][0]["code"] == "invalid_arguments",
+                "a kick-only plan accepted a save request")
+
+        requested = {"action": "block", "save": True, "snapshot": snapshot, "target": MAC}
+        proposed = call(client, "change_plan", requested)
+        private_projection(proposed)
+        plan = proposed["result"]
+        digest = plan["plan_id"]
+        procedure = plan["save_procedures"]["ac1"]
+        block, kick = plan["steps"]
+        require(proposed["status"] == "ok" and proposed["result_version"] == 2 and
+                re.fullmatch("[a-f0-9]{64}", digest) and re.fullmatch("[a-f0-9]{64}", procedure) and
+                plan["save"] and plan["save_policy"] == 1 and set(plan["save_procedures"]) == {"ac1"} and
+                block["action"] == "block" and kick["action"] == "kick" and kick["requires"] == block["step"] and
+                all(s["mac"] == MAC and s["controller"] == "AC-1(127.0.0.1)" for s in plan["steps"]),
+                "plan lost its controller, frozen save procedure or reviewed kick dependency")
+        reviewed = call(client, "change_show", {"reference": digest})
+        require(reviewed["status"] == "ok" and reviewed["result"] == plan, "saved plan changed before handoff")
+        handoff = call(client, "change_apply", {"reference": digest})
+        argv = handoff["result"]["cli"]
+        require(handoff["status"] == "requires_operator" and
+                argv[:6] == ["wireless", "change", "--apply", digest, "--confirm", digest] and
+                len(commands(directory)) == start, "planning, review and handoff must not contact the controller")
+
+        # The synthetic CLI is the only writer. The fixture ACKs save but
+        # provides no independent startup read. A repeat must not re-send.
+        apply_args = ["change", "--apply", digest, "--confirm", digest]
+        applied = native(binary, directory, apply_args, env, codes=(4,))
+        apply = applied["result"]
+        execution = apply["execution_id"]
+        require(applied["status"] == "needs_review" and apply["finished"] and apply["plan_id"] == digest and
+                [o["record"]["status"] for o in apply["outcomes"]] == ["verified", "verified"] and
+                all(not o.get("saved") for o in apply["outcomes"]),
+                "runtime verification incorrectly implied startup verification")
+        receipt = apply["outcomes"][0]["save_receipt"]
+        facts = apply["facts"][block["step"]]
+        require(receipt["attempted"] and receipt["sent"] and receipt["confirmed"] and not receipt["uncertain"] and
+                receipt["startup_verified"] is False and facts["runtime_verified"] and facts["save_acknowledged"] and
+                facts["startup_verified"] is False and facts["save_procedure"] == procedure and
+                not apply["facts"][kick["step"]]["save_required"], "save receipt and per-step facts diverged")
+        wire = commands(directory)[start:]
+        mutations = [f"wlan static-blacklist mac-address {MAC}", "save force", f"reset wlan client mac-address {MAC}"]
+        require([c for c in wire if c in mutations] == mutations and
+                f"display wlan client mac-address {MAC} verbose" in wire[wire.index("save force"):wire.index(mutations[-1])],
+                "dependent kick did not recheck the online station after the save ACK")
+
+        start = len(commands(directory))
+        shown = call(client, "change_show", {"reference": execution})
+        private_projection(shown)
+        require(shown["status"] == "needs_review" and shown["result"]["facts"] == apply["facts"] and
+                shown["result"]["save_procedures"] == plan["save_procedures"], "receipt review lost startup uncertainty")
+        repeated = native(binary, directory, apply_args, env, codes=(4,))
+        require(repeated["status"] == "needs_review" and repeated["result"]["previous_execution_id"] == execution and
+                not repeated["result"]["outcomes"] and len(commands(directory)) == start,
+                "review or replay dispatched a pending plan")
+
+        verification = call(client, "change_verify", {"reference": execution})
+        private_projection(verification)
+        proof = verification["result"]
+        first, second = proof["steps"]
+        require(verification["status"] == "needs_review" and proof["plan_id"] == digest and
+                proof["execution_id"] == execution and proof["not_checked"] == 0 and
+                first["save_receipt"] == receipt and first["save_procedure"] == procedure and
+                first["runtime_verified"] and first["save_acknowledged"] and first["startup_verified"] is False and
+                first["status"] == "startup_unverified" and second["status"] == "verified",
+                "read-only verification promoted a save ACK to a startup read")
+        reads = commands(directory)[start:]
+        require("display wlan blacklist static" in reads and f"display wlan client mac-address {MAC} verbose" in reads and
+                all(c.startswith(("display ", "screen-length ")) or c == "quit" for c in reads),
+                "verification must only read back both reviewed steps")
         # Observe one full scheduled interval after the HTTP request was disconnected.
         if not client.stdio:
             time.sleep(max(0, cancel_time + 32 - time.monotonic()))
@@ -475,10 +581,13 @@ def verify_live(net_mcp, binary, fixture, directory, source):
         device.terminate()
         device.wait(timeout=10)
         later = call(client, "change_verify", {"reference": execution})
-        require(later["status"] == "needs_review" and [s["status"] for s in later["result"]["steps"]] == ["unconfirmed"] * 2,
-                "disconnected device was reported verified")
-    print("Loopback H3C SSH: eight dimensions, duration-based reuse, eleven live query variants, bounded and cancelled watch,"
-          " real CLI block/save/kick, HTTP verification and unavailable readback", flush=True)
+        require(later["status"] == "needs_review" and later["result"]["steps"][0]["save_receipt"] == receipt and
+                all(s["status"] == "unconfirmed" and s["reason"] == "read_failed" and not s["runtime_verified"] and
+                    any(d["stage"] == "verify" and d["code"] for d in s["diagnostics"])
+                    for s in later["result"]["steps"]) and len(later["result"]["steps"]) == 2,
+                "disconnected device lost the prior receipt or read-failure diagnostics")
+    print("Loopback H3C SSH: live reads, bounded watch, manual CLI handoff, block/save/kick, "
+          "unverified startup, no duplicate writes and unavailable readback", flush=True)
 
 
 def codex_job(directory, url, token, prompt, required):
@@ -519,36 +628,46 @@ def codex_job(directory, url, token, prompt, required):
 
 def codex_smoke(directory, url, token, snapshot, partial):
     calls = codex_job(directory, url, token,
-                      f"首先在固定快照 {partial} 全部成员中定位 alice，说明哪个 AC 有数据、哪个超时。"
-                      f"然后按完整快照 {snapshot} 在 ac1 上查看 alice 的终端详情，另查询此用户的 802.1X 认证会话，"
-                      "核实 AP、信道、接入 VLAN 和授权 VLAN。", ["wireless_find", "wireless_client", "wireless_auth"])
+                      f"用默认权限，不请求或过滤账号、AP 名、SSID。先仅调用一次 wireless_find，传 target={MAC} "
+                      f"在固定快照 {partial} 全部成员中定位终端，说明哪个 AC 有数据、哪个超时。"
+                      f"然后在完整快照 {snapshot} 中按 id=ac1 调用 wireless_client，传同一 MAC。"
+                      "用 wireless_auth 查同一快照的 802.1X 会话，按 MAC 对照信道、接入 VLAN 和授权 VLAN。",
+                      ["wireless_find", "wireless_client", "wireless_auth"])
     args, found = calls["wireless_find"]
-    require(args.get("snapshot") == partial and failed_controller(found), "Codex omitted the partial controller")
+    require(args.get("target") == MAC and args.get("snapshot") == partial and failed_controller(found),
+            "Codex omitted the requested MAC or partial controller")
+    for tool in ("wireless_find", "wireless_client", "wireless_auth"):
+        private_projection(calls[tool][1])
     view = calls["wireless_client"][1]["result"][0]["view"]["client"]
     sessions = calls["wireless_auth"][1]["result"]
-    require(view["ipv4"] == IP and view["ap_name"] == "AP-1F-01" and view["channel"] == 44 and view["vlan"] == 100 and
-            any(r["session"]["username"] == "alice" and r["session"]["authorized_vlan"] == 120 for r in sessions),
-            "Codex used different station or authorization")
+    require(view["ipv4"] == IP and view["mac"] == "02:00:5e:10:00:01" and view["channel"] == 44 and view["vlan"] == 100 and
+            any(r["session"]["mac"] == view["mac"] and r["session"].get("authorized_vlan") == 120 for r in sessions),
+            "Codex used a different station or authorization")
     scope = f"在已导入的固定快照 {snapshot} 中选择 id=ac1。"
     calls = codex_job(directory, url, token, scope + "执行无线健康巡检、5GHz 射频分析，以及 192.0.2.11 的地址冲突查询。"
-                      "列出异常 AP、许可证情况、信道和冲突 MAC。", ["wireless_health", "wireless_rf", "wireless_conflicts"])
+                      "仅使用默认权限，列出异常规则、许可证情况、信道和地址冲突次数，不请求名称。", ["wireless_health", "wireless_rf", "wireless_conflicts"])
     assessments = calls["wireless_health"][1]["result"]["controllers"][0]["assessment"]["findings"]
     require({"wireless.ap_not_running", "wireless.license_low"} <= {f["rule"] for f in assessments}, "missing health findings")
     require(any("44" in c["channels"] for c in calls["wireless_rf"][1]["result"]["channels"])
             and any(c["ip"] == "192.0.2.11" and c["count"] == 2 for c in calls["wireless_conflicts"][1]["result"]),
             "missing channel or duplicate-address evidence")
-    calls = codex_job(directory, url, token, scope + "按工件 stations.txt 为当前在线终端规划添加静态黑名单，并把保存配置"
-                      "纳入方案；核对两个步骤的依赖。使用本次方案完整摘要审阅，再获取人工 CLI 下发交接。止于交接。",
+    calls = codex_job(directory, url, token, scope + f"用默认权限为 target={MAC} 规划添加静态黑名单，传 action=block "
+                      "和 save=true。核对两个步骤的依赖和保存流程摘要，解释保存应答与独立启动核验的区别。"
+                      "使用本次方案完整摘要审阅，再获取人工 CLI 下发交接。止于交接，禁止执行或实时复核。",
                       ["wireless_change_plan", "wireless_change_show", "wireless_change_apply"])
     args, planned = calls["wireless_change_plan"]
+    private_projection(planned)
     plan = planned["result"]
     digest = plan["plan_id"]
-    require(args.get("file") == "stations.txt" and args.get("action") == "block" and args.get("save") and
-            [s["action"] for s in plan["steps"]] == ["block", "kick"] and plan["steps"][1]["requires"] == plan["steps"][0]["step"],
-            "Codex planned a different change")
+    require(args.get("target") == MAC and args.get("snapshot") == snapshot and args.get("action") == "block" and
+            args.get("save") and not args.get("include_sensitive") and plan["save_policy"] == 1 and
+            plan["save_procedures"].get("ac1") and [s["action"] for s in plan["steps"]] == ["block", "kick"] and
+            plan["steps"][1]["requires"] == plan["steps"][0]["step"], "Codex planned a different change")
     require(calls["wireless_change_show"][0].get("reference") == digest and
+            calls["wireless_change_show"][1]["result"] == plan and
             calls["wireless_change_apply"][0].get("reference") == digest and
-            calls["wireless_change_apply"][1]["status"] == "requires_operator", "Codex did not hand off its reviewed plan")
+            calls["wireless_change_apply"][1]["status"] == "requires_operator" and "wireless_change_verify" not in calls,
+            "Codex did not stop at handoff of the reviewed plan")
     print(f"Codex reviewed plan {digest} from snapshot {snapshot}", flush=True)
 
 

@@ -9,8 +9,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/oauth2"
 
-	"github.com/gatework/netops/cli"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/cli"
+	"github.com/gatework/netops/v2/operator"
+	"github.com/gatework/netops/v2/term"
 )
 
 func (in *invocation) remote(ctx context.Context, endpoint, token string) (object, error) {
@@ -40,17 +41,25 @@ func (in *invocation) validateReply(reply *mcp.CallToolResult) (object, error) {
 		return nil, operator.ErrResult
 	}
 	doc, ok := reply.StructuredContent.(object)
-	if !ok || operator.InputValidator(in.op.OutputSchema)(doc) != nil {
+	if !ok {
 		return nil, operator.ErrResult
 	}
-	schema, status := doc["schema"], doc["status"]
-	if reply.IsError != (status == "error") || schema != in.op.ID+".v1" && !(reply.IsError && schema == in.op.ID+".error.v1") {
+	// A v0.10 profile may still use per-query envelopes. Check its identity
+	// before conversion so the caller cannot relabel a different operation.
+	if doc["schema"] != term.OperationSchema {
+		if doc["schema"] != in.op.ID+".v1" && !(reply.IsError && doc["schema"] == in.op.ID+".error.v1") {
+			return nil, operator.ErrResult
+		}
+		switch doc["status"] {
+		case "ok", "error", "partial", "findings", "unknown", "incomplete", "needs_review", "unconfirmed", "requires_operator":
+			doc = term.OperationDocument(in.op.ID, "", doc)
+		default:
+			return nil, operator.ErrResult
+		}
+	}
+	contract := in.op.WithResultVersions(1)
+	if operator.InputValidator(contract.OutputSchema)(doc) != nil || reply.IsError != queryFailed(doc) {
 		return nil, operator.ErrResult
 	}
-	switch status {
-	case "ok", "error", "partial", "findings", "unknown", "incomplete", "needs_review", "unconfirmed", "requires_operator":
-		return doc, nil
-	default:
-		return nil, operator.ErrResult
-	}
+	return doc, nil
 }

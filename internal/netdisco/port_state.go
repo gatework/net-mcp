@@ -8,8 +8,8 @@ import (
 	"time"
 
 	sdk "github.com/gatework/go-netdisco"
-	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // PortState omits topology, arbitrary device fields and unrelated endpoints.

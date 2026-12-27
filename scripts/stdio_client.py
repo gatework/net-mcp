@@ -143,3 +143,25 @@ def cli_environment(argv):
         else:
             result.append(arg)
     return result
+
+
+def local_import(module: str, env: dict, source: Path, *, cli=None) -> dict:
+    """Seed an isolated fixture through the operator CLI. No MCP write grant."""
+    if module not in ("fabric", "baseline", "swtele", "wireless"):
+        raise ValueError("unknown device fixture")
+    if not env.get("GATEWORK_DATA_HOME") or not env.get("GATEWORK_CONFIG_HOME"):
+        raise ValueError("the fixture must set private data and configuration directories")
+    if cli is None:
+        with tempfile.TemporaryDirectory(prefix="local-import-") as temp:
+            binary = Path(temp) / module
+            subprocess.run(["go", "build", "-o", binary, f"github.com/gatework/{module}/cmd/{module}"],
+                           cwd=Path(__file__).resolve().parents[1], check=True)
+            return local_import(module, env, source, cli=binary)
+    process = subprocess.run([cli, "cache", "import", str(source), "--environment",
+                              env.get("GATEWORK_ENVIRONMENT") or "lab", "--json"],
+                             env=env, capture_output=True, text=True, timeout=90)
+    doc = json.loads(process.stdout)
+    if (process.returncode not in (0, 1, 3) or doc.get("schema") != "gatework.operation.v2" or
+            doc.get("operation") != module + ".cache.import" or doc.get("status") not in ("ok", "partial", "findings")):
+        raise RuntimeError(f"{module} cache import failed: {process.returncode} {doc.get('status')}")
+    return doc

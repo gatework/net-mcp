@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/gatework/net-mcp/internal/netdiscochange"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 type managementRoute struct {

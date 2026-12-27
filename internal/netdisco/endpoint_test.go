@@ -11,9 +11,9 @@ import (
 	"time"
 
 	sdk "github.com/gatework/go-netdisco"
-	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/failure"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/failure"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestEndpointStatus(t *testing.T) {

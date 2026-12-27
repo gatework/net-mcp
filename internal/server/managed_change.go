@@ -12,8 +12,8 @@ import (
 
 	"github.com/gatework/net-mcp/internal/netdiscochange"
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/operator"
 )
 
 type managedChanges struct {
@@ -37,6 +37,9 @@ func addManagedChanges(ops []operator.Operation, store *security.Store, policyPa
 		return ops
 	}
 	for _, op := range ops {
+		if localDeviceWrites(op.ID) {
+			continue
+		}
 		review, execute := op.ManagedChange()
 		if review == nil || execute == nil {
 			review, execute = op.ManagedChangeForEnvironment(store.Environment(), "")
@@ -236,32 +239,26 @@ func (m managedChanges) existing(ctx context.Context, t security.Token, c securi
 	return c, nil
 }
 
-// runClaimed runs only for the claim winner. Reconcile before releasing the
-// target reservation, even when the executor panics, exits or loses its reply.
-func (m managedChanges) runClaimed(ctx context.Context, t security.Token, id string, p security.Plan) (result security.Change, err error) {
-	defer func() {
-		if result.Status != "" && result.Status != "running" {
-			return
-		}
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		// Finish only transitions a running claim and preserves any attached
-		// receipt. Re-read even on failure: an earlier commit may have won.
-		finishErr := m.store.Finish(cleanup, id, "unconfirmed", "")
-		current, readErr := m.store.Change(cleanup, id)
-		if readErr != nil || current.Status == "running" {
-			err = errors.Join(security.ErrUnavailable, err, finishErr, readErr)
-			return
-		}
-		result, err = current, nil
-	}()
-	result, err, _ = isolated(func() (security.Change, error) {
-		return m.dispatch(ctx, t, id, p)
+// The claim winner holds the target reservation through finalization. Wait for
+// dispatch even on cancellation, panic or Goexit. InterruptClaim checks the
+// owner, preserves committed outcomes and queues a repair on storage failure.
+func (m managedChanges) runClaimed(ctx context.Context, t security.Token, id string, p security.Plan) (security.Change, error) {
+	result, err, returned := isolated(func() (security.Change, error) {
+		return m.dispatchClaim(ctx, t, id, p)
 	})
-	return result, err
+	if returned && err == nil && result.ID == id && result.Status != "" && result.Status != "running" {
+		return result, nil
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	current, repairErr := m.store.InterruptClaim(cleanup, t, id, p)
+	if repairErr != nil {
+		return security.Change{}, errors.Join(security.ErrUnavailable, err, repairErr)
+	}
+	return current, nil
 }
 
-func (m managedChanges) dispatch(ctx context.Context, t security.Token, id string, p security.Plan) (security.Change, error) {
+func (m managedChanges) dispatchClaim(ctx context.Context, t security.Token, id string, p security.Plan) (security.Change, error) {
 	record := func(receipt string) error {
 		check := m.authorize
 		if m.management != nil {

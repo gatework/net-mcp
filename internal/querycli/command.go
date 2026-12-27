@@ -7,8 +7,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/gatework/net-mcp/internal/observe"
-	"github.com/gatework/netops/cli"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/cli"
+	"github.com/gatework/netops/v2/operator"
 )
 
 type object = map[string]any
