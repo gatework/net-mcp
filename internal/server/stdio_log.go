@@ -13,6 +13,8 @@ import (
 	"github.com/gatework/netops/operator"
 )
 
+type resolvedOperationKey struct{}
+
 // LogStdio attaches optional local diagnostics. Resolve untrusted tool names
 // against the validated catalog. Do not record client IDs, arguments, result
 // bodies, transport errors or any user-supplied operation names.
@@ -37,15 +39,24 @@ func LogStdio(ctx context.Context, srv *mcp.Server, logger *slog.Logger, ops []o
 			if op == "" {
 				op = "unknown"
 			}
+			// The compact dispatcher fills this with the validated descriptor
+			// after routing. Do not infer the operation from raw arguments.
+			tool := nativeName(op)
+			var resolved string
+			ctx = context.WithValue(ctx, resolvedOperationKey{}, &resolved)
 			start := time.Now()
 			requestID := rand.Text()
 			module, _, _ := strings.Cut(op, ".")
 			logger.LogAttrs(ctx, slog.LevelDebug, "operation", slog.String("request_id", requestID),
-				slog.String("module", module), slog.String("operation", op), slog.String("stage", "started"))
+				slog.String("tool", tool), slog.String("module", module), slog.String("operation", op), slog.String("stage", "started"))
 			reply, err := next(ctx, method, req)
+			if resolved != "" {
+				op = resolved
+				module, _, _ = strings.Cut(op, ".")
+			}
 			status, level := stdioOutcome(reply, err)
 			logger.LogAttrs(context.WithoutCancel(ctx), level, "operation", slog.String("request_id", requestID),
-				slog.String("module", module), slog.String("operation", op), slog.String("stage", "finished"),
+				slog.String("tool", tool), slog.String("module", module), slog.String("operation", op), slog.String("stage", "finished"),
 				slog.String("status", status), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
 			return reply, err
 		}

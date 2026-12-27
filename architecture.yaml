@@ -1,5 +1,10 @@
 declared:
   - ./cmd/net-mcp
+  - ./cmd/netdisco
+  - ./cmd/zabbix
+  - ./internal/observe
+  - ./internal/querycli
+  - ./internal/targets
   - ./internal/server
   - ./internal/security
   - ./internal/netdisco
@@ -8,7 +13,15 @@ declared:
 rules:
   - name: executable assembles registered operations and MCP transports
     packages: [./cmd/net-mcp]
-    only_local: [./internal/server, ./internal/security, ./internal/netdisco]
+    only_local: [./internal/server, ./internal/security, ./internal/netdisco, ./internal/observe, ./internal/querycli]
+
+  - name: query executables use the shared CLI
+    packages: [./cmd/netdisco, ./cmd/zabbix]
+    only_local: [./internal/querycli]
+
+  - name: observation runtime is transport independent
+    packages: [./internal/observe, ./internal/targets]
+    deny: [./internal/server, ./internal/querycli, github.com/modelcontextprotocol/go-sdk/...]
 
   - name: MCP transport depends on operation contracts
     packages: [./internal/server]

@@ -2,9 +2,13 @@
 
 `net-mcp` 通过 Streamable HTTP 或 stdio 提供 Gatework 网络运维工具。业务工具对应套件已登记的操作。`tools/list` 展示当前目录，统一入口还支持按中文意图检索已授权操作。
 
-构建需要 Go 1.27 或更高版本。可选的 [Netdisco 适配器](docs/netdisco.md) 使用 Go SDK（[版本边界和迁移示例](docs/migration.md)） 提供 71 项上游读取、全部默认报表，以及单设备采集、导入、字段更新、条件删除和服务账号令牌审批。服务启动时添加 `--netdisco-config /etc/net-mcp/netdisco.yml` 即可启用 `/mcp/netdisco` 和统一入口中的授权操作。个人 stdio 使用隔离的只读目录。
+运行 `make build` 得到 `net-mcp`、`netdisco` 和 `zabbix`。参见 [只读查询、联合诊断与离线证据](docs/observations.md) 配置个人直连或托管服务。常用命令支持 `--json` 和 `--format=json`。
+
+构建需要 Go 1.27 或更高版本。正式制品使用 Go 1.27.x，仅提供 macOS arm64 和 Linux amd64。可选的 [Netdisco 适配器](docs/netdisco.md) 使用 Go SDK（[版本边界和迁移示例](docs/migration.md)） 提供 71 项上游读取、全部默认报表，以及单设备采集、导入、字段更新、条件删除和服务账号令牌审批。服务启动时添加 `--netdisco-config /etc/net-mcp/netdisco.yml` 即可启用 `/mcp/netdisco` 和统一入口中的授权操作。个人 stdio 使用隔离的只读目录。
 
 可用 `resources/list` 发现当前权限可调用的能力目录。参见[按批次查询、离线重建与显式刷新](docs/atomic-evidence.md)。
+
+[跨仓工程审查](docs/runtime-review.md) 记录三个模块的职责、风险、回归点和复验流程。
 
 ## 从 v0.6 升级
 
@@ -164,7 +168,7 @@ BAM 查询工具读取所选环境的登记和公开快照。HTTP 刷新使用 `
 
 构建和检查默认关闭工作区。联调未发布源码时用 `make build-local` 或 `make check-local`，也可显式指定 `make GOWORK=/absolute/path/go.work build`。
 
-在同一父目录下开发 Gatework 套件时，运行下列命令即可从当前源码构建服务和用于比对的 CLI。构建只在临时模块文件中引用相邻仓库，输出位于本仓库的 `bin/`。本地套件需包含 `netparse`。没有相邻的 `bam` 或 `go-netdisco` 源码时使用当前模块声明的版本。
+在同一父目录下开发 Gatework 套件时，运行下列命令即可从当前源码构建服务和用于比对的 CLI。构建只在临时模块文件中引用相邻仓库，输出位于本仓库的 `bin/`。本地套件需包含 `netparse`。没有相邻的 `bam`、`go-netdisco` 或 `go-zabbix` 源码时使用当前模块声明的版本。
 
 ```sh
 make build-local
@@ -186,12 +190,18 @@ python3 scripts/verify-bam.py
 
 启动、响应延迟和定向采集的测量条件、分位数及复跑命令见[性能与路由验收](docs/performance.md)和[受管 HTTP 并发测量](docs/managed-http-performance.md)。
 
+## 发布包
+
+运行 `make release-archives VERSION=v0.10.0` 从本地同名 Git 标签构建两个平台的压缩包和 `SHA256SUMS`。产物写入 `bin/releases/v0.10.0/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
+
 ## stdio 客户端
 
-从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，或运行以下命令安装。随后在支持 stdio 的 MCP 客户端中填写可执行文件的绝对路径。
+从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，用同页的 `SHA256SUMS` 校验文件。自 v0.10.0 起，每个包包含 `net-mcp`、`netdisco` 和 `zabbix`，`SOURCE_COMMIT` 记录构建提交。也可按需运行以下命令安装。在支持 stdio 的 MCP 客户端中填写 `net-mcp` 的绝对路径。
 
 ```sh
-go install github.com/gatework/net-mcp/cmd/net-mcp@latest
+go install github.com/gatework/net-mcp/cmd/net-mcp@v0.10.0
+go install github.com/gatework/net-mcp/cmd/netdisco@v0.10.0
+go install github.com/gatework/net-mcp/cmd/zabbix@v0.10.0
 net-mcp --version
 ```
 

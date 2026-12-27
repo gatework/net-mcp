@@ -11,7 +11,7 @@ import (
 	sdk "github.com/gatework/go-netdisco"
 	"github.com/gatework/net-mcp/internal/netdiscochange"
 	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/inventory"
+
 	"github.com/gatework/netops/operator"
 )
 
@@ -152,7 +152,7 @@ func (s *Service) resolveDevice(ctx context.Context, id string) (device.Device, 
 	if id == "" || s.inventory == "" {
 		return device.Device{}, operator.ErrDenied
 	}
-	inv, err := inventory.ReadFile(ctx, s.inventory)
+	inv, err := s.inventoryCache.Read(ctx, s.inventory)
 	if err != nil {
 		return device.Device{}, operator.ErrDenied
 	}

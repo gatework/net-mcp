@@ -20,6 +20,11 @@ import (
 	"github.com/gatework/netops/store/disk"
 )
 
+var (
+	errControlDenied     = errors.New("control permission denied")
+	errChangeUnavailable = errors.New("change unavailable")
+)
+
 type controlRequest struct {
 	Output string `json:"-"`
 	Action string
@@ -32,6 +37,7 @@ type controlRequest struct {
 }
 
 type controlReply struct {
+	Code   string           `json:"code,omitempty"`
 	Error  string           `json:"error,omitempty"`
 	Token  *security.Token  `json:"token,omitempty"`
 	Secret string           `json:"secret,omitempty"`
@@ -155,7 +161,7 @@ func (s controlServer) handle(ctx context.Context, conn *net.UnixConn) {
 	ctx = security.WithRequestID(ctx, rand.Text())
 	reply, err := s.call(ctx, actor, request)
 	if err != nil {
-		reply = controlReply{Error: err.Error()}
+		reply = controlReply{Code: controlFailure(ctx, err).issue, Error: err.Error()}
 	}
 	s.writeReply(ctx, conn, actor, request, reply)
 }
@@ -219,13 +225,17 @@ func (s controlServer) call(ctx context.Context, uid string, r controlRequest) (
 		e.Module = reply.Change.Plan.Module
 	}
 	if auditErr := s.store.Record(ctx, e); auditErr != nil {
-		return controlReply{}, errors.New("control audit unavailable")
+		errAudit := errors.New("control audit unavailable")
+		if reply.Secret != "" || errors.Is(err, errControlUnconfirmed) {
+			return controlReply{}, errors.Join(errControlUnconfirmed, errAudit)
+		}
+		return controlReply{}, errAudit
 	}
 	// The grant is already journaled. The initiating token, the peer binding
 	// or its explicit permission may have changed during the upstream POST.
 	if r.Action == "change.issue-token" && reply.Secret != "" && !s.canDeliver(ctx, uid, r.ID) {
 		s.recordDeliveryFailure(ctx, uid, r)
-		return controlReply{}, errors.New("token issued but delivery denied; inspect the change before reissuing")
+		return controlReply{}, fmt.Errorf("token issued but delivery denied: %w", errControlUnconfirmed)
 	}
 	return reply, err
 }
@@ -251,7 +261,7 @@ func (s controlServer) dispatch(ctx context.Context, uid string, r controlReques
 		return s.change(ctx, policy, uid, r)
 	}
 	if !policy.Maintainer(uid) {
-		return controlReply{}, errors.New("control permission denied")
+		return controlReply{}, errControlDenied
 	}
 	by := "uid-" + uid
 	switch r.Action {
@@ -287,15 +297,15 @@ func (s controlServer) authorizedChange(
 ) (security.Change, security.Token, error) {
 	actor, ok := policy.Actor(uid)
 	if !ok {
-		return security.Change{}, security.Token{}, errors.New("control permission denied")
+		return security.Change{}, security.Token{}, errControlDenied
 	}
 	change, err := s.store.Change(ctx, id)
 	if err != nil || change.Actor != actor {
-		return security.Change{}, security.Token{}, errors.New("change unavailable")
+		return security.Change{}, security.Token{}, errChangeUnavailable
 	}
 	t, err := s.store.Token(ctx, change.TokenID)
 	if err != nil || t.Actor != actor || !policy.Permits(t, change.Plan.Module, change.Plan.Permission(), change.Plan.Devices) {
-		return security.Change{}, security.Token{}, errors.New("change unavailable")
+		return security.Change{}, security.Token{}, errChangeUnavailable
 	}
 	return change, t, nil
 }
@@ -307,11 +317,11 @@ func (s controlServer) change(ctx context.Context, policy *security.Policy, uid 
 	}
 	if r.Action == "change.issue-token" {
 		if s.issue == nil || change.Plan.Module != "netdisco" || change.Plan.Action != "token_issue" || change.Status != "approved" {
-			return controlReply{}, errors.New("change unavailable")
+			return controlReply{}, errChangeUnavailable
 		}
-		secret, err := s.issue(ctx, t, r.ID)
+		secret, err := s.issue.Issue(ctx, t, r.ID)
 		if err != nil {
-			return controlReply{}, errors.New("service token unavailable; inspect the change before any new request")
+			return controlReply{}, fmt.Errorf("service token unavailable: %w", errControlUnconfirmed)
 		}
 		return controlReply{Secret: secret}, nil
 	}

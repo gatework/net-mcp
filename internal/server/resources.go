@@ -69,11 +69,12 @@ func serverCapabilities() *mcp.ServerCapabilities {
 }
 
 func annotations(op operator.Operation) *mcp.ToolAnnotations {
-	a := &mcp.ToolAnnotations{ReadOnlyHint: op.Effect == "read" || op.Effect == "operator_cli" ||
-		strings.HasPrefix(op.ID, "netdisco.") && (op.Effect == "collect" || op.Effect == "verify")}
+	permission, _ := op.ManagedAccess()
+	a := &mcp.ToolAnnotations{ReadOnlyHint: permission == "online_read" || op.Effect == "read" || op.Effect == "operator_cli" ||
+		strings.HasPrefix(op.ID, "netdisco.") && op.ID != "netdisco.refresh" && (op.Effect == "collect" || op.Effect == "verify")}
 	_, action, _ := strings.Cut(op.ID, ".")
 	switch action {
-	case "collections", "members", "model", "reproject":
+	case "collections", "members", "model", "reproject", "compare":
 		if op.Effect == "read" {
 			a.OpenWorldHint = new(false)
 		}

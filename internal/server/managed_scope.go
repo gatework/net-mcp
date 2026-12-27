@@ -11,7 +11,7 @@ import (
 
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/inventory"
+
 	"github.com/gatework/netops/operator"
 )
 
@@ -106,7 +106,7 @@ func (m *Managed) scopedReceipt(ctx context.Context, id Identity, op operator.Op
 		!id.Policy.Permits(id.Token, m.module, "verify", change.Plan.Devices) {
 		return ctx, "permission_denied"
 	}
-	inv, err := inventory.ReadFile(ctx, m.inventory)
+	inv, err := m.inventoryCache.Read(ctx, m.inventory)
 	if err != nil {
 		return ctx, "permission_denied"
 	}
@@ -189,7 +189,7 @@ func (m *Managed) selectTargets(ctx context.Context, id Identity, permission str
 	if err != nil {
 		return operator.ErrArguments
 	}
-	inv, err := inventory.ReadFile(ctx, m.inventory)
+	inv, err := m.inventoryCache.Read(ctx, m.inventory)
 	if err != nil {
 		return security.ErrDenied
 	}

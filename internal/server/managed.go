@@ -11,12 +11,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/net-mcp/internal/security"
+	"github.com/gatework/net-mcp/internal/targets"
 
 	failurecode "github.com/gatework/netops/failure"
 	"github.com/gatework/netops/operator"
@@ -56,10 +56,8 @@ type Managed struct {
 	access                     map[string]access
 	store                      *security.Store
 	logger                     *slog.Logger
-	mu                         sync.RWMutex
-	views                      map[security.CatalogAccess]*projection
-	slots                      [64]security.CatalogAccess
-	next                       int
+	inventoryCache             targets.Cache
+	projections                viewCache[*projection]
 	native                     map[string]operator.Operation
 	environment                string
 	endpoints                  map[string]*Managed
@@ -80,7 +78,7 @@ func NewManaged(module, version, inventory, policy string, ops []operator.Operat
 	if err != nil {
 		return nil, fmt.Errorf("managed catalog: %w", err)
 	}
-	return &Managed{limits: limits, middleware: middleware, module: module, version: version, inventory: inventory, registry: r, access: rules, ceiling: maps.Clone(ceiling), store: store, logger: logger, views: map[security.CatalogAccess]*projection{}}, nil
+	return &Managed{limits: limits, middleware: middleware, module: module, version: version, inventory: inventory, registry: r, access: rules, ceiling: maps.Clone(ceiling), store: store, logger: logger}, nil
 }
 
 // SupportsChanges reports whether the linked provider has a reviewed execution path.
@@ -89,7 +87,7 @@ func (m *Managed) SupportsChanges() bool {
 	return available
 }
 
-var promptTool = regexp.MustCompile(`(?:netops|fabric|baseline|firemon|wireless|swtele|bam|netdisco)_[a-z0-9_-]+`)
+var promptTool = regexp.MustCompile(`(?:netops|fabric|baseline|firemon|wireless|swtele|bam|netdisco|zabbix|assurance)_[a-z0-9_-]+`)
 
 func (m *Managed) view(p *projection) *mcp.Server {
 	visible, available := p.visible, p.available

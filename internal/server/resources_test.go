@@ -96,14 +96,22 @@ func TestDirectoryFollowsProjectedCatalog(t *testing.T) {
 	}
 	m := Managed{module: "baseline", version: "test", registry: reg, access: map[string]access{
 		read.ID: {"read", "environment"}, extra.ID: {"sensitive_read", "environment"}, refresh.ID: {"collect", "environment"},
-	}, ceiling: map[string]bool{"read": true, "sensitive_read": true, "collect": true}, views: make(map[security.CatalogAccess]*projection)}
+	}, ceiling: map[string]bool{"read": true, "sensitive_read": true, "collect": true}}
 	id := Identity{Policy: policy, Token: security.Token{Actor: "operator", Environment: "lab", ExpiresAt: time.Now().Add(time.Hour)}}
-	full := readDirectory(t, resourceClient(t, m.View(id)), "baseline")
+	view := func() *mcp.Server {
+		t.Helper()
+		srv, err := m.View(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return srv
+	}
+	full := readDirectory(t, resourceClient(t, view()), "baseline")
 	if len(full) != 3 {
 		t.Fatal(full)
 	}
 	id.Token.Limits.Permissions = []string{"read"}
-	restricted := resourceClient(t, m.View(id))
+	restricted := resourceClient(t, view())
 	got := readDirectory(t, restricted, "baseline")
 	if len(got) != 1 || got[0].Operation != read.ID || got[0].Permission != "read" {
 		t.Fatal(got)
@@ -112,7 +120,7 @@ func TestDirectoryFollowsProjectedCatalog(t *testing.T) {
 		t.Fatal("undisclosed module readable")
 	}
 	id.Token.Limits.Scope = []string{"site=west"}
-	if m.View(id) != nil {
+	if view() != nil {
 		t.Fatal("site reader received environment directory")
 	}
 }

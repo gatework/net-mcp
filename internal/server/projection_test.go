@@ -25,31 +25,39 @@ func TestProjectionLookupPrecedesRegistrationAndSeparatesAuthority(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := Managed{module: "fabric", registry: reg, access: map[string]access{op.ID: {Permission: "operator_cli", Scope: "environment"}}, ceiling: map[string]bool{"operator_cli": true}, views: make(map[security.CatalogAccess]*projection)}
+	m := Managed{module: "fabric", registry: reg, access: map[string]access{op.ID: {Permission: "operator_cli", Scope: "environment"}}, ceiling: map[string]bool{"operator_cli": true}}
 	principal := func(actor string) Identity {
 		return Identity{Policy: policy, Token: security.Token{Actor: actor, Environment: "lab", ExpiresAt: time.Now().Add(time.Hour)}}
 	}
+	project := func(id Identity) *projection {
+		t.Helper()
+		p, err := m.projection(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
 	admin := principal("admin")
-	view := m.projection(admin)
-	if view == nil || view.full != nil || view != m.projection(admin) || !view.available["fabric_change_apply"] {
+	view := project(admin)
+	if view == nil || view.full != nil || view != project(admin) || !view.available["fabric_change_apply"] {
 		t.Fatal("projection did not reuse unregistered descriptors")
 	}
-	if m.projection(principal("west")) != nil || m.projection(principal("east")) != nil {
+	if project(principal("west")) != nil || project(principal("east")) != nil {
 		t.Fatal("site token inherited environment-wide handoff")
 	}
 	scoped := admin
 	scoped.Token.Limits.Scope = []string{"id=edge"}
-	if m.projection(scoped) != nil {
+	if project(scoped) != nil {
 		t.Fatal("token target restriction ignored")
 	}
 	readOnly := admin
 	readOnly.Token.Limits.Permissions = []string{"read"}
-	if m.projection(readOnly) != nil {
+	if project(readOnly) != nil {
 		t.Fatal("token permission restriction ignored")
 	}
 	expired := admin
 	expired.Token.ExpiresAt = time.Now().Add(-time.Minute)
-	if m.projection(expired) != nil {
+	if project(expired) != nil {
 		t.Fatal("expired token reused catalog")
 	}
 }

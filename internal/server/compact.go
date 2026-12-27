@@ -32,7 +32,7 @@ func nativeName(id string) string { return strings.ReplaceAll(id, ".", "_") }
 
 func (e catalogEntry) direct() bool {
 	switch e.op.ID {
-	case "netops.diagnose", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
+	case "assurance.port.observe", "assurance.endpoint.locate", "netops.diagnose", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
 		"wireless.find", "wireless.auth", "fabric.locate", "swtele.ledger.list",
 		"swtele.locate", "swtele.route", "baseline.check", "firemon.search", "bam.ip", "bam.dns.lookup":
 		return true

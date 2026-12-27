@@ -40,13 +40,15 @@ func BenchmarkManagedViewHit(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		if m.View(who) == nil {
+		if v, err := m.View(b.Context(), who); err != nil || v == nil {
 			b.Fatalf("empty %s catalog", tc.name)
 		}
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				m.View(who)
+				if _, err := m.View(b.Context(), who); err != nil {
+					b.Fatal(err)
+				}
 			}
 		})
 	}
