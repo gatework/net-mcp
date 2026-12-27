@@ -131,3 +131,19 @@ func managedInputSchema(schema map[string]any) map[string]any {
 	}
 	return out
 }
+
+// FiremonAI is a fixed-environment personal catalog. Reuse the HTTP argument
+// projection so file and export modes cannot be reached through compact calls.
+func FiremonAI(ops []operator.Operation) []operator.Operation {
+	var visible []operator.Operation
+	for _, op := range ops {
+		permission, scope := op.ManagedAccess()
+		if !strings.HasPrefix(op.ID, "firemon.") || scope != "environment" || op.Effect != permission || (permission != "read" && permission != "plan") {
+			continue
+		}
+		if item, ok := (argumentGrants{}).project(op); ok {
+			visible = append(visible, item)
+		}
+	}
+	return visible
+}

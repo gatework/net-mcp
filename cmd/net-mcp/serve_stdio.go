@@ -8,11 +8,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/gatework/net-mcp/internal/observe"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	firemon "github.com/gatework/firemon/operator"
 	"github.com/gatework/net-mcp/internal/server"
 	"github.com/gatework/netops-cli/suite"
 	"github.com/gatework/netops/bootstrap"
@@ -35,17 +37,17 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 	allow := flags.String("allow", "", "explicitly enable collect,plan,verify")
 	manifest := flags.String("config", "", "private provider manifest")
-	catalog := flags.String("catalog", "full", "full, compact or netdisco tool catalog")
+	catalog := flags.String("catalog", "full", "full, compact, firemon-ai, netdisco, zabbix or assurance tool catalog")
 	ndConfig := flags.String("netdisco-config", "", "absolute path to the private read-only Netdisco configuration")
 	showVersion := flags.Bool("version", false, "show the executable version")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
-		_, err := fmt.Fprintln(out, "net-mcp query|diagnose|evidence|config --help  查询与历史证据，支持 --json\nnet-mcp --catalog netdisco|zabbix|assurance --config FILE\nnet-mcp serve [--config FILE] --policy FILE     启动具名授权的 HTTP 服务\nnet-mcp token|audit|change --help 查看本机管理命令\nnet-mcp --catalog netdisco --netdisco-config FILE\nnet-mcp [--catalog full|compact] [--allow collect,plan,verify] [--version]\n通过标准输入和输出为本地 MCP 客户端提供 Gatework 运维工具。缺省允许本地查询和人工执行交接。collect 授权同时允许启动监听任务。")
+		_, err := fmt.Fprintln(out, "net-mcp query|diagnose|evidence|config --help  查询与历史证据，支持 --json\nnet-mcp --catalog netdisco|zabbix|assurance --config FILE\nnet-mcp serve [--config FILE] --policy FILE     启动具名授权的 HTTP 服务\nnet-mcp token|audit|change --help 查看本机管理命令\nnet-mcp --catalog netdisco --netdisco-config FILE\nnet-mcp [--catalog full|compact|firemon-ai] [--allow collect,plan,verify] [--version]\n通过标准输入和输出为本地 MCP 客户端提供 Gatework 运维工具。缺省允许本地查询和人工执行交接。collect 授权同时允许启动监听任务。")
 		return err
 	} else if err != nil {
 		return errors.New("net-mcp: 启动参数无效，请用 --help 查看启动方式")
 	}
 	provider := *catalog == "netdisco" || *catalog == "zabbix" || *catalog == "assurance"
-	if flags.NArg() != 0 || (!provider && *catalog != "compact" && *catalog != "full") ||
+	if flags.NArg() != 0 || (!provider && *catalog != "compact" && *catalog != "full" && *catalog != "firemon-ai") ||
 		provider && *allow != "" || *ndConfig != "" && (*catalog != "netdisco" || *manifest != "") || *manifest != "" && !provider {
 		return errors.New("net-mcp: 请用 --help 查看启动方式")
 	}
@@ -59,6 +61,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	logger, err := bootstrap.OperationLogger(os.Stderr, os.Getenv("GATEWORK_LOG_LEVEL"))
 	if err != nil {
 		return errors.New("net-mcp: GATEWORK_LOG_LEVEL 仅允许 off、debug、info、warn 或 error")
+	}
+	if *catalog == "firemon-ai" {
+		return serveFiremonAI(ctx, version, *allow, logger)
 	}
 	if *ndConfig != "" {
 		return personalNetdisco(ctx, version, *ndConfig, logger)
@@ -101,6 +106,27 @@ func serveProvider(ctx context.Context, manifest, name, version string, logger *
 	srv, err := server.New(version, ops, "collect")
 	if err != nil {
 		return fmt.Errorf("net-mcp: provider catalog: %w", err)
+	}
+	return servePersonal(ctx, srv, logger, ops)
+}
+
+func serveFiremonAI(ctx context.Context, version, allow string, logger *slog.Logger) error {
+	name := os.Getenv("GATEWORK_ENVIRONMENT")
+	if allow != "" || name == "" {
+		return errors.New("firemon-ai requires a fixed GATEWORK_ENVIRONMENT and does not accept --allow")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	env := bootstrap.Env{App: "firemon", Home: home, Environ: bootstrap.Environ(os.Environ())}
+	if _, err := env.ReadEnvironment(ctx, name, ""); err != nil {
+		return err
+	}
+	ops := server.FiremonAI(firemon.OperationsForEnvironment(name, filepath.Join(env.EnvironmentDir(name), "artifacts")))
+	srv, err := server.NewCompact(version, ops, "plan")
+	if err != nil {
+		return err
 	}
 	return servePersonal(ctx, srv, logger, ops)
 }

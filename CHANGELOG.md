@@ -1,5 +1,11 @@
 # 变更记录
 
+## v0.11.0（2026-12-26）
+
+- 升级 firemon 至 v0.30.0、netops-cli 至 v0.11.0。新增固定环境的 `--catalog firemon-ai` 入口，提供离线查询和规划。
+- MCP 对 Firemon 访问核查与新申请规划默认使用严格模式，保留显式推断和原审批文件的审阅条件。更新操作契约指纹及工件参数授权检查。
+- 新增三仓联调目标 `make verify-firemon-candidate`。升级说明、常驻身份和人工交接流程见 [Firemon 接入与验收](docs/firemon-ai.md)。
+
 ## v0.10.0（2026-12-26）
 
 - 升级 go-netdisco 至 v0.5.0、go-zabbix 至 v0.11.0。

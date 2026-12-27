@@ -1,5 +1,11 @@
 # 网关与 Netdisco 接入迁移
 
+## 从 v0.10.0 升级到 v0.11.0
+
+1. net-mcp v0.11.0 配套 firemon v0.30.0 和 netops-cli v0.11.0。先用原版本核实在途变更及回执。切换到模型 20 后从原配置重新导入或采集，重新生成待审计划。
+2. MCP 的访问核查与新申请规划默认采用严格模式。若明确需要带前提推断，传入 `"strict": false` 并展示结果中的 `evaluation_mode` 和推断前提。核查 v5 访问与变更响应、v3 审计与健康评分响应。评分为空时展示 `score_reason`。
+3. 在独立数据目录验证 `--catalog firemon-ai`。该入口使用固定环境，提供离线读取和规划。共享 HTTP 服务仍分别核对读取、规划、工件、采集、回读和受管执行权限。配置示例和验证步骤见 [Firemon 接入与验收](firemon-ai.md)。
+
 ## 从 v0.9.0 升级到 v0.10.0
 
 1. 保留既有 `--netdisco-config`、策略、令牌和审批库。先在独立数据目录配置 [个人只读查询](observations.md)，运行 `net-mcp config validate --json`。对照清单和 Zabbix 模板逐端口核实，避免按主机名自动关联。

@@ -6,11 +6,11 @@ require (
 	github.com/gatework/bam-cli v0.7.0
 	github.com/gatework/baseline v0.19.0
 	github.com/gatework/fabric v0.27.0
-	github.com/gatework/firemon v0.29.0
+	github.com/gatework/firemon v0.30.0
 	github.com/gatework/go-netdisco v0.5.0
 	github.com/gatework/go-zabbix v0.11.0
 	github.com/gatework/netops v1.3.0
-	github.com/gatework/netops-cli v0.10.0
+	github.com/gatework/netops-cli v0.11.0
 	github.com/gatework/swtele v0.22.0
 	github.com/gatework/wireless v0.21.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
