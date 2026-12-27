@@ -77,11 +77,12 @@ def service(binary, seed, root, cases):
     def actor(case):
         return "case-" + case.lower()
     cfg = {"environment": "lab", "maintainers": [str(os.geteuid())],
-           "actors": {actor(case): [{"role": "admin", "modules": DOMAINS, "permissions": PERMISSIONS}]
+           "actors": {actor(case): [{"role": "admin", "modules": DOMAINS, "permissions": PERMISSIONS},
+                                    {"role": "viewer", "modules": ["fabric"], "fields": ["ip", "mac", "hostname", "interface_description"]}]
                       for case in ["catalog", *[r["id"] for r in cases]]}}
     policy.write_text(json.dumps(cfg))
     proc = subprocess.Popen([binary, "serve", "--listen", "127.0.0.1:0", "--policy", policy, "--socket", sock,
-                             "--allow", "sensitive_read,operator_cli"], cwd=root, env=env, stderr=subprocess.PIPE, text=True)
+                             "--allow", "sensitive_read,operator_cli,ip,mac,hostname,interface_description"], cwd=root, env=env, stderr=subprocess.PIPE, text=True)
     try:
         require(select.select([proc.stderr], [], [], 60)[0], "fixture service failed to start")
         line = proc.stderr.readline()
@@ -89,7 +90,9 @@ def service(binary, seed, root, cases):
         require(match, "fixture startup failed: " + line[:240])
         threading.Thread(target=lambda: sum(1 for _ in proc.stderr), daemon=True).start()
         def issue(case):
-            body = subprocess.check_output([binary, "token", "issue", "--socket", sock, "--actor", actor(case)], env=env)
+            body = subprocess.check_output([binary, "token", "issue", "--socket", sock, "--actor", actor(case),
+                                            "--field", "ip", "--field", "mac", "--field", "hostname",
+                                            "--field", "interface_description"], env=env)
             return json.loads(body)["secret"]
         def audit(case):
             data = subprocess.check_output([binary, "audit", "export", "--socket", sock, "--actor", actor(case)], env=env)

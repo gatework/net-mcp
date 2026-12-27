@@ -24,6 +24,9 @@ import (
 // Integration tests initialize the full suite catalog, including under the race detector.
 const transportTestTimeout = 2 * time.Minute
 
+const allFabricFields = "ip,mac,hostname,interface_description"
+const suiteGrants = "collect,plan,verify,save,sensitive_read," + allFabricFields
+
 func TestStdio(t *testing.T) {
 	if os.Getenv("GATEWORK_TEST_MCP_CHILD") == "1" {
 		var flags []string
@@ -39,7 +42,7 @@ func TestStdio(t *testing.T) {
 		os.Exit(0)
 	}
 
-	ctx, s, home := dialFixture(t, "")
+	ctx, s, home := dialFixture(t, suiteGrants)
 	var names, want []string
 	for item, err := range s.Tools(ctx, nil) {
 		if err != nil {
@@ -70,7 +73,7 @@ func TestStdio(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("registered %d of %d tools", len(names), len(want))
 	}
-	checkPrompts(ctx, t, s, names, "", 38)
+	checkPrompts(ctx, t, s, names, "", 52)
 	for _, tc := range []struct {
 		name    string
 		args    map[string]any
@@ -78,7 +81,6 @@ func TestStdio(t *testing.T) {
 		isError bool
 	}{
 		{"fabric_change_apply", map[string]any{"reference": strings.Repeat("a", 64)}, "requires_operator", false},
-		{"swtele_refresh", map[string]any{"select": []string{"id=leaf"}}, "denied", true},
 		{"netops_locate", map[string]any{"target": "192.0.2.50", "environment": "test"}, "partial", false},
 		{"netops_diagnose", map[string]any{"target": "192.0.2.50", "environment": "test"}, "partial", false},
 		{"netops_diagnose", map[string]any{"target": "192.0.2.50", "collect": true}, "invalid", true},
@@ -90,9 +92,6 @@ func TestStdio(t *testing.T) {
 				t.Fatal(err)
 			}
 			result, ok := got.StructuredContent.(map[string]any)
-			if tc.name == "swtele_refresh" && !strings.Contains(got.Content[0].(*mcp.TextContent).Text, "permission_denied") {
-				t.Fatal("watch did not require the collect grant")
-			}
 			if !ok || result["status"] != tc.status || got.IsError != tc.isError {
 				t.Fatalf("got status=%v isError=%t, wanted %s %t", result["status"], got.IsError, tc.status, tc.isError)
 			}
@@ -166,7 +165,7 @@ func TestStdioWire(t *testing.T) {
 	}
 	child := exec.CommandContext(ctx, exe, "-test.run=^TestStdio$")
 	child.Dir = home
-	child.Env = []string{"HOME=" + home, "BAM_CONFIG=" + config, "GATEWORK_TEST_MCP_CHILD=1", "GATEWORK_LOG_LEVEL=info"}
+	child.Env = []string{"HOME=" + home, "BAM_CONFIG=" + config, "GATEWORK_TEST_MCP_CHILD=1", "GATEWORK_TEST_MCP_GRANTS=sensitive_read," + allFabricFields, "GATEWORK_TEST_MCP_CATALOG=full", "GATEWORK_LOG_LEVEL=info"}
 	var diagnostics bytes.Buffer
 	child.Stderr = &diagnostics
 	pipe, err := child.StdinPipe()
@@ -229,7 +228,6 @@ func TestStdioWire(t *testing.T) {
 		{"wireless_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("a", 64)), "requires_operator"},
 		{"netops_locate", `{"target":"192.0.2.71","environment":"lab"}`, "partial"},
 		{"netops_locate", `{"target":"192.0.2.71","live":true}`, "invalid"},
-		{"netops_collect", `{}`, "denied"},
 		{"netops_change_apply", `{}`, "requires_operator"},
 		{"netops_change_apply", fmt.Sprintf(`{"reference":%q}`, strings.Repeat("b", 64)), "requires_operator"},
 		{"bam_config_check", `{}`, "ok"},
@@ -373,11 +371,8 @@ func checkToolContract(t *testing.T, item *mcp.Tool) {
 			t.Fatalf("%s exposes transport input %s", item.Name, key)
 		}
 	}
-	switch item.Meta["gatework.dev/effect"] {
-	case "collect", "watch", "plan", "verify", "verify+plan":
-		if item.Meta["gatework.dev/allowed"] != false {
-			t.Fatalf("%s granted by default", item.Name)
-		}
+	if item.Meta["gatework.dev/allowed"] != true {
+		t.Fatalf("%s published but not authorized", item.Name)
 	}
 }
 
@@ -388,7 +383,7 @@ func TestStdioCollectInventoryBoundary(t *testing.T) {
 }
 func checkStdioInventoryBoundary(t *testing.T, catalog string) {
 	t.Helper()
-	ctx, s, home := dialCatalog(t, "collect", catalog)
+	ctx, s, home := dialCatalog(t, "collect,"+allFabricFields, catalog)
 	conf := filepath.Join(home, "conf")
 	if err := os.MkdirAll(conf, 0700); err != nil {
 		t.Fatal(err)

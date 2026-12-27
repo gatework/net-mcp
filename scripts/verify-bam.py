@@ -389,7 +389,7 @@ def main():
                     doc = invoke(client, "bam_ip", {"target": IP, "environment": "other"}, error=True)
                     require(doc["issues"][0]["code"] == "invalid_arguments", "accepted foreign environment")
                 require(not api.calls, "a denied request accessed BAM")
-            with server(binary, directory, env, "collect,plan,verify", module="bam") as (online, online_token):
+            with server(binary, directory, env, "collect,plan,verify,sensitive_read", module="bam") as (online, online_token):
                 admin = MCP(online.removesuffix("firemon") + "bam", online_token)
                 operations = [op for op in ops if op["id"].startswith("bam.")]
                 handoffs = catalog(admin, operations)

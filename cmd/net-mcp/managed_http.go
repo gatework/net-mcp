@@ -19,6 +19,7 @@ import (
 
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/server"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func parseCeiling(value string) (map[string]bool, error) {
@@ -28,7 +29,7 @@ func parseCeiling(value string) (map[string]bool, error) {
 	}
 	for item := range strings.SplitSeq(value, ",") {
 		p := strings.TrimSpace(item)
-		if !security.NetdiscoPermission(p) && !slices.Contains([]string{"read", "online_read", "collect", "collect_bulk", "plan", "verify", "save", "deploy", "rollback", "watch", "operator_cli", "sensitive_read", "discover"}, p) {
+		if !operator.IsIdentityField(p) && !security.NetdiscoPermission(p) && !slices.Contains([]string{"read", "online_read", "collect", "collect_bulk", "plan", "verify", "save", "deploy", "rollback", "watch", "operator_cli", "sensitive_read", "discover"}, p) {
 			return nil, fmt.Errorf("net-mcp: unknown deployment permission %q", p)
 		}
 		out[p] = true

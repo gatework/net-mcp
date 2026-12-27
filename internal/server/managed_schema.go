@@ -11,7 +11,10 @@ import (
 
 // A catalog view may include a query while withholding its file or export
 // mode. Its advertised schema and runtime checks use the same argument grants.
-type argumentGrants struct{ artifacts, export, wirelessSensitive bool }
+type argumentGrants struct {
+	artifacts, export, wirelessSensitive bool
+	identityFields                       map[string]bool
+}
 
 func (m *Managed) argumentGrants(id Identity) argumentGrants {
 	return m.catalogArguments(id.Policy.CatalogAccess(id.Token))
@@ -19,6 +22,7 @@ func (m *Managed) argumentGrants(id Identity) argumentGrants {
 
 func (m *Managed) catalogArguments(key security.CatalogAccess) argumentGrants {
 	return argumentGrants{
+		identityFields:    fabricFields(func(f string) bool { return m.ceiling[f] && key.Field(f) }),
 		wirelessSensitive: m.ceiling["sensitive_read"] && key.Allows("wireless", "sensitive_read", true),
 		artifacts:         m.ceiling["sensitive_read"] && fullCoverage(key, "sensitive_read"),
 		export:            m.ceiling["save"] && key.Allows(m.module, "save", true),
@@ -26,6 +30,14 @@ func (m *Managed) catalogArguments(key security.CatalogAccess) argumentGrants {
 }
 
 func (g argumentGrants) allows(op operator.Operation, key string) bool {
+	if op.ID == "fabric.object.resolve" {
+		switch key {
+		case "ip", "mac":
+			return g.identityFields[key]
+		case "name":
+			return g.identityFields["hostname"]
+		}
+	}
 	if strings.HasPrefix(op.ID, "wireless.") && (key == "include_sensitive" || key == "user" || key == "ssid") && !g.wirelessSensitive {
 		return false
 	}
@@ -33,7 +45,7 @@ func (g argumentGrants) allows(op operator.Operation, key string) bool {
 }
 
 func (g argumentGrants) project(op operator.Operation) (operator.Operation, bool) {
-	if g.export && g.artifacts && g.wirelessSensitive {
+	if op.ID != "fabric.object.resolve" && g.export && g.artifacts && g.wirelessSensitive {
 		return op, true
 	}
 	props, _ := op.InputSchema["properties"].(map[string]any)

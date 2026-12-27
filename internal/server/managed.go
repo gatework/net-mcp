@@ -115,18 +115,8 @@ func (m *Managed) view(p *projection) *mcp.Server {
 			return m.call(ctx, op, req, visible)
 		})
 	}
-	dir.register(v)
-	for _, g := range guides {
-		if !strings.HasPrefix(g.anchor, m.module+".") {
-			continue
-		}
-		for _, p := range g.workflows {
-			if slices.ContainsFunc(promptTool.FindAllString(p.workflow, -1), func(n string) bool { return !available[n] }) {
-				continue
-			}
-			p.register(v)
-		}
-	}
+	dir.register(v, m.auditResource)
+	registerVisiblePrompts(v, available, nil)
 	v.AddReceivingMiddleware(m.middleware...)
 	v.AddReceivingMiddleware(m.auditUnknown(available))
 	return v
@@ -172,6 +162,7 @@ func (m *Managed) record(ctx context.Context, id Identity, op, decision, code st
 
 func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.CallToolRequest, visible []operator.Operation) (*mcp.CallToolResult, error) {
 	start := time.Now()
+	ctx = operator.WithParallelLimit(ctx, maxParallel)
 	id, ok := caller(ctx)
 	if !ok {
 		return failure(ctx, op.ID, "permission_denied"), nil
@@ -241,7 +232,7 @@ func (m *Managed) call(ctx context.Context, op operator.Operation, req *mcp.Call
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := m.record(logCtx, id, op.ID, "finished", status, time.Since(start), slog.Int64("native_us", nativeTime.Microseconds()), slog.Int64("result_us", resultTime.Microseconds())); err != nil {
-		return failure(ctx, op.ID, "audit_unavailable"), nil
+		return auditDeliveryFailure(ctx, op.ID, reply), nil
 	}
 	return reply, nil
 }
@@ -292,7 +283,7 @@ func managedResult(ctx context.Context, op operator.Operation, args, doc map[str
 	// remove required fields or rewrite arguments, so recheck those results.
 	// Discovery descriptors contain schemas whose property names (for
 	// example next_action) describe a field rather than an actual action.
-	if op.Effect != "operator_cli" && op.ID != "netops.describe" && cleanSuggestions(clean, allow) {
+	if op.Effect != "operator_cli" && op.ID != "netops.describe" && projectActions(op.ID, clean, allow) {
 		if err := registry.ValidateResult(op.ID, clean); err != nil {
 			return failure(ctx, op.ID, "invalid_result"), "invalid_result"
 		}
@@ -306,6 +297,26 @@ func managedResult(ctx context.Context, op operator.Operation, args, doc map[str
 	reply := response(body, failed)
 	addCatalogActions(ctx, reply, clean, args)
 	return reply, status
+}
+
+func projectActions(id string, doc map[string]any, allow func(map[string]any) bool) bool {
+	projected := cleanSuggestions(doc, allow)
+	if !fabricQuery(id) {
+		return projected
+	}
+	// Fabric emits the same continuations in the domain result and the
+	// envelope. Reuse the authorized list so a nested copy cannot bypass
+	// target checks or expose arguments removed from the public actions.
+	result, _ := doc["result"].(map[string]any)
+	if _, ok := result["actions"]; !ok {
+		return projected
+	}
+	actions, ok := doc["next_actions"].([]any)
+	if !ok {
+		actions = []any{}
+	}
+	result["actions"] = actions
+	return true
 }
 
 // Suggestions also occur inside native evidence (including raw JSON). Process
@@ -355,6 +366,17 @@ func allowedSuggestion(v any, allow func(map[string]any) bool) bool {
 }
 
 func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[string]any, visible []operator.Operation) (map[string]any, error) {
+	if fabricQuery(op.ID) || op.ID == "fabric.collections" || op.ID == "fabric.collect.preview" {
+		id, ok := caller(ctx)
+		if !ok {
+			return nil, operator.ErrDenied
+		}
+		scoped, err := m.withFabricIdentity(ctx, id)
+		if err != nil {
+			return nil, operator.ErrDenied
+		}
+		ctx = scoped
+	}
 	if op.ID == "netops.describe" {
 		var scoped bool
 		ctx, scoped = op.ProjectCatalog(ctx, visible)
@@ -368,7 +390,7 @@ func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[st
 			return doc, m.registry.ValidateResult(op.ID, doc)
 		}
 	}
-	return m.registry.Call(ctx, op.ID, args, operator.Grants{"collect": true, "plan": true, "verify": true, "deploy": !localDeviceWrites(op.ID)})
+	return m.registry.Call(ctx, op.ID, args, operator.Grants{"collect": true, "plan": true, "save": true, "verify": true, "deploy": !localDeviceWrites(op.ID)})
 }
 
 func describeVisible(visible []operator.Operation, args map[string]any) (map[string]any, error) {

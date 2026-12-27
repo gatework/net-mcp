@@ -73,6 +73,9 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 	if !ok {
 		return false
 	}
+	if requiresFabricFields(op.ID) && slices.ContainsFunc(operator.IdentityFields(), func(f string) bool { return !m.ceiling[f] || !key.Field(f) }) {
+		return false
+	}
 	switch a.Scope {
 	case "change":
 		global := m.module == "netdisco" && strings.HasPrefix(a.Permission, "netdisco_token_")

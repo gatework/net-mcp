@@ -388,7 +388,7 @@ def watch_cancel(client, directory):
 
 def stdio_smoke(binary, directory, env):
     env = {**env, "GATEWORK_HOME": lab_layout.personal(directory)}
-    with subprocess.Popen([binary, "--allow", "collect"], cwd=directory, env=env, stdin=subprocess.PIPE,
+    with subprocess.Popen([binary, "--catalog", "full", "--allow", "collect"], cwd=directory, env=env, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
         sequence = 0
 

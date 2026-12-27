@@ -78,7 +78,7 @@ class Session:
 def service(binary, directory, env, grants):
     identity = secrets.token_hex(8)
     with tempfile.TemporaryFile() as log, subprocess.Popen(
-        [binary, "--allow", grants], cwd=directory, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        [binary, "--catalog", "full", "--allow", grants], cwd=directory, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=log, text=True,
     ) as proc:
         try:

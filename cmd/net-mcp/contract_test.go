@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	fabricop "github.com/gatework/fabric/operator"
 	"github.com/gatework/net-mcp/internal/server"
 	"github.com/gatework/netops-cli/suite"
 	"github.com/gatework/netops/v2/operator"
@@ -51,12 +52,12 @@ func TestPublishedAccessBindings(t *testing.T) {
 // Exercise every projection on a real stdio process. The loopback fixtures in
 // verify-routes cover the corresponding provider business results over HTTP.
 func TestStdioRouteContracts(t *testing.T) {
-	ctx, session, home := dialFixture(t, "")
+	ctx, session, home := dialFixture(t, suiteGrants)
 	catalog, closeSession := suite.Session()
 	defer closeSession()
 	domain := make(map[string]operator.Operation, len(catalog))
 	for _, op := range catalog {
-		domain[op.ID] = op
+		domain[op.ID] = fabricop.ScopedCollectionPreview(op)
 	}
 	for tool, err := range session.Tools(ctx, nil) {
 		if err != nil {

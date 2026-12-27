@@ -33,7 +33,7 @@ func nativeName(id string) string { return strings.ReplaceAll(id, ".", "_") }
 func (e catalogEntry) direct() bool {
 	switch e.op.ID {
 	case "assurance.port.observe", "assurance.endpoint.locate", "netops.diagnose", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
-		"wireless.find", "wireless.auth", "fabric.locate", "swtele.ledger.list",
+		"wireless.find", "wireless.auth", "fabric.locate", "fabric.diagnose", "fabric.risk.list", "fabric.object.resolve", "swtele.ledger.list",
 		"swtele.locate", "swtele.route", "baseline.check", "firemon.search", "bam.ip", "bam.dns.lookup":
 		return true
 	}
@@ -58,7 +58,10 @@ func NewCompact(version string, ops []operator.Operation, grants string) (*mcp.S
 	if err != nil {
 		return nil, err
 	}
-	ops = personalCatalog(ops, allowed)
+	ops, err = personalCatalog(ops, allowed)
+	if err != nil {
+		return nil, err
+	}
 	registry, err := newCatalogRegistry(ops)
 	if err != nil {
 		return nil, err
@@ -108,7 +111,7 @@ func compactServer(version string, entries []catalogEntry, audit catalogAudit) *
 			srv.AddTool(tool, index.handler(e))
 		}
 	}
-	dir.register(srv)
+	dir.register(srv, audit)
 	for _, op := range navigationRoutes() {
 		name := nativeName(op.ID)
 		if !advertised[name] {
@@ -121,7 +124,7 @@ func compactServer(version string, entries []catalogEntry, audit catalogAudit) *
 			srv.AddTool(tool, index.dispatch(name, audit))
 		}
 	}
-	index.registerPrompts(srv, available)
+	registerVisiblePrompts(srv, available, index.guide)
 	if audit != nil {
 		srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -242,12 +245,14 @@ func (idx *operationIndex) guide(text string) string {
 	})
 }
 
-func (idx *operationIndex) registerPrompts(srv *mcp.Server, available map[string]bool) {
+func registerVisiblePrompts(srv *mcp.Server, available map[string]bool, transform func(string) string) {
 	for _, guide := range guides {
 		for _, p := range guide.workflows {
 			names := promptTool.FindAllString(p.workflow, -1)
 			if available[nativeName(guide.anchor)] && !slices.ContainsFunc(names, func(n string) bool { return !available[n] }) {
-				p.workflow = idx.guide(p.workflow)
+				if transform != nil {
+					p.workflow = transform(p.workflow)
+				}
 				p.register(srv)
 			}
 		}

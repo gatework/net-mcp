@@ -66,8 +66,8 @@ func startGatewayFixture(t *testing.T, configured bool, ndURL string) (string, s
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "control.sock")
 	config := filepath.Join(home, "policy.yml")
-	policy := fmt.Sprintf("environment: default\nmaintainers: ['%d']\nactors:\n  alice: [{role: viewer, modules: [fabric,bam]}]\n  bob: [{role: admin, modules: [firemon,fabric,wireless,swtele,baseline,netops,bam]}]\n", os.Geteuid())
-	allow := "collect,plan,verify,operator_cli,save,sensitive_read,watch"
+	policy := fmt.Sprintf("environment: default\nmaintainers: ['%d']\nactors:\n  west: [{role: viewer, modules: [fabric], scope: [site=west]}]\n  alice: [{role: viewer, modules: [fabric,bam]}]\n  bob: [{role: admin, modules: [firemon,fabric,wireless,swtele,baseline,netops,bam]}, {role: viewer, modules: [fabric], fields: [ip,mac,hostname,interface_description]}]\n", os.Geteuid())
+	allow := "collect,plan,verify,operator_cli,save,sensitive_read,watch," + allFabricFields
 	var extra []string
 	if ndURL != "" {
 		ndFile(t, filepath.Join(conf, "devices.yml"), ndInventory)
@@ -120,6 +120,11 @@ func startGatewayFixture(t *testing.T, configured bool, ndURL string) (string, s
 func fixtureToken(t *testing.T, socket, actor string, flags ...string) controlReply {
 	t.Helper()
 	var buf bytes.Buffer
+	if actor == "bob" && len(flags) == 0 {
+		for field := range strings.SplitSeq(allFabricFields, ",") {
+			flags = append(flags, "--field", field)
+		}
+	}
 	args := append([]string{"token", "issue", "--socket", socket, "--actor", actor}, flags...)
 	if err := runControl(t.Context(), args, &buf); err != nil {
 		t.Fatal(err)

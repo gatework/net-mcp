@@ -470,7 +470,7 @@ func (q *collectionQueue) collect(ctx context.Context, who Identity, in map[stri
 		return "", false, err
 	}
 	doc, err, returned := isolated(func() (map[string]any, error) {
-		return q.native.Call(ctx, q.m.module+".collect", args, operator.Grants{"collect": true})
+		return q.native.Call(operator.WithParallelLimit(ctx, maxParallel), q.m.module+".collect", args, operator.Grants{"collect": true})
 	})
 	ok := err == nil && doc["status"] == "ok" && committed() != ""
 	code := "partial"

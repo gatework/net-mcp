@@ -113,8 +113,7 @@ func suggestionArgs(row map[string]any, environment, operation, path string) (bo
 	return bound, args, hasHTTP, true
 }
 
-// The full stdio list includes disabled tools for compatibility. An action,
-// including one embedded in evidence, must actually be callable in the session.
+// An action embedded in evidence must be callable in this projected session.
 func (r *catalogRegistry) stdioSuggestion(grants operator.Grants, row map[string]any) bool {
 	id, _ := row["operation"].(string)
 	op, ok := r.Lookup(id)

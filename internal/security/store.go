@@ -28,6 +28,7 @@ type Store struct {
 	policies    policyCache
 	audits      auditQueue
 	writer      chan struct{}
+	identityKey [32]byte
 	db          *sql.DB
 	environment string
 	path        string
@@ -131,7 +132,10 @@ func (s *Store) initialize(ctx context.Context) error {
 				return fmt.Errorf("security: initialize environment: %w", err)
 			}
 			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA application_id=%d; PRAGMA user_version=1", applicationID))
-			return errors.Join(err)
+			if err != nil {
+				return err
+			}
+			return s.loadIdentityKey(ctx, tx)
 		}
 		if app != applicationID || version != 1 {
 			return errors.New("security: unrecognized database")
@@ -143,7 +147,7 @@ func (s *Store) initialize(ctx context.Context) error {
 		if name != s.environment {
 			return errors.New("security: database belongs to another environment")
 		}
-		return nil
+		return s.loadIdentityKey(ctx, tx)
 	})
 	if err != nil {
 		return err

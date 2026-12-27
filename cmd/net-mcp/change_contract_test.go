@@ -11,7 +11,7 @@ import (
 func TestChangeReferenceContract(t *testing.T) {
 	for _, mode := range []string{"full", "compact"} {
 		t.Run(mode, func(t *testing.T) {
-			_, session, _ := dialCatalog(t, "verify", mode)
+			_, session, _ := dialCatalog(t, "verify,"+allFabricFields, mode)
 			checkChangeReferences(t, session, mode == "compact", false)
 		})
 	}
@@ -21,6 +21,9 @@ func TestChangeReferenceContract(t *testing.T) {
 			var flags []string
 			if restricted {
 				flags = []string{"--scope", "site=lab"}
+				for f := range strings.SplitSeq(allFabricFields, ",") {
+					flags = append(flags, "--field", f)
+				}
 			}
 			token := fixtureToken(t, socket, "bob", flags...)
 			session := testSession(t, base+netopsEndpoint, token.Secret)

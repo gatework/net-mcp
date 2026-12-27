@@ -107,7 +107,7 @@ def seed(binary, directory):
 
 
 @contextlib.contextmanager
-def service(binary, directory, env, grants="collect,plan,verify"):
+def service(binary, directory, env, grants="collect,plan,save,verify,sensitive_read"):
     with server(binary, directory, env, grants, module="baseline") as (url, token):
         yield url.removesuffix("firemon") + "baseline", token
 
@@ -213,7 +213,7 @@ def catalog(client, binary):
 
 def stdio(binary, directory):
     env = {**env_for(directory), "GATEWORK_HOME": lab_layout.personal(directory)}
-    proc = subprocess.Popen([binary], cwd=directory, env=env, stdin=subprocess.PIPE,
+    proc = subprocess.Popen([binary, "--catalog", "full"], cwd=directory, env=env, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     def request(method, params, identifier=None):
         message = {"jsonrpc":"2.0","method":method,"params":params}
