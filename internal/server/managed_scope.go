@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
-	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/netops/v2/device"
@@ -108,12 +109,20 @@ func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.O
 		}
 		ctx = m.withDeviceFilter(ctx, id, op, rule.Permission)
 	case "receipt":
-		if !id.Policy.Permits(id.Token, m.module, "verify", nil) || m.module == "netops" && !m.crossModule(id, "verify") {
-			ref, _ := args["reference"].(string)
-			return m.scopedReceipt(ctx, id, op, ref)
-		}
+		ref, _ := args["reference"].(string)
+		return m.authorizeReceipt(ctx, id, op, ref)
 	case "device_filter":
 		ctx = m.withDeviceFilter(ctx, id, op, rule.Permission)
+	}
+	return ctx, ""
+}
+
+func (m *Managed) authorizeReceipt(ctx context.Context, id Identity, op operator.Operation, ref string) (context.Context, string) {
+	if !id.Policy.Permits(id.Token, m.module, "verify", nil) || m.module == "netops" && !m.crossModule(id, "verify") {
+		return m.scopedReceipt(ctx, id, op, ref)
+	}
+	if m.module == "wireless" {
+		ctx = m.withWirelessVerification(ctx, id, op, nil)
 	}
 	return ctx, ""
 }
@@ -128,32 +137,76 @@ func (m *Managed) scopedReceipt(ctx context.Context, id Identity, op operator.Op
 	if err != nil {
 		return ctx, "permission_denied"
 	}
-	targets := make(map[string]netip.Addr, len(change.Plan.Devices))
+	targets := make(map[string]device.Device, len(change.Plan.Devices))
 	for _, pinned := range change.Plan.Devices {
 		current, ok := inv.ByAddr(pinned.Mgmt)
 		if !ok || current.ID != pinned.ID || current.Platform != pinned.Platform ||
 			!id.Policy.Permits(id.Token, m.module, "verify", []device.Device{current}) {
 			return ctx, "permission_denied"
 		}
-		targets[pinned.ID] = current.Mgmt.Unmap()
+		if m.module == "wireless" && !sameReceiptScope(current, pinned) {
+			return ctx, "permission_denied"
+		}
+		targets[pinned.ID] = current
+	}
+	if m.module == "wireless" {
+		return m.withWirelessVerification(ctx, id, op, targets), ""
 	}
 	if m.module == "netops" {
 		// The native report can also contain inventory rows excluded from delivery.
 		ctx = op.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
-			address, ok := targets[d.ID]
-			return module == m.module && ok && address == d.Mgmt.Unmap()
+			current, ok := targets[d.ID]
+			return module == m.module && ok && current.Mgmt.Unmap() == d.Mgmt.Unmap()
 		})
 	}
 	return ctx, ""
 }
 
-func (m *Managed) withDeviceFilter(ctx context.Context, id Identity, op operator.Operation, permission string) context.Context {
+// Verification crosses a device boundary more than once. Restrict every
+// callback to the admitted scope and the currently active credential. Ordinary
+// offline reads continue to use the request's in-memory device filter.
+func (m *Managed) withWirelessVerification(ctx context.Context, id Identity, op operator.Operation, targets map[string]device.Device) context.Context {
+	prior := operator.DeviceAuthorization(ctx)
 	return op.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
+		if module != "wireless" || d.ID == "" || prior != nil && !prior(module, d) {
+			return false
+		}
+		// An environment-wide admission skipped the actor-owned receipt check.
+		// If narrowed during execution it must be authorized again from scratch.
+		var scope []device.Device
+		if targets != nil {
+			pinned, ok := targets[d.ID]
+			if !ok || pinned.Mgmt.Unmap() != d.Mgmt.Unmap() || pinned.Platform != d.Platform || !sameReceiptScope(pinned, d) {
+				return false
+			}
+			scope = []device.Device{d}
+		}
+		if !id.Policy.Permits(id.Token, module, "verify", scope) {
+			return false
+		}
+		check, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		policy := m.collectionPolicy(check, id)
+		return policy != nil && policy.Permits(id.Token, module, "verify", scope)
+	})
+}
+
+func sameReceiptScope(a, b device.Device) bool {
+	return a.Site == b.Site && a.Role == b.Role && maps.Equal(a.Labels, b.Labels)
+}
+
+func (m *Managed) withDeviceFilter(ctx context.Context, id Identity, op operator.Operation, permission string) context.Context {
+	prior := operator.DeviceAuthorization(ctx)
+	return op.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
+		if m.module == "wireless" && (module != m.module || prior != nil && !prior(module, d)) {
+			return false
+		}
 		var ds []device.Device
 		if d.ID != "" {
 			ds = []device.Device{d}
 		}
-		return id.Policy.Permits(id.Token, m.module, permission, ds) && id.Policy.Permits(id.Token, module, permission, ds)
+		return id.Policy.Permits(id.Token, m.module, permission, ds) &&
+			(module == m.module || id.Policy.Permits(id.Token, module, permission, ds))
 	})
 }
 

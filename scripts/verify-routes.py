@@ -37,7 +37,7 @@ def verify(args, work):
         module = "github.com/gatework/" + ({"netops": "netops-cli", "bam": "bam-cli"}.get(name, name))
         packages.append(module + "/cmd/" + name)
         modules[name] = module
-    if {"fabric", "bam"}.intersection(args.domains) and "netops" not in args.domains:
+    if {"fabric", "bam", "wireless"}.intersection(args.domains) and "netops" not in args.domains:
         packages.append("github.com/gatework/netops-cli/cmd/netops")
     go("build", "-trimpath", "-o", str(binary) + os.sep, *packages)
     sources = {name: go("list", "-m", "-f", "{{.Dir}}", module) for name, module in modules.items()}
@@ -54,7 +54,7 @@ def verify(args, work):
                             "--current-version-only"]
             elif name != "bam":
                 command += ["--ssh-fixture", binary / "stoneos"]
-            if name in ("bam", "fabric"):
+            if name in ("bam", "fabric", "wireless"):
                 command += ["--netops", binary / "netops"]
         def exercise(transport):
             trace = work / f"{name}.{transport}.jsonl"

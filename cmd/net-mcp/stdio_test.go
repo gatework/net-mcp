@@ -70,7 +70,7 @@ func TestStdio(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("registered %d of %d tools", len(names), len(want))
 	}
-	checkPrompts(ctx, t, s, names, "", 35)
+	checkPrompts(ctx, t, s, names, "", 38)
 	for _, tc := range []struct {
 		name    string
 		args    map[string]any

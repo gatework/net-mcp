@@ -14,6 +14,15 @@ import (
 )
 
 func TestScopedReceiptRequiresCurrentDeviceIdentity(t *testing.T) {
+	for _, module := range []string{"fabric", "wireless"} {
+		t.Run(module, func(t *testing.T) {
+			testScopedReceipt(t, module)
+		})
+	}
+}
+
+func testScopedReceipt(t *testing.T, module string) {
+	t.Helper()
 	ctx, dir := t.Context(), t.TempDir()
 	store, err := security.Open(ctx, filepath.Join(dir, "security.sqlite"), "lab")
 	if err != nil {
@@ -21,7 +30,7 @@ func TestScopedReceiptRequiresCurrentDeviceIdentity(t *testing.T) {
 	}
 	defer store.Close()
 	policyPath := filepath.Join(dir, "policy.yaml")
-	const policyText = "environment: lab\nactors: {alice: [{role: admin, modules: [fabric], scope: [site=west]}]}\n"
+	const policyText = "environment: lab\nactors: {alice: [{role: admin, modules: [fabric, wireless], scope: [site=west]}]}\n"
 	if err := os.WriteFile(policyPath, []byte(policyText), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +43,7 @@ func TestScopedReceiptRequiresCurrentDeviceIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	pinned := device.Device{ID: "edge", Site: "west", Mgmt: netip.MustParseAddr("192.0.2.1")}
-	p := security.Plan{Module: "fabric", Action: "deploy", Reference: "r", Digest: strings.Repeat("a", 64), Review: "reviewed",
+	p := security.Plan{Module: module, Action: "deploy", Reference: "r", Digest: strings.Repeat("a", 64), Review: "reviewed",
 		Devices: []device.Device{pinned}, Targets: []string{pinned.ID}}
 	c, err := store.Prepare(ctx, token, p)
 	if err != nil {
@@ -49,8 +58,8 @@ func TestScopedReceiptRequiresCurrentDeviceIdentity(t *testing.T) {
 	if err := store.AttachReceipt(ctx, c.ID, "native"); err != nil {
 		t.Fatal(err)
 	}
-	m := Managed{store: store, module: "fabric", inventory: filepath.Join(dir, "inventory.yaml")}
-	op := operator.Operation{ID: "fabric.change.verify"}
+	m := Managed{store: store, module: module, policyPath: policyPath, inventory: filepath.Join(dir, "inventory.yaml")}
+	op := operator.Operation{ID: module + ".change.verify"}
 	id := Identity{Token: token, Policy: policy}
 	for _, tc := range []struct{ row, want string }{
 		{"{id: edge, mgmt: 192.0.2.1, site: west}", ""},
@@ -61,9 +70,32 @@ func TestScopedReceiptRequiresCurrentDeviceIdentity(t *testing.T) {
 		if err := os.WriteFile(m.inventory, []byte("devices: ["+tc.row+"]\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		_, code := m.authorizeScope(ctx, id, op, access{"verify", "receipt"}, map[string]any{"reference": "native"})
+		bound, code := m.authorizeScope(ctx, id, op, access{"verify", "receipt"}, map[string]any{"reference": "native"})
 		if code != tc.want {
 			t.Fatalf("inventory %s: decision %q, want %q", tc.row, code, tc.want)
+		}
+		if module == "wireless" && code == "" {
+			allow := operator.DeviceAuthorization(bound)
+			if allow == nil || !allow(module, pinned) || allow("netops", pinned) {
+				t.Fatal("receipt missing a module-specific device grant")
+			}
+			moved := pinned
+			moved.Site = "east"
+			changed := pinned
+			changed.Labels = map[string]string{"view": "alternate"}
+			if allow(module, moved) || allow(module, changed) {
+				t.Fatal("verification accepted drifted controller")
+			}
+			if err := os.WriteFile(m.inventory, []byte("devices: [{id: edge, mgmt: 192.0.2.1, site: west, labels: {view: alternate}}]\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, outcome := m.authorizeScope(ctx, id, op, access{"verify", "receipt"}, map[string]any{"reference": "native"}); outcome != "permission_denied" {
+				t.Fatal("receipt admitted a different logical view")
+			}
+			if err := os.WriteFile(m.inventory, []byte("devices: ["+tc.row+"]\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			checkVerificationRevocation(t, &m, id, policyText, pinned, allow)
 		}
 	}
 }
