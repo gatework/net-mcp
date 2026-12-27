@@ -55,7 +55,7 @@ func (m *Managed) projectSuggestion(ctx context.Context, id Identity, row map[st
 	name := strings.ReplaceAll(operation, ".", "_")
 	var visible []operator.Operation
 	if target.access[operation].Scope == "catalog" {
-		if p := target.projection(id); p != nil {
+		if p, err := target.projection(ctx, id); err == nil && p != nil {
 			visible = p.visible
 		}
 	}

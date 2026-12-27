@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -13,54 +14,38 @@ import (
 
 // View returns only the operations permitted to this request. Cached views
 // hold immutable descriptors; every invocation resolves the caller afresh.
-func (m *Managed) View(id Identity) *mcp.Server {
-	p := m.projection(id)
-	if p == nil {
-		return nil
+func (m *Managed) View(ctx context.Context, id Identity) (*mcp.Server, error) {
+	p, err := m.projection(ctx, id)
+	if p == nil || err != nil {
+		return nil, err
 	}
-	p.once.Do(func() { p.full = m.view(p) })
-	return p.full
+	p.mu.Lock()
+	if !p.full.reusable() {
+		p.full = &viewBuild[*mcp.Server]{ready: make(chan struct{})}
+		p.full.start(func() (*mcp.Server, error) { return m.view(p), nil })
+	}
+	full := p.full
+	p.mu.Unlock()
+	return full.wait(ctx)
 }
 
 type projection struct {
 	visible   []operator.Operation
 	available map[string]bool
-	once      sync.Once
-	full      *mcp.Server
+	mu        sync.Mutex
+	full      *viewBuild[*mcp.Server]
 }
 
 // The cache holds immutable catalogs only. Every invocation checks its own
 // token, targets and current policy independently.
-func (m *Managed) projection(id Identity) *projection {
+func (m *Managed) projection(ctx context.Context, id Identity) (*projection, error) {
 	if id.Policy == nil {
-		return nil
+		return nil, nil //nolint:nilnil // No visible directory.
 	}
-	return m.projectAccess(id.Policy.CatalogAccess(id.Token))
+	return m.projections.get(ctx, id.Policy.CatalogAccess(id.Token), m.buildProjection)
 }
 
-func (m *Managed) projectAccess(key security.CatalogAccess) *projection {
-	m.mu.RLock()
-	p, ok := m.views[key]
-	m.mu.RUnlock()
-	if ok {
-		return p
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if p, ok = m.views[key]; ok {
-		return p
-	}
-	p = m.buildProjection(key)
-	if len(m.views) == len(m.slots) {
-		delete(m.views, m.slots[m.next])
-	}
-	m.slots[m.next] = key
-	m.next = (m.next + 1) % len(m.slots)
-	m.views[key] = p
-	return p
-}
-
-func (m *Managed) buildProjection(key security.CatalogAccess) *projection {
+func (m *Managed) buildProjection(key security.CatalogAccess) (*projection, error) {
 	args := m.catalogArguments(key)
 	p := &projection{available: make(map[string]bool)}
 	for _, op := range m.registry.Operations() {
@@ -74,9 +59,9 @@ func (m *Managed) buildProjection(key security.CatalogAccess) *projection {
 		}
 	}
 	if len(p.visible) == 0 {
-		return nil
+		return nil, nil //nolint:nilnil // No visible directory.
 	}
-	return p
+	return p, nil
 }
 
 func (m *Managed) visible(id Identity, op operator.Operation) bool {
@@ -98,6 +83,9 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 	}
 	unbounded := a.Scope == "environment" || a.Scope == "cross_module" || a.Scope == "path_sources" || a.Scope == "diagnostic_sources"
 	for p := range strings.SplitSeq(a.Permission, "+") {
+		if m.module == "assurance" && (!key.Allows("netdisco", p, false) || !key.Allows("zabbix", p, false)) {
+			return false
+		}
 		if !m.ceiling[p] || !key.Allows(m.module, p, unbounded) {
 			return false
 		}

@@ -66,6 +66,9 @@ func stdioHandler(registry *catalogRegistry, op operator.Operation, grants opera
 		if !allowed {
 			return failure(op.ID, "permission_denied"), nil
 		}
+		if resolved, ok := ctx.Value(resolvedOperationKey{}).(*string); ok {
+			*resolved = op.ID
+		}
 		args := map[string]any{}
 		if raw := req.Params.Arguments; !decodeArguments(raw, &args) {
 			return validationFailure(op, operator.ErrArguments), nil
@@ -91,20 +94,28 @@ func stdioHandler(registry *catalogRegistry, op operator.Operation, grants opera
 // isolateOperation keeps provider panics and runtime.Goexit out of the SDK's
 // request goroutine. Wait for cleanup even on cancellation: a write can still
 // commit, and its admission slot and audit must remain open until it finishes.
-func isolateOperation(id string, run func() (*mcp.CallToolResult, string)) (reply *mcp.CallToolResult, status string) {
-	done := make(chan struct{})
-	go func() {
-		defer func() {
-			_ = recover() // Never log or format a provider's panic value.
-			close(done)
-		}()
-		reply, status = run()
-	}()
-	<-done
-	if reply == nil {
+func isolateOperation(id string, run func() (*mcp.CallToolResult, string)) (*mcp.CallToolResult, string) {
+	reply, status, returned := isolated(run)
+	if !returned || reply == nil {
 		return failure(id, "operation_failed"), "operation_failed"
 	}
 	return reply, status
+}
+
+// A deferred close also signals runtime.Goexit, which recover cannot catch.
+// Never format the panic value or publish a partially returned result.
+func isolated[T, U any](run func() (T, U)) (result T, detail U, returned bool) {
+	done := make(chan struct{})
+	go func() {
+		defer func() {
+			_ = recover()
+			close(done)
+		}()
+		result, detail = run()
+		returned = true
+	}()
+	<-done
+	return result, detail, returned
 }
 
 func toolDefinition(op operator.Operation, allowed bool) *mcp.Tool {

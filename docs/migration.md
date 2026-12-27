@@ -1,4 +1,13 @@
-# Netdisco 接入迁移
+# 网关与 Netdisco 接入迁移
+
+## 从 v0.9.0 升级到 v0.10.0
+
+1. 保留既有 `--netdisco-config`、策略、令牌和审批库。先在独立数据目录配置 [个人只读查询](observations.md)，运行 `net-mcp config validate --json`。对照清单和 Zabbix 模板逐端口核实，避免按主机名自动关联。
+2. 托管部署按需增加 Zabbix、绑定文件及对应模块授权。测试范围交集、权限收紧和离线回读。先使用默认只读上限，需要保存历史批次时再明确授权 `collect`。原七个模块和旧的单独 Netdisco 入口继续可用。
+3. 自动化脚本优先检查状态、记录时间和证据缺口。`netdisco_node_locate` 新增位置分类，原先只查活跃标志的调用方需检查 `status`。脚本切换管理 JSON 时为令牌提供 `--out`。已提交而未确认的操作保留原回执，先查状态。
+4. 回退时停止新会话，保留新增的私有证据库，恢复旧配置和二进制。旧版本不识别新模块授权，避免直接复用扩展后的策略。
+
+v0.10.0 固定使用 [go-netdisco v0.5.0](https://github.com/gatework/go-netdisco/blob/v0.5.0/docs/migration.md) 和 [go-zabbix v0.11.0](https://github.com/gatework/go-zabbix/blob/v0.11.0/MIGRATION.md)。这两个版本提供了网关使用的缺失判定和分项截断标志。请移除指向旧 SDK 的本地替换。联合开发时可在网关目录用 `go work init . /path/to/go-netdisco /path/to/go-zabbix` 创建未跟踪工作区，然后执行 `go test -race ./...` 和 `make GOWORK="$PWD/go.work" build`。发布前先验证两个 SDK 的独立门禁，更新网关的版本固定项，再关闭工作区重复验收。旧版 Zabbix SDK 仅报告聚合截断状态，新版额外提供触发器、问题、事件的独立标志。
 
 ## 升级到 go-netdisco v0.4.0
 

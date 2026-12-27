@@ -16,8 +16,8 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	sdk "github.com/gatework/go-netdisco"
+	"github.com/gatework/net-mcp/internal/targets"
 	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/inventory"
 	"github.com/gatework/netops/operator"
 )
 
@@ -48,16 +48,17 @@ type discoveryConfig struct {
 
 // Service owns independent read, discovery and management clients for a fixed installation and tenant.
 type Service struct {
-	management  management
-	reader      *sdk.Client
-	writer      *sdk.Client
-	environment string
-	endpoint    string
-	tenant      string
-	username    string
-	inventory   string
-	personal    *device.Selector
-	slots       chan struct{}
+	inventoryCache targets.Cache
+	management     management
+	reader         *sdk.Client
+	writer         *sdk.Client
+	environment    string
+	endpoint       string
+	tenant         string
+	username       string
+	inventory      string
+	personal       *device.Selector
+	slots          chan struct{}
 }
 
 // NewManaged binds the HTTP provider to the server's environment and inventory.
@@ -176,7 +177,7 @@ func (s *Service) scope(ctx context.Context) (scope, error) {
 	if allow(module, device.Device{}) {
 		return scope{unrestricted: true}, nil
 	}
-	inv, err := inventory.ReadFile(ctx, s.inventory)
+	inv, err := s.inventoryCache.Read(ctx, s.inventory)
 	if err != nil {
 		if ctx.Err() != nil {
 			return scope{}, ctx.Err()

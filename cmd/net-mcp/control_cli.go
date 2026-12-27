@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gatework/net-mcp/internal/querycli"
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/netops/bootstrap"
 )
@@ -29,29 +30,22 @@ net-mcp audit show --id EVENT_ID
 net-mcp change approve --id CHANGE_ID
 net-mcp change issue-token --id CHANGE_ID --out ABSOLUTE_FILE
 所有命令可用 --socket PATH 或 NET_MCP_CONTROL_SOCKET 指定本机管理套接字。
+使用 --json 或 --format=json 输出一份结构化结果。签发和轮换令牌时还需 --out 私有目录内的新文件绝对路径。
+audit export 默认逐行输出 JSON。change approve 始终在本机终端显示计划并要求人工输入摘要。
 `
 
 func runControl(ctx context.Context, args []string, out io.Writer) error {
-	if len(args) < 2 || args[1] == "--help" || args[1] == "-h" {
-		_, err := io.WriteString(out, controlUsage)
-		return errors.Join(err)
+	jsonMode := querycli.JSONRequested(args)
+	req, socket, err := controlOptions(ctx, args, jsonMode)
+	if jsonMode {
+		return runControlJSON(ctx, out, socket, req, err)
 	}
-	req, socket, err := parseControl(args)
 	if errors.Is(err, flag.ErrHelp) {
 		_, err = io.WriteString(out, controlUsage)
 		return errors.Join(err)
 	}
 	if err != nil {
 		return err
-	}
-	if socket == "" {
-		socket, err = defaultControlPath(ctx)
-		if err != nil {
-			return err
-		}
-	}
-	if !filepath.IsAbs(socket) {
-		return errors.New("control socket path must be absolute")
 	}
 	if req.Action == "change.issue-token" {
 		return receiveServiceToken(ctx, socket, req)
@@ -75,6 +69,26 @@ func runControl(ctx context.Context, args []string, out io.Writer) error {
 	return errors.Join(json.NewEncoder(out).Encode(reply)) //nolint:gosec // Issuance returns the new bearer once to the authorized management client.
 }
 
+func controlOptions(ctx context.Context, args []string, jsonMode bool) (controlRequest, string, error) {
+	if len(args) < 2 || args[1] == "--help" || args[1] == "-h" {
+		return controlRequest{}, "", flag.ErrHelp
+	}
+	req, socket, err := parseControl(args, jsonMode)
+	if err != nil {
+		return req, "", fmt.Errorf("%w: %w", errControlArguments, err)
+	}
+	if socket == "" {
+		socket, err = defaultControlPath(ctx)
+		if err != nil {
+			return req, "", fmt.Errorf("%w: %w", errControlConfig, err)
+		}
+	}
+	if !filepath.IsAbs(socket) {
+		return req, "", fmt.Errorf("%w: control socket path must be absolute", errControlConfig)
+	}
+	return req, socket, nil
+}
+
 func defaultControlPath(ctx context.Context) (string, error) {
 	home, _ := os.UserHomeDir()
 	layout := bootstrap.Env{App: "net-mcp", Home: home, Environ: bootstrap.Environ(os.Environ())}
@@ -88,11 +102,23 @@ func defaultControlPath(ctx context.Context) (string, error) {
 	return filepath.Join(layout.ToolDir(layout.EnvironmentName(profile)), "control.sock"), nil
 }
 
-func parseControl(args []string) (controlRequest, string, error) {
+func parseControl(args []string, jsonMode bool) (controlRequest, string, error) {
 	r := controlRequest{Action: args[0] + "." + args[1]}
 	f := flag.NewFlagSet(r.Action, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	socket := f.String("socket", os.Getenv("NET_MCP_CONTROL_SOCKET"), "local management socket")
+	if jsonMode {
+		f.Bool("json", false, "write a JSON document")
+		f.Func("format", "output format (json)", func(v string) error {
+			if v != "json" {
+				return errControlArguments
+			}
+			return nil
+		})
+		if r.Action == "token.issue" || r.Action == "token.rotate" {
+			f.StringVar(&r.Output, "out", "", "exclusive token destination")
+		}
+	}
 	switch r.Action {
 	case "token.issue":
 		f.StringVar(&r.Actor, "actor", "", "token owner")
@@ -120,18 +146,33 @@ func parseControl(args []string) (controlRequest, string, error) {
 		f.Int64Var(&r.Filter.ID, "id", 0, "audit event ID")
 	case "token.list":
 	default:
-		return r, "", errors.New("unknown management command; see --help")
+		return controlRequest{}, "", errors.New("unknown management command; see --help")
 	}
 	if err := f.Parse(args[2:]); err != nil {
 		return r, "", fmt.Errorf("management flags: %w", err)
 	}
-	if f.NArg() != 0 || (r.Action == "change.issue-token" && (r.ID == "" || !filepath.IsAbs(r.Output))) || (r.Action == "token.issue" && r.Actor == "") ||
-		((r.Action == "token.revoke" || r.Action == "token.rotate" || r.Action == "change.approve") && r.ID == "") ||
-		(r.Action == "audit.show" && r.Filter.ID <= 0) || (r.Action == "audit.list" || r.Action == "audit.export") && (r.Filter.After < 0 || r.Filter.Limit < 1 || r.Filter.Limit > 500) ||
-		(r.Action == "token.rotate" || r.Action == "token.issue") && r.TTL <= 0 {
+	if f.NArg() != 0 || !validControlRequest(r, jsonMode) {
 		return r, "", errors.New("invalid management arguments; see --help")
 	}
 	return r, *socket, nil
+}
+
+func validControlRequest(r controlRequest, jsonMode bool) bool {
+	switch r.Action {
+	case "token.issue", "token.rotate":
+		return r.TTL > 0 && (r.Actor != "" || r.ID != "") && (!jsonMode || filepath.IsAbs(r.Output))
+	case "change.issue-token":
+		return r.ID != "" && filepath.IsAbs(r.Output)
+	case "token.revoke", "change.approve":
+		return r.ID != ""
+	case "audit.show":
+		return r.Filter.ID > 0
+	case "audit.list", "audit.export":
+		f := r.Filter
+		return f.After >= 0 && f.Limit >= 1 && f.Limit <= 500 && (f.Until.IsZero() || !f.Since.After(f.Until))
+	default:
+		return r.Action == "token.list"
+	}
 }
 
 func appendControlValue(values *[]string) func(string) error {
@@ -169,13 +210,13 @@ func controlRPC(ctx context.Context, path string, r controlRequest) (controlRepl
 		return reply, fmt.Errorf("control deadline: %w", err)
 	}
 	if err := json.NewEncoder(conn).Encode(r); err != nil {
-		return reply, fmt.Errorf("control request: %w", err)
+		return reply, controlExchangeError(r, fmt.Errorf("control request: %w", err))
 	}
 	if err := json.NewDecoder(io.LimitReader(conn, 64<<20)).Decode(&reply); err != nil {
-		return reply, fmt.Errorf("control response: %w", err)
+		return reply, controlExchangeError(r, fmt.Errorf("control response: %w", err))
 	}
-	if reply.Error != "" {
-		return reply, errors.New(reply.Error)
+	if reply.Error != "" || reply.Code != "" {
+		return reply, controlReplyError(r, reply)
 	}
 	return reply, nil
 }
@@ -193,7 +234,7 @@ func approveControl(ctx context.Context, socket string, r controlRequest, out io
 	// the decision. Escape controls so plan contents cannot rewrite the display.
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return fmt.Errorf("change approval requires a local terminal: %w", err)
+		return fmt.Errorf("%w: change approval requires a local terminal: %w", errControlApproval, err)
 	}
 	defer tty.Close()
 	p := reply.Change.Plan
@@ -210,7 +251,7 @@ func approveControl(ctx context.Context, socket string, r controlRequest, out io
 	}
 	value, err := bufio.NewReader(io.LimitReader(tty, 256)).ReadString('\n')
 	if err != nil || strings.TrimRight(value, "\r\n") != p.Digest {
-		return errors.New("approval was not confirmed")
+		return errControlApproval
 	}
 	r.Digest = p.Digest
 	if _, err = controlRPC(ctx, socket, r); err != nil {
@@ -222,6 +263,10 @@ func approveControl(ctx context.Context, socket string, r controlRequest, out io
 
 func exportControl(ctx context.Context, socket string, r controlRequest, out io.Writer) error {
 	encoder := json.NewEncoder(out)
+	return visitAudit(ctx, socket, r, func(event security.Event) error { return encoder.Encode(event) })
+}
+
+func visitAudit(ctx context.Context, socket string, r controlRequest, emit func(security.Event) error) error {
 	// Export requests are themselves audited. Bound the snapshot at startup
 	// even when the requested end time lies in the future.
 	now := time.Now().UTC()
@@ -237,7 +282,7 @@ func exportControl(ctx context.Context, socket string, r controlRequest, out io.
 			if event.ID <= r.Filter.After {
 				return errors.New("audit export cursor did not advance")
 			}
-			if err = encoder.Encode(event); err != nil {
+			if err = emit(event); err != nil {
 				return fmt.Errorf("audit export: %w", err)
 			}
 			r.Filter.After = event.ID
@@ -250,9 +295,19 @@ func exportControl(ctx context.Context, socket string, r controlRequest, out io.
 
 // Reserve a new private file before consuming the one-shot approval. The
 // destination is local to the CLI and never sent to the daemon.
-func receiveServiceToken(ctx context.Context, socket string, r controlRequest) (result error) {
+func receiveServiceToken(ctx context.Context, socket string, r controlRequest) error {
+	return receiveTokenFile(ctx, socket, r, nil)
+}
+
+func receiveTokenFile(ctx context.Context, socket string, r controlRequest, metadata *security.Token) (result error) {
+	issued := false
+	defer func() {
+		if issued && result != nil {
+			result = errors.Join(errControlUnconfirmed, result)
+		}
+	}()
 	if !filepath.IsAbs(r.Output) || filepath.Clean(r.Output) != r.Output || security.ProtectedParent(r.Output) != nil {
-		return errors.New("token destination requires a protected absolute path")
+		return fmt.Errorf("%w: token destination requires a protected absolute path", errControlArguments)
 	}
 	dir, err := os.OpenRoot(filepath.Dir(r.Output))
 	if err != nil {
@@ -261,13 +316,13 @@ func receiveServiceToken(ctx context.Context, socket string, r controlRequest) (
 	defer dir.Close()
 	info, err := dir.Stat(".")
 	if err != nil || info.Mode().Perm()&0077 != 0 {
-		return errors.New("token directory must be private")
+		return fmt.Errorf("%w: token directory must be private", errControlArguments)
 	}
 	name := filepath.Base(r.Output)
 	// Check predictable failures before consuming an approval. Only the
 	// final hard link publishes the complete token, without replacement.
 	if _, err := dir.Lstat(name); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("token destination must be a new file")
+		return fmt.Errorf("%w: token destination must be a new file", errControlArguments)
 	}
 	temp := ".net-mcp-token-" + rand.Text()
 	f, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -284,13 +339,24 @@ func receiveServiceToken(ctx context.Context, socket string, r controlRequest) (
 	if err != nil {
 		return err
 	}
+	issued = true
+	if metadata != nil {
+		if reply.Token == nil || reply.Token.ID == "" || r.Action == "token.issue" && reply.Token.Actor != r.Actor || r.Action == "token.rotate" && reply.Token.ID == r.ID {
+			return errors.New("missing issued token metadata")
+		}
+		*metadata = *reply.Token
+	}
 	if reply.Secret == "" {
 		return errors.New("missing service token")
 	}
+	return publishToken(dir, info, f, temp, r.Output, reply.Secret)
+}
+
+func publishToken(dir *os.Root, info os.FileInfo, f *os.File, temp, output, secret string) error {
 	// The open directory survives a rename. Verify that the requested path
 	// still names it before writing, and verify the published inode below.
-	current, err := os.Stat(filepath.Dir(r.Output))
-	if err != nil || !os.SameFile(info, current) || current.Mode().Perm()&0077 != 0 || security.ProtectedParent(r.Output) != nil {
+	current, err := os.Stat(filepath.Dir(output))
+	if err != nil || !os.SameFile(info, current) || current.Mode().Perm()&0077 != 0 || security.ProtectedParent(output) != nil {
 		return errors.New("token issued but destination changed; inspect the change and revoke before reissuing")
 	}
 	staged, err := f.Stat()
@@ -301,7 +367,7 @@ func receiveServiceToken(ctx context.Context, socket string, r controlRequest) (
 	if err != nil || !os.SameFile(staged, entry) {
 		return errors.New("token issued but staging file changed; inspect the change and revoke before reissuing")
 	}
-	if _, err = f.WriteString(reply.Secret); err != nil {
+	if _, err = f.WriteString(secret); err != nil {
 		return errors.Join(err)
 	}
 	if err = f.Sync(); err != nil {
@@ -310,10 +376,10 @@ func receiveServiceToken(ctx context.Context, socket string, r controlRequest) (
 	if err = f.Close(); err != nil {
 		return errors.Join(err)
 	}
-	if err := dir.Link(temp, name); err != nil {
+	if err := dir.Link(temp, filepath.Base(output)); err != nil {
 		return errors.New("token issued but file publication failed; inspect the change and revoke before reissuing")
 	}
-	published, err := os.Lstat(r.Output)
+	published, err := os.Lstat(output)
 	if err != nil || !os.SameFile(staged, published) || published.Mode().Perm() != 0600 {
 		return errors.New("token issued but file identity unconfirmed; inspect the change and revoke before reissuing")
 	}

@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -28,6 +29,12 @@ func (d *testDeletion) ReviewManagement(context.Context, netdiscochange.Action, 
 
 func (d *testDeletion) ExecuteManagement(_ context.Context, _ string, record func(string) error, _ func(string)) (netdiscochange.Outcome, error) {
 	d.calls++
+	switch d.mode {
+	case "panic-before":
+		panic("PRIVATE")
+	case "exit-before":
+		runtime.Goexit()
+	}
 	if d.mode != "missing" {
 		if err := record("receipt"); err != nil {
 			return netdiscochange.Outcome{}, err
@@ -35,6 +42,12 @@ func (d *testDeletion) ExecuteManagement(_ context.Context, _ string, record fun
 	}
 	outcome := netdiscochange.Outcome{Receipt: "receipt", Status: netdiscochange.StatusAccepted, DeletedJobs: &d.count}
 	switch d.mode {
+	case "panic-after":
+		d.cancel()
+		panic("PRIVATE")
+	case "exit-after":
+		d.cancel()
+		runtime.Goexit()
 	case "cancel":
 		d.cancel()
 	case "changed":
@@ -52,6 +65,10 @@ func TestNetdiscoDeletionAcknowledgement(t *testing.T) {
 		{"canceled after zero", "cancel", 0, "accepted", "receipt.0"},
 		{"canceled after success", "cancel", 3, "accepted", "receipt.3"},
 		{"missing receipt", "missing", 3, "unconfirmed", ""},
+		{"panic before receipt", "panic-before", 3, "unconfirmed", ""},
+		{"panic after receipt", "panic-after", 3, "unconfirmed", "receipt"},
+		{"goexit before receipt", "exit-before", 3, "unconfirmed", ""},
+		{"goexit after receipt", "exit-after", 3, "unconfirmed", "receipt"},
 		{"wrong receipt", "changed", 3, "unconfirmed", "receipt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,7 +87,7 @@ func TestNetdiscoDeletionAcknowledgement(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithCancel(t.Context())
+			ctx, cancel := context.WithCancel(security.WithRequestID(t.Context(), "fixture-request"))
 			defer cancel()
 			provider := &testDeletion{count: tc.count, mode: tc.mode, cancel: cancel}
 			m := managedChanges{module: "netdisco", action: "queue_delete", limits: NewLimits(), store: store, management: provider, policyPath: file, checkConfig: func() error { return nil }, ceiling: map[string]bool{"netdisco_queue_delete": true}}
@@ -89,6 +106,22 @@ func TestNetdiscoDeletionAcknowledgement(t *testing.T) {
 			}
 			if provider.calls != 1 {
 				t.Errorf("dispatched %d times", provider.calls)
+			}
+			events, err := store.Events(t.Context(), security.Filter{ChangeID: c.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			results := 0
+			for _, e := range events {
+				if e.Operation == "change.result" {
+					results++
+					if e.Decision != tc.wantStatus || e.RequestID != "fixture-request" || e.Receipt != security.ReceiptID("netdisco", tc.wantReceipt) {
+						t.Fatalf("bad completion audit: %+v", e)
+					}
+				}
+			}
+			if results != 1 {
+				t.Fatalf("got %d durable result events", results)
 			}
 			if tc.wantStatus == "accepted" {
 				if err := store.FinishDeletion(t.Context(), c.ID, "receipt", tc.count); err != nil {
@@ -147,6 +180,20 @@ func TestNetdiscoAuthorizeBeforeAccountLookup(t *testing.T) {
 			}
 		} else if err != nil || provider.lookups != 1 || doc["status"] != "pending" {
 			t.Fatal("authorized review did not look up live account", err)
+		}
+	}
+}
+
+func TestTokenIssuerIsolatesProvider(t *testing.T) {
+	t.Parallel()
+	for _, stop := range []func(){func() { panic("PRIVATE") }, runtime.Goexit} {
+		issue := TokenIssuer(func(context.Context, security.Token, string) (string, error) {
+			stop()
+			return "PRIVATE", nil
+		})
+		secret, err := issue.Issue(t.Context(), security.Token{}, "fixture")
+		if secret != "" || err == nil || err.Error() == "PRIVATE" {
+			t.Fatalf("unexpected result from interrupted issuer")
 		}
 	}
 }

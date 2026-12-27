@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	baseline "github.com/gatework/baseline/operator"
 	fabric "github.com/gatework/fabric/operator"
 	firemon "github.com/gatework/firemon/operator"
+	"github.com/gatework/net-mcp/internal/observe"
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/server"
 	"github.com/gatework/netops-cli/suite"
@@ -51,6 +53,8 @@ var httpModules = []struct {
 }
 
 type serveOptions struct {
+	config                                                observe.Config
+	runtime                                               *observe.Runtime
 	listen, allow, policy, socket, origin, netdiscoConfig string
 	retention, approvalTTL                                time.Duration
 }
@@ -59,6 +63,9 @@ func serve(ctx context.Context, version string, args []string, out, log io.Write
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var opts serveOptions
+	manifest := flags.String("config", os.Getenv("NET_MCP_CONFIG"), "private provider manifest")
+	flags.StringVar(&opts.config.Zabbix, "zabbix-config", "", "path to private Zabbix configuration")
+	flags.StringVar(&opts.config.Bindings, "bindings", "", "path to private port bindings")
 	flags.StringVar(&opts.netdiscoConfig, "netdisco-config", "", "absolute path to the private Netdisco configuration")
 	flags.StringVar(&opts.listen, "listen", defaultListen, "HTTP listener address")
 	flags.StringVar(&opts.allow, "allow", "", "deployment permission ceiling")
@@ -72,15 +79,38 @@ func serve(ctx context.Context, version string, args []string, out, log io.Write
 		for _, module := range httpModules {
 			paths = append(paths, module.path)
 		}
-		_, err = fmt.Fprintf(out, "net-mcp serve --policy FILE [--netdisco-config FILE] [--listen 127.0.0.1:8080] [--origin https://mcp.example.org] [--allow PERMISSIONS] [--socket PATH]\n使用当前 Gatework 环境，在 %s 提供 Streamable HTTP 服务。指定 --netdisco-config 后增加 %s。\n", strings.Join(paths, "、"), netdiscoEndpoint)
+		_, err = fmt.Fprintf(out, "net-mcp serve [--config FILE] [--policy FILE] [--netdisco-config FILE] [--zabbix-config FILE --bindings FILE] [--listen 127.0.0.1:8080] [--origin https://mcp.example.org] [--allow PERMISSIONS] [--socket PATH]\n使用当前 Gatework 环境，在 %s 提供 Streamable HTTP 服务。配置 Netdisco 后增加 %s，配置 Zabbix 和绑定后增加 /mcp/zabbix，两者齐备时还可使用 /mcp/assurance。\n", strings.Join(paths, "、"), netdiscoEndpoint)
 		return err
 	} else if err != nil {
 		return err
 	}
+	if *manifest != "" {
+		c, err := observe.Load(*manifest)
+		if err != nil {
+			return err
+		}
+		if opts.netdiscoConfig == "" {
+			opts.netdiscoConfig = c.Netdisco
+		}
+		if opts.config.Zabbix == "" {
+			opts.config.Zabbix = c.Zabbix
+		}
+		if opts.config.Bindings == "" {
+			opts.config.Bindings = c.Bindings
+		}
+		if opts.policy == "" {
+			opts.policy = c.Policy
+		}
+	}
+	opts.config.Netdisco = opts.netdiscoConfig
 	if flags.NArg() != 0 || opts.listen == "" || opts.policy == "" || opts.retention <= 0 || opts.approvalTTL <= 0 {
 		return errors.New("net-mcp: 请用 serve --help 查看启动方式")
 	}
-	return opts.run(ctx, version, slog.New(slog.NewJSONHandler(log, nil)))
+	logger, err := bootstrap.OperationLogger(log, cmp.Or(os.Getenv("GATEWORK_LOG_LEVEL"), "info"))
+	if err != nil {
+		return errors.New("net-mcp: invalid GATEWORK_LOG_LEVEL")
+	}
+	return opts.run(ctx, version, logger)
 }
 
 func (o serveOptions) run(ctx context.Context, version string, logger *slog.Logger) error {
@@ -112,6 +142,16 @@ func (o serveOptions) run(ctx context.Context, version string, logger *slog.Logg
 	ceiling, err := parseCeiling(o.allow)
 	if err != nil {
 		return err
+	}
+	if o.config.Zabbix != "" || o.config.Bindings != "" {
+		if profile == nil {
+			return errors.New("net-mcp: observation catalogs require a managed inventory")
+		}
+		o.runtime, err = observe.Managed(ctx, o.config, name, profile.Inventory, ceiling["discover"])
+		if err != nil {
+			return err
+		}
+		defer o.runtime.Close()
 	}
 	if err := os.MkdirAll(artifacts, 0700); err != nil {
 		return fmt.Errorf("net-mcp: artifacts: %w", err)
@@ -172,6 +212,19 @@ func (o serveOptions) catalogs(version, environment, artifacts string, profile *
 			}
 		}
 	}
+	if o.runtime != nil {
+		for _, name := range []string{"zabbix", "assurance"} {
+			ops := o.runtime.Operations(name)
+			if len(ops) == 0 {
+				continue
+			}
+			endpoint, err := server.NewManaged(name, version, inventory, o.policy, ops, ceiling, store, logger, limits, cancelWithHTTPRequest, bounds)
+			if err != nil {
+				return nil, fmt.Errorf("net-mcp: %s catalog: %w", name, err)
+			}
+			modules["/mcp/"+name] = endpoint
+		}
+	}
 	server.BindCatalogs(modules, environment, suite.Operations())
 	return modules, nil
 }
@@ -203,8 +256,10 @@ func (o serveOptions) listenAndServe(ctx context.Context, modules map[string]*se
 	for _, mod := range httpModules {
 		urls = append(urls, "http://"+listener.Addr().String()+mod.path)
 	}
-	if modules[netdiscoEndpoint] != nil {
-		urls = append(urls, "http://"+listener.Addr().String()+netdiscoEndpoint)
+	for _, path := range []string{netdiscoEndpoint, "/mcp/zabbix", "/mcp/assurance"} {
+		if modules[path] != nil {
+			urls = append(urls, "http://"+listener.Addr().String()+path)
+		}
 	}
 	logger.InfoContext(ctx, "listening", slog.Any("endpoints", urls), slog.String("environment", name), slog.String("socket", o.socket))
 	stopRetention := prunePeriodically(ctx, store, o.retention, logger)

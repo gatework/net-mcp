@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"slices"
 	"time"
 
 	sdk "github.com/gatework/go-netdisco"
+	"github.com/gatework/netops/failure"
 	"github.com/gatework/netops/operator"
 )
 
@@ -62,14 +62,14 @@ func (s *Service) Operations() []operator.Operation {
 	kinds := object{"type": "string", "enum": []string{"error_disabled", "stp_blocking", "duplex_mismatch", "vlan_mismatch"}}
 	issues := input(object{"kind": kinds, "device": text(45), "limit": listLimit()}, "kind")
 	ops := []operator.Operation{
-		s.read("node.locate", "在 Netdisco 用一个精确 IP 或 MAC 定位终端，保留多位置、时间及上联标记。", node, operator.ResultSchemaFor[page[location]](), s.locate),
+		s.read("node.locate", "在 Netdisco 用一个精确 IP 或 MAC 定位终端。分别检查 binding 和交换机观测，只有 confirmed 表示一小时内有唯一且非上联的活跃位置。", node, operator.ResultSchemaFor[page[Endpoint]](), s.locate),
 		s.read("device.search", "用 q 或指定名称、管理 IP、厂商等条件筛选 Netdisco 设备，二者互斥。默认同时匹配。管理 IP 与其他条件组合时必须同时匹配。", search, operator.ResultSchemaFor[page[deviceInfo]](), s.search),
 		s.read("device.get", "按管理 IP 查询 Netdisco 设备及最近发现、MAC 和 ARP 采集时间。", input(object{"device": text(45)}, "device"), operator.ResultSchemaFor[deviceInfo](), s.device),
 		s.read("port.get", "按管理 IP 和原始接口名查询 Netdisco 端口状态、速率、双工、PVID 和 VLAN 成员。", port(), operator.ResultSchemaFor[portInfo](), s.port),
 		s.read("port.issues", "查 Netdisco 错误禁用、STP 阻塞、双工或 VLAN 不一致报表，可按设备 IP 筛选。", issues, operator.ResultSchemaFor[page[portIssue]](), s.issues),
 	}
 	if s.personal == nil {
-		ops = append(ops, s.read("port.nodes", "列出 Netdisco 指定端口活跃终端的完整 MAC、VLAN 和观测时间。", port(), operator.ResultSchemaFor[page[activeNode]](), s.nodes))
+		ops = append(ops, s.read("port.nodes", "列出 Netdisco 指定端口活跃列表中的 MAC、VLAN、上联标记和观测时间。active 为空表示活跃状态未知。", port(), operator.ResultSchemaFor[page[activeNode]](), s.nodes))
 	}
 	ops = operator.DeclareAccess(ops, []operator.AccessGroup{
 		{Effect: "collect", Permission: "online_read", Scope: "device_filter", Names: "node.locate device.search device.get port.get port.issues"},
@@ -133,15 +133,18 @@ func (s *Service) read(name, description string, in, out object, run query) oper
 				return queryFailure(id, err)
 			}
 			doc["schema"] = id + ".v1"
-			if b, err := json.Marshal(doc); err != nil || len(b) > maxResult {
+			b, err := json.Marshal(doc)
+			if err != nil {
 				return nil, operator.ErrResult
+			}
+			if len(b) > maxResult {
+				return nil, failure.New(failure.CodeLimit, module).Because("result_budget")
 			}
 			return doc, nil
 		}}
 }
 
 func queryFailure(id string, err error) (object, error) {
-	var upstream *sdk.HTTPError
 	var code string
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
@@ -152,7 +155,7 @@ func queryFailure(id string, err error) (object, error) {
 		return nil, operator.ErrResult
 	case errors.Is(err, sdk.ErrResponseTooLarge):
 		code = "upstream_response_too_large"
-	case errors.As(err, &upstream) && upstream.StatusCode == http.StatusNotFound && upstream.Unwrap() == nil:
+	case sdk.IsNotFound(err):
 		code = "not_found"
 	default:
 		return nil, err
@@ -212,4 +215,15 @@ func (p *page[T]) add(row T) bool {
 	p.Rows = append(p.Rows, row)
 	p.Count++
 	return true
+}
+
+// QueryCatalog returns descriptions and schemas without a live installation.
+// Only the runtime may attach handlers after loading the caller's scope.
+func QueryCatalog() []operator.Operation {
+	s := &Service{reader: new(sdk.Client)}
+	ops := s.Operations()
+	for i := range ops {
+		ops[i].Invoke = nil
+	}
+	return ops
 }

@@ -105,7 +105,10 @@ func TestManagedValidationPrecedesAdmissionAndAuditsSafeStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := m.projection(id)
+	view, err := m.projection(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if view == nil || len(view.visible) != 1 {
 		t.Fatal("missing projected fixture")
 	}
@@ -216,5 +219,31 @@ func TestUnobservedStatus(t *testing.T) {
 	reply := &mcp.CallToolResult{StructuredContent: json.RawMessage("{\"status\":\"unknown\"}")}
 	if status, level := stdioOutcome(reply, nil); status != "unknown" || level != slog.LevelWarn {
 		t.Fatal(status, level)
+	}
+}
+
+func TestStdioCompactLogsResolvedOperation(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	logger, err := bootstrap.OperationLogger(&buf, "info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := []operator.Operation{sampleOperation("wireless.refresh", "collect")}
+	srv, err := NewCompact("test", ops, "collect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	LogStdio(t.Context(), srv, logger, ops)
+	cs := resourceClient(t, srv)
+	for _, op := range []string{"wireless.refresh", "PRIVATE_TOOL"} {
+		reply, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: runTool, Arguments: map[string]any{"operation": op, "arguments": map[string]any{}}})
+		if err != nil || reply.IsError != (op == "PRIVATE_TOOL") {
+			t.Fatalf("%s: %+v %v", op, reply, err)
+		}
+	}
+	got := buf.String()
+	if strings.Contains(got, "PRIVATE") || !strings.Contains(got, `"operation":"wireless.refresh"`) || strings.Count(got, `"tool":"netops_operation_run"`) != 2 {
+		t.Fatalf("unexpected log: %s", got)
 	}
 }

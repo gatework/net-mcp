@@ -32,14 +32,21 @@ jobs:
           go-version: '1.27.x'
           check-latest: true
           cache: false
+      - name: Verify Go 1.27 release platform
+        run: |
+          case "$(go env GOVERSION)" in go1.27.*) ;; *) exit 1 ;; esac
+          case "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" in
+            darwin/arm64|linux/amd64) ;;
+            *) exit 1 ;;
+          esac
+      - name: Build gateway and query clients
+        run: make build
       - name: Check the shared standard and project gates
         if: runner.os == 'Linux'
         run: make check
       - name: Run native macOS tests
         if: runner.os == 'macOS'
-        run: |
-          test "$(go env GOHOSTARCH)" = arm64
-          make test
+        run: make test
       - name: Verify native and MCP operation coverage on loopback fixtures
         if: runner.os == 'Linux'
         run: make verify-routes

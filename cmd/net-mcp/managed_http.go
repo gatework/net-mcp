@@ -107,6 +107,13 @@ func managedHTTP(modules map[string]*server.Managed, store *security.Store, poli
 }
 
 func (s *managedService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Authentication and a cold view build share the transport deadline.
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	s.serveBounded(w, r.WithContext(ctx))
+}
+
+func (s *managedService) serveBounded(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	id := rand.Text()
 	status := http.StatusOK
@@ -150,7 +157,7 @@ func (s *managedService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	who, view, err := s.authorizedView(t, id, module, &stages)
+	who, view, err := s.authorizedView(r.Context(), t, id, module, &stages)
 	if err != nil {
 		fail(http.StatusServiceUnavailable)
 		return
@@ -167,7 +174,7 @@ func (s *managedService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.dispatch(w, r, who, view, &status)
 }
 
-func (s *managedService) authorizedView(t security.Token, id string, module *server.Managed, stages *requestStages) (server.Identity, *mcp.Server, error) {
+func (s *managedService) authorizedView(ctx context.Context, t security.Token, id string, module *server.Managed, stages *requestStages) (server.Identity, *mcp.Server, error) {
 	start := time.Now()
 	policy, err := s.store.LoadPolicy(s.policyPath)
 	stages.policy = time.Since(start)
@@ -178,12 +185,12 @@ func (s *managedService) authorizedView(t security.Token, id string, module *ser
 	start = time.Now()
 	var view *mcp.Server
 	if module == nil {
-		view = s.unified.View(who)
+		view, err = s.unified.View(ctx, who)
 	} else {
-		view = module.View(who)
+		view, err = module.View(ctx, who)
 	}
 	stages.view = time.Since(start)
-	return who, view, nil
+	return who, view, err
 }
 
 func (s *managedService) authenticate(r *http.Request) (security.Token, error) {
@@ -199,9 +206,7 @@ func (s *managedService) authenticate(r *http.Request) (security.Token, error) {
 }
 
 func (s *managedService) dispatch(w http.ResponseWriter, r *http.Request, who server.Identity, view *mcp.Server, status *int) {
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
-	defer cancel()
-	ctx = server.WithIdentity(ctx, who)
+	ctx := server.WithIdentity(r.Context(), who)
 	ctx = context.WithValue(ctx, viewKey{}, view)
 	ctx = context.WithValue(ctx, httpRequestContextKey{}, ctx)
 	// MCP transport headers may allow streaming, but no authenticated response

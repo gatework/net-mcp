@@ -44,7 +44,7 @@ type policyRules struct {
 
 var (
 	identifier  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,127}$`)
-	modules     = [...]string{"netops", "fabric", "wireless", "swtele", "baseline", "firemon", "bam", "netdisco"}
+	modules     = [...]string{"netops", "fabric", "wireless", "swtele", "baseline", "firemon", "bam", "netdisco", "zabbix", "assurance"}
 	permissions = [...]string{"read", "online_read", "sensitive_read", "collect", "plan", "verify", "operator_cli", "deploy", "rollback", "save", "watch", "cancel", "discover",
 		"netdisco_queue_read", "netdisco_user_read", "netdisco_collect", "netdisco_import",
 		"netdisco_field_write", "netdisco_queue_delete", "netdisco_token_issue", "netdisco_token_revoke"}

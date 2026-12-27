@@ -26,6 +26,16 @@ type Management interface {
 // TokenIssuer is for the authenticated local control channel only.
 type TokenIssuer func(ctx context.Context, t security.Token, id string) (string, error)
 
+// Issue isolates the management socket from issuer failures outside MCP.
+// A failed callback cannot deliver a secret, even after the grant committed.
+func (issue TokenIssuer) Issue(ctx context.Context, token security.Token, id string) (string, error) {
+	secret, err, returned := isolated(func() (string, error) { return issue(ctx, token, id) })
+	if !returned || err != nil || secret == "" {
+		return "", operator.ErrDenied
+	}
+	return secret, nil
+}
+
 // NetdiscoManagement separates the public journal calls from local delivery.
 func NetdiscoManagement(provider Management, store *security.Store, path string, ceiling map[string]bool, limits *Limits, digest [32]byte, check func() error) (func(context.Context, string, string, string) (map[string]any, error), TokenIssuer) {
 	m := managedChanges{management: provider, module: "netdisco", store: store, limits: limits, policyPath: path, ceiling: ceiling, configDigest: digest, checkConfig: check}

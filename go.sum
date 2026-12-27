@@ -90,8 +90,10 @@ github.com/gatework/fabric v0.27.0 h1:9/hHNCr8f6qts7PvdU/BKHfTKP2+h2x9yYTUcn5z0/
 github.com/gatework/fabric v0.27.0/go.mod h1:TTqmosGPLbiWqyTfAVsDO4FvkmzCGW/tWD/x8awn3sY=
 github.com/gatework/firemon v0.29.0 h1:1AdoujIe54islamnuTwfRiKXkN1/OdNNzWOI4+AcaIE=
 github.com/gatework/firemon v0.29.0/go.mod h1:gFQEigXiM2bwXf7/1AguIrZYg5Nripgp0ZAw2/YVTxw=
-github.com/gatework/go-netdisco v0.4.0 h1:fvAzi71fVG25mNGgiYHC1VHcghacQZWf23BVvTvGJqk=
-github.com/gatework/go-netdisco v0.4.0/go.mod h1:ybTnV5LsPLqUNfSVQVxbpf0PnxynFqJNVanF1tVmGwQ=
+github.com/gatework/go-netdisco v0.5.0 h1:Uiha1b+CGigDPKsdlo2jSca9TQQ8e7jVF63eIAtXyzI=
+github.com/gatework/go-netdisco v0.5.0/go.mod h1:ybTnV5LsPLqUNfSVQVxbpf0PnxynFqJNVanF1tVmGwQ=
+github.com/gatework/go-zabbix v0.11.0 h1:OfG67q//rK3hQhlGh9ZlcP4JmX9PrkIaC5DQts7jbRQ=
+github.com/gatework/go-zabbix v0.11.0/go.mod h1:oXM9aaT1dlkFyg8YlUl2F1VHEnertFjLbFSqUPMqvjQ=
 github.com/gatework/net-connector v0.28.0 h1:SqZtLNBti4KOrgaZSQS78oaqIzgm6nMj8SF0V+0RB3Q=
 github.com/gatework/net-connector v0.28.0/go.mod h1:vMWHwHB/WjFg6IFpDmmwJng94m5K8XIEyCmnEaiQB/M=
 github.com/gatework/netops v1.3.0 h1:+coSHpGFIzYBZK65ko/m0zxI6gq/vbcnmNhx98wMDAU=

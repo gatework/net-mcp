@@ -204,7 +204,7 @@ func (m managedChanges) apply(ctx context.Context, t security.Token, id string) 
 	if err != nil || !won {
 		return c, err
 	}
-	return m.dispatch(ctx, t, id, p)
+	return m.runClaimed(ctx, t, id, p)
 }
 
 // Read a recorded attempt without requiring an expired native plan for an
@@ -234,6 +234,31 @@ func (m managedChanges) existing(ctx context.Context, t security.Token, c securi
 		return security.Change{}, operator.ErrDenied
 	}
 	return c, nil
+}
+
+// runClaimed runs only for the claim winner. Reconcile before releasing the
+// target reservation, even when the executor panics, exits or loses its reply.
+func (m managedChanges) runClaimed(ctx context.Context, t security.Token, id string, p security.Plan) (result security.Change, err error) {
+	defer func() {
+		if result.Status != "" && result.Status != "running" {
+			return
+		}
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		// Finish only transitions a running claim and preserves any attached
+		// receipt. Re-read even on failure: an earlier commit may have won.
+		finishErr := m.store.Finish(cleanup, id, "unconfirmed", "")
+		current, readErr := m.store.Change(cleanup, id)
+		if readErr != nil || current.Status == "running" {
+			err = errors.Join(security.ErrUnavailable, err, finishErr, readErr)
+			return
+		}
+		result, err = current, nil
+	}()
+	result, err, _ = isolated(func() (security.Change, error) {
+		return m.dispatch(ctx, t, id, p)
+	})
+	return result, err
 }
 
 func (m managedChanges) dispatch(ctx context.Context, t security.Token, id string, p security.Plan) (security.Change, error) {

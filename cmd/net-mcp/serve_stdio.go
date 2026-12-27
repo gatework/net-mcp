@@ -6,10 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"os"
-	"path/filepath"
+
+	"github.com/gatework/net-mcp/internal/observe"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -34,16 +34,19 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("net-mcp", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	allow := flags.String("allow", "", "explicitly enable collect,plan,verify")
+	manifest := flags.String("config", "", "private provider manifest")
 	catalog := flags.String("catalog", "full", "full, compact or netdisco tool catalog")
 	ndConfig := flags.String("netdisco-config", "", "absolute path to the private read-only Netdisco configuration")
 	showVersion := flags.Bool("version", false, "show the executable version")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
-		_, err := fmt.Fprintln(out, "net-mcp serve --policy FILE     启动具名授权的 HTTP 服务\nnet-mcp token|audit|change --help 查看本机管理命令\nnet-mcp --catalog netdisco --netdisco-config FILE\nnet-mcp [--catalog full|compact] [--allow collect,plan,verify] [--version]\n通过标准输入和输出为本地 MCP 客户端提供 Gatework 运维工具。缺省允许本地查询和人工执行交接。collect 授权同时允许启动监听任务。")
+		_, err := fmt.Fprintln(out, "net-mcp query|diagnose|evidence|config --help  查询与历史证据，支持 --json\nnet-mcp --catalog netdisco|zabbix|assurance --config FILE\nnet-mcp serve [--config FILE] --policy FILE     启动具名授权的 HTTP 服务\nnet-mcp token|audit|change --help 查看本机管理命令\nnet-mcp --catalog netdisco --netdisco-config FILE\nnet-mcp [--catalog full|compact] [--allow collect,plan,verify] [--version]\n通过标准输入和输出为本地 MCP 客户端提供 Gatework 运维工具。缺省允许本地查询和人工执行交接。collect 授权同时允许启动监听任务。")
 		return err
 	} else if err != nil {
 		return errors.New("net-mcp: 启动参数无效，请用 --help 查看启动方式")
 	}
-	if flags.NArg() != 0 || (*catalog != "compact" && *catalog != "full" && *catalog != "netdisco") || (*catalog == "netdisco") != (*ndConfig != "") || *ndConfig != "" && *allow != "" {
+	provider := *catalog == "netdisco" || *catalog == "zabbix" || *catalog == "assurance"
+	if flags.NArg() != 0 || (!provider && *catalog != "compact" && *catalog != "full") ||
+		provider && *allow != "" || *ndConfig != "" && (*catalog != "netdisco" || *manifest != "") || *manifest != "" && !provider {
 		return errors.New("net-mcp: 请用 --help 查看启动方式")
 	}
 	if *showVersion {
@@ -60,6 +63,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if *ndConfig != "" {
 		return personalNetdisco(ctx, version, *ndConfig, logger)
 	}
+	if provider {
+		return serveProvider(ctx, *manifest, *catalog, version, logger)
+	}
 	ops, closeSession := suite.Session()
 	defer closeSession()
 	build := server.New
@@ -69,6 +75,32 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	srv, err := build(version, ops, *allow)
 	if err != nil {
 		return errors.New("net-mcp: 无法初始化操作目录，请检查 --allow 授权和操作声明")
+	}
+	return servePersonal(ctx, srv, logger, ops)
+}
+
+func serveProvider(ctx context.Context, manifest, name, version string, logger *slog.Logger) error {
+	cfg, err := observe.Load(manifest)
+	if err != nil {
+		return err
+	}
+	runtime, err := observe.Personal(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer runtime.Close()
+	var ops []operator.Operation
+	for _, op := range runtime.Operations(name) {
+		if p, _ := op.ManagedAccess(); p == "read" || p == "online_read" {
+			ops = append(ops, op)
+		}
+	}
+	if len(ops) == 0 {
+		return errors.New("net-mcp: provider is not configured")
+	}
+	srv, err := server.New(version, ops, "collect")
+	if err != nil {
+		return fmt.Errorf("net-mcp: provider catalog: %w", err)
 	}
 	return servePersonal(ctx, srv, logger, ops)
 }
@@ -86,33 +118,4 @@ func servePersonal(ctx context.Context, srv *mcp.Server, logger *slog.Logger, op
 	return nil
 }
 
-// The stdio client may select another environment on individual calls. A
-// personal session must therefore have a data root separate from the daemon.
-func checkStdioEnvironment() error {
-	if os.Getenv("GATEWORK_DEPLOY_ENV_FILE") != "" {
-		return errors.New("net-mcp: use a development account without deployment credentials for stdio")
-	}
-	home, _ := os.UserHomeDir()
-	layout := bootstrap.Env{App: "net-mcp", Home: home, Environ: bootstrap.Environ(os.Environ())}
-	if layout.DataRoot() == "" {
-		return nil
-	}
-	entries, err := os.ReadDir(filepath.Join(layout.DataRoot(), "environments"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return errors.New("net-mcp: cannot check stdio data root")
-	}
-	for _, entry := range entries {
-		dir := layout.ToolDir(entry.Name())
-		if dir == "" || !entry.IsDir() && entry.Type()&fs.ModeSymlink == 0 {
-			continue
-		}
-		_, err := os.Lstat(filepath.Join(dir, "security.sqlite"))
-		if !errors.Is(err, fs.ErrNotExist) {
-			return errors.New("net-mcp: stdio requires a separate development GATEWORK_DATA_HOME")
-		}
-	}
-	return nil
-}
+func checkStdioEnvironment() error { return observe.CheckPersonalEnvironment() }

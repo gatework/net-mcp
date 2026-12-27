@@ -161,7 +161,10 @@ func managedIsolationClient(t *testing.T, ops []operator.Operation, logger *slog
 		t.Fatal(err)
 	}
 	id := Identity{Policy: policy, Token: token, RequestID: "test"}
-	srv := m.View(id)
+	srv, err := m.View(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Stateless: true, PropagateRequestCancellation: true,
 	})

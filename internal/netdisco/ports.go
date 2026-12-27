@@ -78,6 +78,8 @@ func (s *Service) port(ctx context.Context, a scope, args object) (object, error
 }
 
 type activeNode struct {
+	Active   *bool   `json:"active"`
+	Uplink   *bool   `json:"uplink"`
 	MAC      string  `json:"mac"`
 	VLAN     string  `json:"vlan"`
 	TimeLast *string `json:"time_last"`
@@ -98,7 +100,7 @@ func (s *Service) nodes(ctx context.Context, a scope, args object) (object, erro
 		if !atPort(ref, row.Switch, row.Port) || inactive(row.Node) {
 			return nil, operator.ErrResult
 		}
-		p.add(activeNode{MAC: row.MAC, VLAN: row.VLAN, TimeLast: row.TimeLast, Age: row.TimeLastAge})
+		p.add(activeNode{Active: row.Active, Uplink: row.PortIsUplink, MAC: row.MAC, VLAN: row.VLAN, TimeLast: row.TimeLast, Age: row.TimeLastAge})
 	}
 	return portObservation(p, ref.Device().String(), ref.Name()), nil
 }

@@ -159,6 +159,10 @@ func (m *Managed) admit(ctx context.Context, op operator.Operation, args map[str
 	}
 	var keys []string
 	switch {
+	case m.module == "assurance":
+		keys = []string{"service:netdisco", "service:zabbix"}
+	case m.module == "zabbix":
+		keys = []string{"service:zabbix"}
 	case m.module == "netdisco":
 		// A read uses the Netdisco API, not a connection to the entire device fleet.
 		keys = []string{"service:netdisco"}

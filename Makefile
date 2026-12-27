@@ -2,7 +2,7 @@ include standard.mk
 
 .PHONY: build build-local check-local
 build:
-	$(GO) build -trimpath -o bin/net-mcp ./cmd/net-mcp
+	$(GO) build -trimpath -o bin/ ./cmd/net-mcp ./cmd/netdisco ./cmd/zabbix
 
 # Integration build for co-developed Gatework modules before publication.
 build-local:
@@ -32,3 +32,7 @@ verify-routing-codex:
 .PHONY: verify-netdisco
 verify-netdisco:
 	./scripts/verify-netdisco
+
+.PHONY: release-archives
+release-archives:
+	python3 scripts/release-archives.py --go "$(GO)" "$(VERSION)"

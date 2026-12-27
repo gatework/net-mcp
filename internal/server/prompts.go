@@ -16,6 +16,10 @@ var guides = []struct {
 	anchor, routing string
 	workflows       []workflowPrompt
 }{
+	{"assurance.port.observe", "需要核对 Netdisco 和 Zabbix 时使用 assurance_port_observe，分别说明两端来源、采样时间与缺口。仅有终端 IP 或 MAC 时先用 assurance_endpoint_locate。", []workflowPrompt{
+		{"assurance_port_review", "核对端口和监控状态", "target", "清单设备 ID 和端口名", "用 assurance_port_observe 查询显式绑定的端口。分别报告发现时间、采样时间、未解决问题和覆盖缺口。观测冲突或过期时要求人工复核，缺样不能视为零流量。"},
+	}},
+	{"zabbix.host.get", "用 zabbix_host_get 核对监控状态，用 zabbix_problem_list 查看未解决问题。用 zabbix_traffic 查看窗口流量和采样覆盖。", nil},
 	{"firemon.search.plan", firemonRouting, firemonWorkflows},
 	{"fabric.status", fabricRouting, fabricWorkflows},
 	{"wireless.status", wirelessRouting, wirelessWorkflows},

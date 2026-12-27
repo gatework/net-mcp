@@ -12,6 +12,7 @@ import (
 	"github.com/gatework/net-mcp/internal/netdisco"
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/server"
+	"github.com/gatework/netops/operator"
 )
 
 const netdiscoEndpoint = "/mcp/netdisco"
@@ -21,12 +22,22 @@ func (o serveOptions) netdiscoCatalog(version, inventory string, ceiling map[str
 	if err != nil {
 		return nil, fmt.Errorf("net-mcp: Netdisco config: %w", err)
 	}
-	service, err := netdisco.NewManaged(data, store.Environment(), inventory, ceiling["discover"])
-	if err != nil {
-		return nil, fmt.Errorf("net-mcp: %w", err)
-	}
-	ops := service.Operations()
 	digest := sha256.Sum256(data)
+	var service *netdisco.Service
+	var ops []operator.Operation
+	if o.runtime != nil {
+		if digest != o.runtime.NetdiscoDigest {
+			return nil, security.ErrDenied
+		}
+		service = o.runtime.Netdisco
+		ops = o.runtime.Operations("netdisco")
+	} else {
+		service, err = netdisco.NewManaged(data, store.Environment(), inventory, ceiling["discover"])
+		if err != nil {
+			return nil, fmt.Errorf("net-mcp: %w", err)
+		}
+		ops = service.Operations()
+	}
 	check := func() error {
 		current, err := security.ReadPrivateConfig(o.netdiscoConfig)
 		if err != nil || sha256.Sum256(current) != digest {
@@ -63,6 +74,7 @@ func personalNetdisco(ctx context.Context, version, path string, logger *slog.Lo
 	if err != nil {
 		return errors.New("net-mcp: invalid Netdisco configuration")
 	}
+	defer service.Close()
 	// Only scoped, ordinary Netdisco observation handlers are linked here. Never
 	// elevate the full suite's collection grants to enable a personal read.
 	ops := service.Operations()
