@@ -3,14 +3,17 @@ package security
 import (
 	"slices"
 	"time"
+
+	"github.com/gatework/netops/v2/operator"
 )
 
 // CatalogAccess describes all privileges affecting tool and argument discovery.
 // A shared projection contains only descriptors. Calls always evaluate actual
 // device selectors, even when callers have the same discovery privileges.
 type CatalogAccess struct {
-	some [len(modules)]uint32
-	all  [len(modules)]uint32
+	fields uint8
+	some   [len(modules)]uint32
+	all    [len(modules)]uint32
 }
 
 const _ uint32 = 1 << (len(permissions) - 1)
@@ -29,7 +32,18 @@ func (a *CatalogAccess) Allows(module, permission string, unbounded bool) bool {
 	return mask&(uint32(1)<<j) != 0
 }
 
+// Field reports whether this principal may receive a plaintext Fabric field.
+func (a *CatalogAccess) Field(name string) bool {
+	i := slices.Index(operator.IdentityFields(), name)
+	return i >= 0 && a.Allows("fabric", "read", false) && a.fields&(1<<i) != 0
+}
+
 func (a *CatalogAccess) add(g grant) {
+	for i, name := range operator.IdentityFields() {
+		if slices.Contains(g.Fields, name) {
+			a.fields |= 1 << i
+		}
+	}
 	for i, m := range modules {
 		for j, p := range permissions {
 			if g.permits(m, p) {
@@ -49,6 +63,12 @@ func (p *Policy) CatalogAccess(t Token) CatalogAccess {
 		return CatalogAccess{}
 	}
 	a := p.access[t.Actor]
+	// Explicit fields are opt-in even on a credential with unrestricted operations.
+	for i, field := range operator.IdentityFields() {
+		if !slices.Contains(t.Limits.Fields, field) {
+			a.fields &^= 1 << i
+		}
+	}
 	var mask uint32
 	if len(t.Limits.Permissions) == 0 {
 		for i, permission := range permissions {

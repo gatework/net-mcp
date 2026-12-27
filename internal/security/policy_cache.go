@@ -103,7 +103,7 @@ func readChecked(path string, trusted func(os.FileInfo) bool) ([]byte, error) {
 func compilePolicy(body []byte) (*Policy, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(body))
 	dec.KnownFields(true)
-	p := &Policy{access: make(map[string]CatalogAccess)}
+	p := &Policy{digest: fmt.Sprintf("%x", sha256.Sum256(body)), access: make(map[string]CatalogAccess)}
 	if err := dec.Decode(&p.rules); err != nil {
 		return nil, fmt.Errorf("security: decode policy: %w", err)
 	}

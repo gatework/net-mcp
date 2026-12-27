@@ -4,7 +4,7 @@
 
 在会话建立后使用 `resources/list`、`resources/read`。例如读取 `gatework://capabilities/wireless`。响应的 `gatework.capabilities.v1` 文档为每项操作列出原生 ID、实际工具名、作用、可用参数名、必填项和可选的模型表。资源只描述本次投影可用的操作。实际调用仍经权限、参数、资源限制和审计检查。资源没有设备数据和动态状态。
 
-紧凑入口的每项 `tool` 表示实际调用入口。如果是 `netops_operation_read` 或 `netops_operation_run`，使用 `operation`、`arguments` 两个字段。其他工具直接接收业务参数。按完整 ID 调用 `netops_operation_search` 可以查阅输入和输出 schema。完整目录的工具名把点替换为下划线。个人完整 stdio 的工具清单仍可显示 `gatework.dev/allowed=false`，资源只包含当前允许的操作。
+紧凑入口的每项 `tool` 表示实际调用入口。如果是 `netops_operation_read` 或 `netops_operation_run`，使用 `operation`、`arguments` 两个字段。其他工具直接接收业务参数。按完整 ID 调用 `netops_operation_search` 可以查阅输入和输出 schema。完整目录的工具名把点替换为下划线。个人 stdio 默认使用紧凑目录。完整目录需指定 `--catalog full`，两种模式只展示当前允许的操作。
 
 ## 操作顺序
 
@@ -27,7 +27,7 @@
 | wireless | clients、aps、radios、dot1x_sessions、mac_sessions、bss、ip_conflicts、blocked_macs、configuration、coverage | 当前支持 H3C 控制器全表，终端关联与认证分开取证 |
 | baseline | nac、interfaces、bindings、services、coverage、compliance | 只读原备份与同批次已保存的评估。未评估时保留缺口 |
 
-托管服务要求四域各自的完整环境权限。查询使用 `read`，基线模型另要求 `sensitive_read`，刷新使用 `collect`。带站点或设备限制的身份不开放完整环境视图。模型无命令正文、配置原文和凭据。IP、MAC 等标识符仍需按运维数据处理。
+四域的完整证据视图要求各自的环境权限。限站点的 Fabric 身份可以使用 `fabric.collections`，列表仅统计历史批次中已授权的成员。固定批次匿名查询、补采预览及各字段授权见 [Fabric 操作指南](fabric-coverage.md)。查询使用 `read`，基线模型另要求 `sensitive_read`，刷新使用 `collect`。带站点或设备限制的身份不开放完整环境视图。模型无命令正文、配置原文和凭据。IP、MAC 等标识符仍需按运维数据处理。
 
 ## 按原始回执重新解析
 
@@ -78,7 +78,7 @@ HTTP 与 stdio 的 `tools/call` 共享服务连接池，最多 16 个连接，�
 
 ## 授权、检索和故障处置
 
-个人完整 stdio 目录可展示禁用工具，检查 `_meta["gatework.dev/allowed"]`。紧凑目录、托管入口、资源及后续建议只提供当前可执行项。建议中的工具标识、参数、环境和命令行重新核对，调用时再次授权。建议和目录信息均不能代替授权。托管请求先验身份和参数，再占用设备额度。拒绝请求也要审计。
+个人 stdio、托管入口、资源及后续建议均按当前有效授权裁剪。建议中的工具标识、参数、环境和命令行重新核对，调用时再次授权。建议和目录信息均不能代替授权。托管请求先验身份和参数，再占用设备额度。拒绝请求也要审计。
 
 需要完全离线时，检索中明确说明“离线查询”或“固定批次”，按返回的 `effect` 核对只读操作并传批次。自然语言检索只帮忙选择，不会自动访问设备。存在相近的跨域匹配时可能返回 `clarification`。明确操作 ID 可直接查看输入输出契约。四个 `.refresh` 操作始终要求 `select`，不识别 CLI 的 `--all`。
 

@@ -5,12 +5,12 @@ go 1.27.0
 require (
 	github.com/gatework/bam-cli v0.9.0
 	github.com/gatework/baseline v0.22.0
-	github.com/gatework/fabric v0.30.0
+	github.com/gatework/fabric v0.31.0
 	github.com/gatework/firemon v0.32.0
 	github.com/gatework/go-netdisco v0.5.0
 	github.com/gatework/go-zabbix v0.11.0
-	github.com/gatework/netops-cli v0.15.0
-	github.com/gatework/netops/v2 v2.5.0
+	github.com/gatework/netops-cli v0.16.0
+	github.com/gatework/netops/v2 v2.6.0
 	github.com/gatework/swtele v0.25.0
 	github.com/gatework/wireless v0.25.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0

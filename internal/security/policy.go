@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // Limits narrows a credential to named modules, operations' permissions and devices.
@@ -18,20 +19,26 @@ type Limits struct {
 	Modules     []string `json:"modules,omitempty" yaml:"modules,omitempty"`
 	Permissions []string `json:"permissions,omitempty" yaml:"permissions,omitempty"`
 	Scope       []string `json:"scope,omitempty" yaml:"scope,omitempty"`
+	Fields      []string `json:"fields,omitempty" yaml:"fields,omitempty"`
 }
 
 type grant struct {
-	Limits            `yaml:",inline"`
-	Role              string   `yaml:"role"`
+	Limits `yaml:",inline"`
+	Role   string `yaml:"role"`
+
 	CollectDimensions []string `yaml:"collect_dimensions"`
 	selector          device.Selector
 }
 
 // Policy is an immutable, validated generation of deployment authorization rules.
 type Policy struct {
+	digest string
 	rules  policyRules
 	access map[string]CatalogAccess
 }
+
+// Digest identifies the exact authorization rules in force for this call.
+func (p *Policy) Digest() string { return p.digest }
 
 // Environment identifies the environment declared by this generation.
 func (p *Policy) Environment() string { return p.rules.Environment }
@@ -65,6 +72,9 @@ func (l Limits) validate() error {
 		if !slices.Contains(permissions[:], p) {
 			return fmt.Errorf("security: unknown permission %q", p)
 		}
+	}
+	if slices.ContainsFunc(l.Fields, func(name string) bool { return !operator.IsIdentityField(name) }) {
+		return errors.New("security: unknown identity field")
 	}
 	_, err := device.ParseSelection(l.Scope, nil)
 	return err
@@ -179,6 +189,14 @@ func (gr grant) validate() error {
 	}
 	if err := gr.Limits.validate(); err != nil {
 		return err
+	}
+	if len(gr.Fields) > 0 {
+		// A field grant applies to every returned row. A device-scoped grant
+		// must never upgrade an independent, wider read grant.
+		if !slices.Equal(gr.Modules, []string{"fabric"}) || len(gr.Scope) != 0 || !gr.permits("fabric", "read") ||
+			slices.ContainsFunc(gr.Fields, func(s string) bool { return !operator.IsIdentityField(s) }) {
+			return errors.New("security: fields require an unscoped Fabric read grant and supported field names")
+		}
 	}
 	if gr.CollectDimensions != nil {
 		if len(gr.CollectDimensions) == 0 || !slices.Equal(gr.Permissions, []string{"collect"}) || slices.ContainsFunc(gr.CollectDimensions, func(dim string) bool { return !identifier.MatchString(dim) }) {

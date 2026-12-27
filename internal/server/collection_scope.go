@@ -180,7 +180,7 @@ func PersonalCollections(ops []operator.Operation, env bootstrap.Env) []operator
 			ctx, code := freezeTargets(ctx, args, &inventory, profile.Inventory, func([]device.Device, []string) bool { return true })
 			switch code {
 			case "":
-				return op.Invoke(ctx, args)
+				return op.Invoke(operator.WithParallelLimit(ctx, maxParallel), args)
 			case "invalid_arguments":
 				return nil, operator.ErrArguments
 			default:

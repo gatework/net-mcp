@@ -60,6 +60,21 @@ var actionTerms = map[string]string{
 }
 
 var taskTerms = map[string]string{
+	"fabric.object.resolve":       "固定批次 解析对象 作用域 歧义",
+	"fabric.fact.list":            "观测事实 属性 事实清单",
+	"fabric.relation.list":        "对象关系 归属 邻接 关联",
+	"fabric.evidence.explain":     "证据溯源 证据时间 核实来源",
+	"fabric.endpoint.attachments": "接入口 双归属 端点学习 终端接入",
+	"fabric.segment.inspect":      "网段检查 VNI 映射 网关 SVI",
+	"fabric.vpc.inspect":          "双归属 vPC 一致性 对端 聚合成员",
+	"fabric.evpn.route":           "EVPN 路由 下一跳",
+	"fabric.nve.peer":             "隧道对端 NVE VTEP",
+	"fabric.risk.evaluate":        "风险评估 规则判定 通过 未知",
+	"fabric.risk.list":            "风险清单 风险列表",
+	"fabric.risk.compare":         "风险对比 恢复 评估差异",
+	"fabric.diagnose":             "VXLAN 诊断 故障 证据缺口 最小补采",
+	"fabric.change.preview":       "预览变更 变更影响 网关增量",
+
 	"assurance.port.observe":    "联合诊断 端口状态 交换机 监控告警 一致性",
 	"assurance.endpoint.locate": "联合定位 终端接入 IP MAC 接在哪 端口告警",
 	"assurance.port.traffic":    "端口流量 带宽 收发 峰值",

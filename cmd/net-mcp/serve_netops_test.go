@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/netops-cli/suite"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestNetopsHTTPCatalog(t *testing.T) {
@@ -31,7 +32,7 @@ func TestNetopsHTTPCatalog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	endpoints, err := moduleEndpoints("test", "lab", filepath.Join(home, "artifacts"), "")
+	endpoints, err := moduleEndpoints("test", "lab", filepath.Join(home, "artifacts"), "sensitive_read,"+allFabricFields)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +93,12 @@ func TestNetopsHTTPCatalog(t *testing.T) {
 		{"netops_change_verify", map[string]any{"reference": reference}, "permission_denied"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.code == "permission_denied" {
+				if _, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tc.name, Arguments: tc.args}); err == nil {
+					t.Fatal("ungranted operation registered")
+				}
+				return
+			}
 			issues := callNetops(t.Context(), t, session, tc.name, tc.args, "error")["issues"].([]any)
 			if len(issues) != 1 || issues[0].(map[string]any)["code"] != tc.code {
 				t.Fatalf("wanted %s, got %v", tc.code, issues)
@@ -104,7 +111,11 @@ func checkNetopsCatalog(t *testing.T, session *mcp.ClientSession) {
 	t.Helper()
 	source := map[string]string{}
 	for _, op := range suite.Operations() {
-		if strings.HasPrefix(op.ID, "netops.") {
+		allowed, err := operator.Grants{}.Permits(op.Effect)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if allowed && strings.HasPrefix(op.ID, "netops.") {
 			source[strings.ReplaceAll(op.ID, ".", "_")] = op.Effect
 		}
 	}
@@ -131,11 +142,6 @@ func checkNetopsCatalog(t *testing.T, session *mcp.ClientSession) {
 	described := callNetops(t.Context(), t, session, "netops_describe", args, "ok")["result"].([]any)
 	if len(tools) != len(source) {
 		t.Fatalf("unexpected tool count %d want %d", len(tools), len(source))
-	}
-	for name, tool := range tools {
-		if tool.Meta["gatework.dev/allowed"] == false {
-			delete(tools, name)
-		}
 	}
 	if len(described) != len(tools) {
 		t.Fatalf("advertised %d tools, described %d, suite declares %d", len(tools), len(described), len(source))

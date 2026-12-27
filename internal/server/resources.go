@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -39,28 +37,18 @@ func (d directory) add(op operator.Operation, tool, permission string) {
 	d[module] = append(d[module], item)
 }
 
-func (d directory) register(server *mcp.Server) {
+func (d directory) register(server *mcp.Server, audit catalogAudit) {
 	for module, items := range d {
 		slices.SortFunc(items, func(a, b capability) int { return strings.Compare(a.Operation, b.Operation) })
-		uri := "gatework://capabilities/" + module
-		resource := &mcp.Resource{URI: uri, Name: module + " capabilities", MIMEType: "application/json", Description: "当前授权范围内的操作、调用入口、参数与模型表。"}
-		// Validated operation schemas are JSON values. Encode once per projection,
-		// retaining no request, device identity, path or credential.
-		raw, err := json.Marshal(struct {
+		registerJSON(server, "gatework://capabilities/"+module, module+" capabilities", "当前授权范围内的操作、调用入口、参数与模型表。", struct {
 			Schema     string       `json:"schema"`
 			Module     string       `json:"module"`
 			Operations []capability `json:"operations"`
 		}{"gatework.capabilities.v1", module, items})
-		if err != nil {
-			panic("invalid projected catalog")
+		if module == "fabric" {
+			registerFabricGuides(server, items)
+			registerFabricReceipts(server, items, audit)
 		}
-		text := string(raw)
-		server.AddResource(resource, func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: resource.MIMEType, Text: text}}}, nil
-		})
 	}
 }
 
@@ -88,7 +76,7 @@ func annotations(op operator.Operation) *mcp.ToolAnnotations {
 		a.OpenWorldHint = new(false)
 		a.IdempotentHint = true
 	}
-	if op.Effect == "operator_cli" {
+	if op.Effect == "operator_cli" || fabricQuery(op.ID) {
 		a.OpenWorldHint = new(false)
 	}
 	return a

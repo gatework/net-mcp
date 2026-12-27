@@ -24,7 +24,7 @@ import (
 // Exercise the actual subprocess. Read discovery and a model without an
 // inventory, credentials or network, then publish a second generation.
 func TestStdioPinnedModel(t *testing.T) {
-	ctx, session, home := dialFixture(t, "")
+	ctx, session, home := dialFixture(t, allFabricFields)
 	seen := map[string]bool{}
 	for r, err := range session.Resources(ctx, nil) {
 		if err != nil {
@@ -48,7 +48,7 @@ func TestStdioPinnedModel(t *testing.T) {
 			t.Fatal(err)
 		}
 		doc, ok := result.StructuredContent.(map[string]any)
-		if !ok || doc["status"] != status || result.IsError != (status == "denied") {
+		if !ok || doc["status"] != status || result.IsError {
 			t.Fatalf("%s: %v", name, doc)
 		}
 		b, err := json.Marshal(doc)
@@ -57,12 +57,18 @@ func TestStdioPinnedModel(t *testing.T) {
 		}
 		return doc
 	}
+	names := sessionNames(t, session)
 	for _, domain := range []string{"fabric", "swtele", "wireless", "baseline"} {
 		if !seen[domain] {
 			t.Errorf("missing model directory %s", domain)
 		}
 		call(domain+"_collections", map[string]any{"environment": "lab"}, "partial")
-		call(domain+"_refresh", map[string]any{"select": []string{"id=leaf"}}, "denied")
+		if slices.Contains(names, domain+"_refresh") {
+			t.Errorf("ungranted refresh published for %s", domain)
+		}
+		if _, err := session.CallTool(ctx, &mcp.CallToolParams{Name: domain + "_refresh", Arguments: map[string]any{"select": []string{"id=leaf"}}}); err == nil {
+			t.Errorf("ungranted refresh registered for %s", domain)
+		}
 	}
 	d := device.Device{ID: "leaf", Mgmt: netip.MustParseAddr("192.0.2.17"), Platform: "cisco_nxos", Name: "PRIVATE"}
 	at := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -142,6 +148,9 @@ func TestReviewedReplayAccess(t *testing.T) {
 			}
 			permission, scope := op.ManagedAccess()
 			resource := "environment"
+			if op.ID == "fabric.collections" {
+				resource = "device_filter"
+			}
 			if want == "collect" {
 				resource = "observation"
 			}

@@ -357,7 +357,7 @@ def action_sweep(directory, cli, binary):
     with mcp_service(binary, directory, env, "") as (reader, _):
         for name, args in [("refresh", {"select": ["id=absent"]}), ("topology_export", {"batch": batch})]:
             reader.denied("swtele_" + name, args)
-    with mcp_service(binary, directory, env, "collect,plan") as (client, _):
+    with mcp_service(binary, directory, env, "collect,plan,save,sensitive_read") as (client, _):
         formats = [("topology", "mermaid"), ("topology", "dot"), ("discover", "yaml"),
                    ("report", "text"), ("report", "markdown"), ("report", "json")]
         for name, fmt in formats:
@@ -422,7 +422,7 @@ def main():
         with ThreadPoolExecutor(max_workers=2) as pool:
             ssh = pool.submit(online, lab / "ssh", cli, binary, fixture)
             sweep = pool.submit(action_sweep, lab / "actions", cli, binary)
-            with mcp_service(binary, directory, env, "collect") as (client, token):
+            with mcp_service(binary, directory, env, "collect,plan,save,sensitive_read") as (client, token):
                 compare_offline(client, cli, env, records)
                 if not args.skip_codex:
                     codex_checks(client, token, directory, records)

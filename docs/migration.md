@@ -1,5 +1,12 @@
 # 服务和客户端迁移
 
+## 从 v0.15.0 升级到 v0.16.0
+
+1. **刷新工具目录。** 个人 stdio 默认使用 `compact`。需要现有完整工具名时，客户端启动参数设为 `["--catalog", "full"]`。紧凑目录使用 `netops_operation_search` 返回的 `tool` 与参数结构。完整目录、搜索、提示词和资源均隐藏未授权项。
+2. **核对字段。** 旧令牌缺省无明文字段。HTTP 需要同时在服务 `--allow`、Fabric 角色 `fields` 与新令牌 `--field` 中列出所需字段。可选 `ip`、`mac`、`hostname`、`interface_description`。服务上限用逗号分隔，签发令牌时可重复 `--field`。个人 stdio 使用 `--allow`。旧报告可能需要四项字段与独立 `sensitive_read` 权限。请优先使用固定证据查询。
+3. **分开预览与执行。** `fabric.change.preview` 需要 `plan`。保存需要 `plan` 和 `save`，独立复验需要 `verify`。读取者可用 `fabric.collect.preview` 查看匿名引用、数量和维度。旧客户端不再从 `targets` 读取设备对象。交互补采需另授 `collect` 和非空选择条件，最多 64 个目标，默认服务并发上限为 8，配置更小时服从配置。
+4. **短期回读。** `resources/templates/list` 列出当前授权的结果类型，使用工具响应 `_meta["gatework.dev/resource"]` 原样读取。引用在当前目录内最多有效 5 分钟，最多保留 32 条，超过 64 KiB 的工具结果不生成引用。HTTP 更换令牌、身份、策略或服务端点后请重新查询。长期追溯请保留批次、评估和执行回执 ID。详见 [Fabric 操作指南](fabric-coverage.md)。
+
 ## 从 v0.12.0 升级到 v0.13.0，切换到目录布局 v3
 
 本版使用 NetOps v2.4.0 和 NetOps CLI v0.13.0。六个业务模块的发布版本见 [go.mod](../go.mod)。
@@ -19,7 +26,7 @@ SWTele 先用读取权限查询固定批次。新鲜度不足时，需显式授�
 
 SWTele、Baseline、Fabric、Wireless 和通用 NetOps 的设备下发仅由运维人员在 CLI 完成。删除旧客户端中串联 prepare、approve 和 execute 的自动流程。四个业务模块保留缓存导入预览，正式导入移到本机。MCP 允许授权采集写入受管证据库，导出和拟案仍须具备对应权限。服务其他提供者的写权限不能扩大到这五个命名空间。
 
-完整 stdio 目录会标识未授权项。精简搜索和 describe 只返回可用范围。按工具声明检查 operation、result_version 和权限，勿将旧目录快照作为授权依据。切换时重建目录和索引，旧环境封存，重新采集和审批。管理主机保留 SSH 及变更权限。
+早期版本的完整 stdio 目录曾标识未授权项。当前版本只返回可用范围。按工具声明检查 operation、result_version 和权限，勿将旧目录快照作为授权依据。切换时重建目录和索引，旧环境封存，重新采集和审批。管理主机保留 SSH 及变更权限。
 
 ## 查询命令与 MCP 结果
 

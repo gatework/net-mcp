@@ -96,5 +96,8 @@ func (u *Unified) audit(ctx context.Context, name, decision, code string) error 
 	if !known {
 		r = auditRoute{u.catalog, "unknown"}
 	}
+	if code == "resource_read" {
+		return r.module.auditResource(ctx, r.id, decision, code)
+	}
 	return r.module.record(ctx, who, r.id, decision, code, 0)
 }

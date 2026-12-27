@@ -20,7 +20,7 @@ import (
 	"github.com/gatework/net-mcp/internal/security"
 )
 
-const controlUsage = `net-mcp token issue --actor USER [--module MODULE] [--permission PERMISSION] [--scope SELECTOR] [--ttl 720h]
+const controlUsage = `net-mcp token issue --actor USER [--module MODULE] [--permission PERMISSION] [--field FIELD] [--scope SELECTOR] [--ttl 720h]
 net-mcp token list
 net-mcp token rotate --id TOKEN_ID [--ttl 720h]
 net-mcp token revoke --id TOKEN_ID
@@ -125,6 +125,7 @@ func parseControl(args []string, jsonMode bool) (controlRequest, string, error) 
 		f.StringVar(&r.Actor, "actor", "", "token owner")
 		f.Func("module", "permitted module (repeatable)", appendControlValue(&r.Limits.Modules))
 		f.Func("permission", "permitted operation class (repeatable)", appendControlValue(&r.Limits.Permissions))
+		f.Func("field", "plaintext Fabric field (repeatable)", appendControlValue(&r.Limits.Fields))
 		f.Func("scope", "device selector clause (repeatable)", appendControlValue(&r.Limits.Scope))
 		f.DurationVar(&r.TTL, "ttl", 30*24*time.Hour, "token lifetime")
 	case "token.rotate":

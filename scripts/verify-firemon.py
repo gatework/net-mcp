@@ -139,6 +139,8 @@ def cli_reference(binary, directory):
 @contextlib.contextmanager
 def server(binary, directory, env, grants="collect,plan", module="firemon", *, ai=False, bulk=False):
     if os.environ.get("GATEWORK_VERIFY_TRANSPORT") == "stdio":
+        if module in {"fabric", "netops"}:
+            grants = ",".join(filter(None, [grants, "ip,mac,hostname,interface_description", "sensitive_read" if grants else ""]))
         with stdio_client.service(binary, directory, env, grants) as connection:
             yield connection
         return
@@ -151,12 +153,16 @@ def server(binary, directory, env, grants="collect,plan", module="firemon", *, a
     elif grants and module in {"firemon", "fabric", "wireless", "swtele", "baseline"}:
         # These fixtures import from the same environment-wide artifact directory.
         roles.append({"role": "admin", "modules": domains, "permissions": ["sensitive_read"]})
+    if module in {"fabric", "netops"}:
+        roles.append({"role": "viewer", "modules": ["fabric"], "fields": ["ip", "mac", "hostname", "interface_description"]})
     if bulk:
         roles.append({"role": "admin", "modules": [module], "permissions": ["collect_bulk"]})
     policy.write_text(json.dumps({"environment": env.get("GATEWORK_ENVIRONMENT") or "default",
         "maintainers": [str(os.geteuid())],
         "actors": {"fixture": roles}}))
     ceiling = "collect,plan,verify,operator_cli,save,sensitive_read,watch" if grants else ""
+    if module in {"fabric", "netops"}:
+        ceiling = ",".join(filter(None, [ceiling, "ip,mac,hostname,interface_description"]))
     if ai:
         ceiling = "plan"
     if bulk:
@@ -173,6 +179,9 @@ def server(binary, directory, env, grants="collect,plan", module="firemon", *, a
             drain = threading.Thread(target=lambda: sum(1 for _ in process.stderr), daemon=True)
             drain.start()
             extra = ["--permission", "read", "--permission", "collect", "--permission", "collect_bulk"] if bulk else []
+            if module in {"fabric", "netops"}:
+                for field in ("ip", "mac", "hostname", "interface_description"):
+                    extra.extend(["--field", field])
             result = subprocess.run([binary, "token", "issue", "--socket", socket, "--actor", "fixture", *extra],
                                     cwd=directory, env=env, text=True, capture_output=True, check=True)
             yield match[0], json.loads(result.stdout)["secret"]
@@ -236,12 +245,17 @@ class MCP:
         return set(self.tool_schemas())
 
     def denied(self, name, args):
+        require(name not in self.tools(), "forbidden tool advertised: " + name)
         if self.stdio:
-            reply = self.send("tools/call", {"name": name, "arguments": args})
+            # Avoid the normal client's lookup in tools/list. Check dispatch separately.
+            try:
+                reply = self.stdio.session.rpc("tools/call", {"name": name, "arguments": args})
+            except RuntimeError as error:
+                require("unknown tool" in str(error), "unexpected stdio error: " + str(error))
+                return
             require(reply.get("isError") and reply["structuredContent"]["issues"][0]["code"] == "permission_denied",
                     "expected stdio permission denial: " + name)
             return
-        require(name not in self.tools(), "forbidden HTTP tool advertised: " + name)
         try:
             reply = self.send("tools/call", {"name": name, "arguments": args})
         except RuntimeError as error:
@@ -497,7 +511,7 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
         (conf / "devices.yml").write_text(f"devices:\n  - {{id: LAB, name: LAB, mgmt: {host}, platform: hillstone}}\n")
         env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture", FIREMON_SSH_USER="fixture",
                    FIREMON_PASSWORD="fixture")
-        with server(net_mcp, directory, env, grants="collect,plan,verify") as (url, token):
+        with server(net_mcp, directory, env, grants="collect,plan,save,verify,sensitive_read") as (url, token):
             client = MCP(url, token)
             result = client.call("firemon_collect", {"select": ["id=LAB"]})
             require(result["result"]["host"] == host and result["evidence"][0]["source"] == "collected",
@@ -637,7 +651,7 @@ def main():
         check_ai(net_mcp, directory, env, snapshot)
         if opts.stoneos:
             check_live(net_mcp, current, opts.stoneos.resolve(strict=True), work / "ssh")
-        with server(net_mcp, directory, env) as (url, token):
+        with server(net_mcp, directory, env, grants="collect,plan,save,verify,sensitive_read") as (url, token):
             client = MCP(url, token)
             for binary in dict.fromkeys((primary, current)):
                 print(f"Checking HTTP against {binary}", flush=True)

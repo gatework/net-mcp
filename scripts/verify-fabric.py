@@ -143,15 +143,18 @@ def native(binary, directory, *args, codes=(0,)):
 
 
 @contextlib.contextmanager
-def fabric_server(net_mcp, directory, env, grants="collect,plan,verify"):
+def fabric_server(net_mcp, directory, env, grants="collect,plan,save,verify"):
     with server(net_mcp, directory, env, grants, module="fabric") as (url, token):
         yield url.removesuffix("firemon") + "fabric", token
 
 def action_catalog(binary):
     def walk(path):
         text = lab_layout.cli_help(binary, *path).partition("操作选项：")[0]
-        names = re.findall(r"^  ([a-z][a-z0-9-]*) {2,}\S", text, re.M)
+        names = re.findall(r"^  ([a-z][a-z0-9.-]*) {2,}\S", text, re.M)
         if not names:
+            if path[:1] == ["evidence"]:
+                action = "evidence.explain" if path[1] == "explain" else path[1]
+                return {"fabric_" + action.replace(".", "_")}
             return {"fabric_" + "_".join(path)}
         return set().union(*(walk([*path, n]) for n in names if n not in ("completion", "help")))
     actions = walk([])
@@ -165,13 +168,17 @@ def route_checks(client, binary):
     require(all(name.startswith("fabric_") for name in catalog), "non-Fabric tool in Fabric catalog")
     expected = action_catalog(binary)
     # Local import and intent migration stay in the native CLI.
-    for local in ("fabric_cache_import", "fabric_intent_migrate"):
+    for local in ("fabric_cache_import", "fabric_intent_migrate", "fabric_intent_repair", "fabric_risk_scan", "fabric_risk_schedule"):
         expected.remove(local)
         require(local not in catalog, f"MCP advertised a CLI-only action: {local}")
     extra = {"fabric_" + op + "_save" for op in ("assign", "network_add", "network_remove",
              "port_release", "switch_add", "switch_remove", "tenant_add")}
     extra.update(("fabric_collect_preview", "fabric_cache_import_preview", "fabric_template_list", "fabric_settings_import_preview"))
     extra.update("fabric_" + name for name in replay_checks.ACTIONS)
+    extra.update("fabric_" + name for name in (
+        "object_resolve", "fact_list", "relation_list", "evidence_explain", "endpoint_attachments",
+        "segment_inspect", "vpc_inspect", "evpn_route", "nve_peer", "risk_evaluate", "risk_list",
+        "risk_compare", "diagnose", "change_preview"))
     require(expected | extra == catalog, f"CLI/MCP catalogs differ: {sorted((expected | extra) ^ catalog)}")
     for name in ("fabric_assign", "fabric_assign_save"):
         fields = schemas[name]["properties"]
@@ -186,13 +193,17 @@ def route_checks(client, binary):
             "missing assignment input did not produce an argument error")
     prompts = {p["name"] for p in client.send("prompts/list", {})["prompts"]}
     required = {"fabric_" + suffix for suffix in ("inspect", "endpoint", "maintenance", "allocation", "change_review")}
+    required.update("fabric_" + suffix for suffix in (
+        "connectivity", "evpn_health", "vpc_health", "segment_drift", "maintenance_review", "recovery"))
+    required.update("fabric_frozen_" + suffix for suffix in (
+        "evidence", "endpoint", "segment", "vpc", "overlay", "risk", "diagnosis", "preview"))
     require(required <= prompts, f"missing prompts {sorted(required - prompts)}")
     for name in sorted(required):
         require(client.send("prompts/get", {"name": name})["messages"], f"empty prompt {name}")
     allocation = str(client.send("prompts/get", {"name": "fabric_allocation"})["messages"])
     require("fabric_port_assign" not in allocation and "fabric_assign_save" in allocation and
             "extend-networks" in allocation, "stale assignment guidance")
-    print(f"MCP: {len(catalog)} Fabric tools, {len(expected)} native CLI actions/modes, five prompts", flush=True)
+    print(f"MCP: {len(catalog)} Fabric tools, {len(expected)} native CLI actions/modes, {len(required)} prompts", flush=True)
 
 
 def json_result(client, name, args):
@@ -361,6 +372,43 @@ def resource_parity(net_mcp, binary, directory, source, netops=None):
     print("MCP = native CLI: six resource mutations and two assignments, previews, eight saved revisions and backups", flush=True)
 
 
+def frozen_evidence(client, binary, directory, commands):
+    """Archive two real loopback batches, then exercise only their offline projections."""
+    before = commands()
+    latest, previous = client.call("fabric_collections", {"limit": 2})["result"]["collections"]
+    def scan(batch):
+        return native(binary, directory, "risk", "scan", "--collection-id", batch["collection_id"])["evaluation_id"]
+    older, newer = scan(previous), scan(latest)
+    batch = latest["collection_id"]
+    def query(action, **args):
+        page = client.call("fabric_" + action, {"collection_id": batch, **args})["result"]
+        require(page["collection_id"] == batch, f"{action}: query lost the batch")
+        return page
+
+    switch, = query("object_resolve", kind="switch")["objects"]
+    alias = switch["id"]
+    scope = query("collect_preview", subject_id=alias, dimension=["vpc"])
+    require(scope["targets"] == [alias] and scope["count"] == 1 and "configuration" in scope["dimensions"],
+            "batch preview lost its selection or dependencies")
+    facts = query("fact_list", subject_id=alias)
+    require(facts["facts"] and facts["evidence"], "facts lack evidence")
+    ref = facts["evidence"][0]["id"]
+    detail = query("evidence_explain", evidence_id=ref)
+    require(any(e["id"] == ref for e in detail["evidence"]), "evidence explanation lost the original reference")
+    for action in ("relation_list", "endpoint_attachments", "segment_inspect", "vpc_inspect", "evpn_route", "nve_peer"):
+        query(action)
+    for action in ("risk_list", "risk_evaluate", "diagnose"):
+        result = query(action, evaluation_id=newer)
+        require(result["evaluation_id"] == newer, f"{action}: wrong assessment")
+    compared = client.call("fabric_risk_compare", {"before": older, "after": newer})["result"]
+    require(compared.get("evaluation_id") == newer, "risk comparison lost newer assessment")
+    # The fixture has one switch. A second, unavailable device cannot yield a ready plan.
+    preview = query("change_preview", source_id=alias, target_id="missing-peer", change="vlan_vni_add", vni=10100)
+    require(preview["gaps"] and not preview.get("preview"), "missing switch proved a change ready")
+    require(commands() == before, "frozen analysis contacted the device")
+    print("Fabric: fixed collections, projections, risk comparison, blocked preview and evidence verified", flush=True)
+
+
 def live_ssh(net_mcp, binary, fixture, directory, source):
     env = setup(directory, source, live=True)
     artifacts = artifact_dir(directory)
@@ -399,7 +447,7 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
                 client = MCP(url, token)
                 args = {"select": ["id=" + LIVE_SWITCH]}
                 targets = client.call("fabric_collect_preview", args)["result"]["targets"]
-                require([r["mgmt"] for r in targets] == [host] and trace.tell() == 0, "preview contacted a device")
+                require(len(targets) == 1 and isinstance(targets[0], str) and host not in targets[0] and trace.tell() == 0, "preview contacted a device or exposed an address")
                 report = client.call("fabric_collect", args)["result"]
                 row, = report["devices"]
                 require(row["mgmt"] == host and row["succeeded"] == 14 and report["failed"] == 0, "collection incomplete")
@@ -411,6 +459,7 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
 
                 vni = replay_checks.verify_replay(client, "fabric", LIVE_SWITCH, "nve_vnis", commands, "show nve vni")
                 require(vni["vni"] == 10100 and vni["vlan"] == 100 and vni["up"], "unexpected VNI model")
+                frozen_evidence(client, binary, directory, commands)
                 collected = commands()
                 require(set(SOURCES) <= set(collected) and all(c.startswith(("show ", "terminal ")) or c == "exit"
                         for c in collected), "collection issued a write command")

@@ -12,7 +12,7 @@
 
 ## Firemon 的 AI 入口
 
-net-mcp v0.13.0 配套 firemon v0.32.0 和 netops-cli v0.13.0。升级步骤见[迁移说明](docs/migration.md)。
+net-mcp v0.16.0 配套 firemon v0.32.0 和 netops-cli v0.16.0。升级步骤见[迁移说明](docs/migration.md)。
 
 本地独立开发环境使用 `GATEWORK_ENVIRONMENT=lab net-mcp --catalog firemon-ai`。常驻身份只提供固定环境的离线查询和规划。MCP 默认严格核查。HTTP 的角色划分、工件目录范围、按需采集和配套版本见 [Firemon 接入与验收](docs/firemon-ai.md)。
 
@@ -39,7 +39,7 @@ net-mcp v0.13.0 配套 firemon v0.32.0 和 netops-cli v0.13.0。升级步骤见[
 
 1. 停止发起新变更。保留各工具原版本和私有库，以原回执核实在途操作。如果默认目录已有旧配置，先设置新的 `GATEWORK_HOME` 并[预览迁移](docs/migration.md)。不要复制旧授权库、待批变更或令牌。重建所有缓存，旧数据只用旧工具只读查看。
 2. 使用同一版本套件和固定环境创建新批次。刷新须显式提供 `select`，先用小范围清单核对采集结果。保留每个领域的批次 ID，按[证据回放流程](docs/atomic-evidence.md)确认来源和缺口。
-3. 重新列出可用工具、参数和权限。完整 stdio 中标为 `gatework.dev/allowed=false` 的工具无法执行。检查 BAM 参数变更和托管策略，复核服务账号的读取范围。
+3. 重新列出可用工具、参数和权限。个人 stdio 的完整目录和紧凑目录均隐藏未授权工具。检查 BAM 参数变更和托管策略，复核服务账号的读取范围。
 
 ## 生产 HTTP 服务
 
@@ -152,7 +152,7 @@ net-mcp audit export --change CHANGE_ID
 | “核查端点路径，说明哪段缺证据” | `fabric_locate`、`fabric_path`、`fabric_topology` |
 | “下线这台交换机会影响什么” | `fabric_switch_show`、`fabric_impact` |
 | “为服务器预览接线并登记确认的端口” | `fabric_port_free`、`fabric_assign`；按保存请求用 `fabric_assign_save` 传入预览返回的 `revision` |
-| “根据原回执规划恢复” | `fabric_change_rollback_plan`，需要同时启用 `verify,plan`；`fabric_change_show` 审阅，`fabric_change_apply` 交接 |
+| “根据原回执规划恢复” | `fabric_change_rollback_plan`，需要同时启用 `verify,plan,save`；`fabric_change_show` 审阅，`fabric_change_apply` 交接 |
 | “在 lab 最新无线快照定位 192.0.2.10，核对接入和授权 VLAN” | `wireless_snapshot_list`、`wireless_snapshot_show` 按成员观测时间选取快照，再以同一 ID 调用 `wireless_find`、`wireless_client` 和 `wireless_auth` |
 | “仅设计封禁这个终端，并说明如何恢复” | `wireless_change_plan`、`wireless_change_show` 给出处置步骤、依赖和逆向命令。人工执行后用 `wireless_change_verify` 按执行 ID 回读 |
 | “用最新交换台账定位终端，追踪到核心” | `swtele_ledger_list` 选取已发布批次，`swtele_locate` 定位接入口，`swtele_path_access` 逐段核对 |
@@ -163,11 +163,11 @@ net-mcp audit export --change CHANGE_ID
 | “上次发现的时区问题解决了吗” | 用 `baseline_report_export` 保留原生 JSON，向 `baseline_recheck` 传原报告和新快照，逐项查看复验状态 |
 | “这个 IP 有分配记录吗，证据是哪次采的” | `bam_ip` 查本地登记；需要取证时用获准的 `bam_ip_refresh`，再用相同参数离线复查 |
 
-服务按当前身份展示得到授权的查询和操作。需采集、设计或回读时在部署上限和用户策略中授权。工具结果保留快照、判定前提、问题和下一步操作。客户端可通过 `prompts/list` 和 `prompts/get` 使用证据准备、访问排障、变更、整单复核、审计和迁移六组 Firemon 中文模板。Fabric 端点提供快照巡检、终端与路径、维护影响、资源申请与接线、变更审阅与恢复五组中文模板。组合效果 `verify+plan` 需要两项授权，如 `--allow verify,plan`。
+服务按当前身份展示得到授权的查询和操作。需采集、设计或回读时在部署上限和用户策略中授权。工具结果保留快照、判定前提、问题和下一步操作。客户端可通过 `prompts/list` 和 `prompts/get` 使用证据准备、访问排障、变更、整单复核、审计和迁移六组 Firemon 中文模板。Fabric 端点支持[固定批次的八类查询和诊断](docs/fabric-coverage.md)。补采预览需要读取权限，内存变更预览需要 `plan`。HTTP 明文字段要同时加入部署 `--allow`、策略 `fields` 和令牌 `--field`。固定证据、维护和独立复验提示词按可用操作展示。可通过 `resources/templates/list` 查看结果回读入口。组合效果 `verify+plan` 需要两项授权，如 `--allow verify,plan`。
 
 保存 Fabric 资源或接线时，传入对应预览返回的 `result.revision`，服务会核对正式意图的 SHA-256。收到 `intent_changed` 时先核对当前意图和上次保存结果，由操作者决定如何处理，以免重复分配资源。
 
-Wireless 提供证据、终端与认证、AP 与漫游、巡检与采样、处置与复核五组中文提示词。HTTP 的 `wireless_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；需要多轮时指定正整数 `rounds`，自定义 `interval` 至少为 30 秒。取消请求会停止采样。
+Wireless 支持[按设备授权的 13 项固定证据查询](docs/wireless-coverage.md)。保留原有五组提示词，另有按固定批次排查终端、AP 和风险的三组提示词。个人 stdio 的 Fabric 字段许可不改变无线敏感字段的授权范围。HTTP 的 `wireless_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；需要多轮时指定正整数 `rounds`，自定义 `interval` 至少为 30 秒。取消请求会停止采样。
 
 SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、清单维护五组中文提示词。默认固定批次读取，只有显式授予 `collect` 并提供非空 `select` 才能调用 `swtele_refresh`。最多补采 50 台，多设备清单禁止全选。返回的 `collection_id` 用于查询成员和模型。常规整网采集、长期巡检及历史建账由运维人员使用 CLI 执行。管理员也可以只为 HTTP 单独启用带预览和摘要校验的 `collect_bulk` 任务。需要更新 Netdisco 来源时，`swtele_inventory_sync` 返回人工同步命令。
 
@@ -217,16 +217,16 @@ python3 scripts/verify-bam.py
 
 ## 发布包
 
-运行 `make release-archives VERSION=v0.13.0` 从本地同名 Git 标签构建两个平台的压缩包和 `SHA256SUMS`。产物写入 `bin/releases/v0.13.0/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
+运行 `make release-archives VERSION=v0.16.0` 从本地同名 Git 标签构建两个平台的压缩包和 `SHA256SUMS`。产物写入 `bin/releases/v0.16.0/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
 
 ## stdio 客户端
 
 从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，用同页的 `SHA256SUMS` 校验文件。自 v0.10.0 起，每个包包含 `net-mcp`、`netdisco` 和 `zabbix`，`SOURCE_COMMIT` 记录构建提交。也可按需运行以下命令安装。在支持 stdio 的 MCP 客户端中填写 `net-mcp` 的绝对路径。
 
 ```sh
-go install github.com/gatework/net-mcp/cmd/net-mcp@v0.13.0
-go install github.com/gatework/net-mcp/cmd/netdisco@v0.13.0
-go install github.com/gatework/net-mcp/cmd/zabbix@v0.13.0
+go install github.com/gatework/net-mcp/cmd/net-mcp@v0.16.0
+go install github.com/gatework/net-mcp/cmd/netdisco@v0.16.0
+go install github.com/gatework/net-mcp/cmd/zabbix@v0.16.0
 net-mcp --version
 ```
 
@@ -247,7 +247,7 @@ net-mcp --version
 
 完整目录与紧凑目录都会过滤不可调用的后续操作，包括嵌套在 `evidence` 中的建议。缺少 `collect` 授权时，客户端仍能看到离线证据缺口。授予该权限后，符合目标契约的补采建议才会出现。收到无法识别的操作状态时，服务返回 `invalid_result`。
 
-在支持 stdio 的客户端配置 `"args": ["--catalog", "compact"]` 可启用同一个紧凑目录和检索接口。默认 `--catalog full` 展示完整目录，允许本地查询和人工执行交接。需要在线采集或生成计划时，由启动进程的运维人员在客户端配置中添加 `"args": ["--allow", "collect,plan"]`。可以独立授予 `collect`、`plan`、`verify`。监听任务使用 `collect` 授权。客户端可在工具的 `_meta["gatework.dev/allowed"]` 查看当前授权，调用未获授权的工具会收到 `permission_denied`。
+个人 stdio 默认使用紧凑目录和检索接口。依赖完整工具名的旧客户端请显式配置 `"args": ["--catalog", "full"]`。两种目录都只公布当前获权工具。需要在线采集或生成计划时，由启动进程的运维人员在客户端配置中添加 `"args": ["--allow", "collect,plan"]`。可以独立授予 `collect`、`plan`、`save`、`verify`、`sensitive_read`。监听任务使用 `collect` 授权。未授予的工具不会出现在个人目录中。查看 [Fabric 字段授权与标识符作用域](docs/fabric-coverage.md) 后重新评估现有客户端。
 
 通过 `netops_describe` 查看某个操作的契约。定位与巡检可传 `limit` 和 `offset`，响应的 `pagination.next_offset` 指向下一页。监听任务可通过 `netops_watch_status` 查询、`netops_watch_cancel` 取消。
 

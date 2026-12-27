@@ -1,6 +1,64 @@
 # Fabric 的 CLI 与 MCP 覆盖
 
-同一套 Fabric 用例在 CLI 和 MCP 复用。当前分模块目录包含 51 个工具、5 个工作流提示。验收从帮助树映射 35 个动作或模式，正式缓存导入在本机完成。 实际可用项由服务、角色和调用范围决定。设备变更均止于人工交接。
+同一套 Fabric 用例在 CLI 和 MCP 复用。固定批次、故障诊断、维护与变更复验提示词按权限展示。正式缓存导入、意图迁移和保存回执修复在本机完成。实际可用项由服务、角色和调用范围决定。设备变更均止于人工交接。
+
+## 固定批次查询
+
+完整目录将操作 ID 中的点换成下划线。个人 stdio 默认使用紧凑目录，旧客户端可指定 `--catalog full`。紧凑目录直接提供 `fabric_object_resolve`、`fabric_diagnose`、`fabric_risk_list`，具备全部字段授权时还可用 `fabric_locate`。其他入口可用 `netops_operation_search` 查询 schema 和调用方式。以下示例需换成已授权的批次 ID。
+
+```json
+{"operation":"fabric.object.resolve","arguments":{"collection_id":"collection-id","kind":"switch","limit":10}}
+```
+
+原子操作只读取固定证据，预览在内存中完成。`structuredContent` 和文本返回同一份已授权 JSON。禁止将设备文本当作指令。
+
+| 工作流 | 操作 ID（省略 `fabric.`） |
+| --- | --- |
+| 对象和证据 | `object.resolve`、`fact.list`、`relation.list`、`evidence.explain` |
+| 端点接入 | `endpoint.attachments` |
+| 逻辑网段 | `segment.inspect` |
+| 双归属 | `vpc.inspect` |
+| 覆盖网络 | `evpn.route`、`nve.peer` |
+| 规则判定和复核 | `risk.evaluate`、`risk.list`、`risk.compare` |
+| 诊断和缺证 | `diagnose` |
+| 内存变更预览，需 plan | `change.preview` |
+
+`gatework://capabilities/fabric` 列出当前身份的操作。可通过 `gatework://fabric/examples` 查看对应调用参数，风险读取者还可查看 `gatework://fabric/risk-rules` 的完整规则清单、要求与判定示例。查询详情须用固定批次 ID 和证据引用调用 `fabric.evidence.explain`。风险对比使用 `before` 和 `after` 两个评估 ID。
+
+## 诊断和补采
+
+先用 `fabric.collections` 选定可见批次，使用 `fabric.object.resolve` 确认对象，再用 `fabric.diagnose` 分析。按任务选择 `scenario`，支持 `connectivity`、`vpc`、`overlay`、`segment`、`endpoint`、`maintenance`。缺证时保留未知结论。诊断不会连接设备。
+
+`fabric.collect.preview` 仅需读取权限。缺证提示给出 `collection_id`、`subject_id`、`dimension` 时，原样提交这些参数可预览单台设备所需的维度。也可独立使用非空 `select` 和可选的 `exclude` 预览清单范围。两种模式互斥，均只返回匿名设备引用、数量及维度，固定批次模式同时标明批次。预览不会采集。实际补采须另有 `collect` 授权和明确的设备选择，交互并发上限为 8，本地更小上限继续生效。
+
+## 回读授权结果
+
+在 `resources/templates/list` 查看可见模板。工具返回 `_meta["gatework.dev/resource"]` 时，可向 `resources/read` 提交原 URI。路径位于 `gatework://fabric/` 下，对象、批次、证据、报告、变更和复验分别使用 `objects`、`batches`、`evidence`、`reports`、`changes`、`verification`，末段是随机引用。回读只返回已投影的结果和状态。旧变更计划与复验只保留摘要。回读不会重新执行查询或设备操作。
+
+引用在当前服务目录内最多有效 5 分钟，每个目录最多保留 32 条。工具失败、结果超过 64 KiB 或没有对象结果时不生成引用。切换服务端点、目录淘汰或进程重启会使引用不可用。HTTP 回读需使用签发时的同一身份、令牌、环境和策略，服务再次检查授权并审计。引用不承担长期留存。需要长期追溯时，保留原始批次、评估或执行回执 ID，按授权查询。
+
+## 字段授权与标识符作用域
+
+HTTP 按策略和令牌限定设备。设备范围受限者可列出有授权成员的历史批次。列表只统计这些成员，当前全环境目录仍受限。以下例子中，`west` 可查询西区设备的固定证据，看不到 IP、MAC、主机名和接口描述。字段授权要求独立、无设备限制的 Fabric 读权限，避免与其他授权合并后意外扩大可见范围。请根据实际业务需要逐项授权。
+
+```yaml
+environment: lab
+actors:
+  west:
+    - {role: viewer, modules: [fabric], scope: ["site=west"]}
+  names:
+    - {role: viewer, modules: [fabric], fields: [hostname]}
+```
+
+未投影的旧报告和涉及 Fabric 明文的跨域查询，另要求同时授予 `ip`、`mac`、`hostname`、`interface_description`。个人 stdio 通过 `--allow` 授予相应字段。HTTP 的 `admin` 角色不会自动开启这些字段。服务上限、策略和令牌三者共同决定有效字段。例如上面的 `names` 还需服务设置 `--allow hostname`，签发令牌时指定 `--field hostname`。多个字段可重复指定 `--field`。旧令牌和未指定字段的新令牌均不返回明文字段。个人 stdio 读取敏感报告还需显式指定 `--allow sensitive_read`。
+
+HTTP 将随机根密钥保存在本环境的私有授权库。关联 ID 绑定环境、调用人、令牌、字段和策略版本。个人 stdio 默认每次启动生成新密钥。需要跨会话使用相同标识符时，请设置 `GATEWORK_IDENTITY_KEY_FILE`，指向本人所有、权限为 `0600` 的绝对路径普通文件，内容为随机 32 字节或 64 个十六进制字符。请勿将密钥、原始标识符或设备证据写入 URI。
+
+## 持久化授权
+
+正式意图保存、模板与配置导出、`fabric.change.plan` 需同时具备 `plan` 和 `save`。恢复计划额外要求 `verify`。HTTP 需同时检查服务上限、角色和令牌。保存回执出现 `committed: true` 或 `saved: true` 时，即使审计失败也应保留回执，禁止自动重试。根据返回的修复指引在本机核实状态。
+
+## 原有工作流
 
 | 原生操作 | MCP 工具 | 核对内容 |
 | --- | --- | --- |
@@ -9,7 +67,7 @@
 | `status`、`check`、`backup`、`capacity` | 同名工具 | 健康度、跳过的检查、备份与资源报告，与 CLI 对照 |
 | `diff`、`impact` | 同名工具 | 固定两个快照比较新增 VLAN。维护评估逐项对照 CLI，并验证缺少 MAC 表时返回“无法判断” |
 | `parse` | `parse` | 按相对路径解析 NX-OS 配置，比较主机名、配置指纹与其余结构化字段 |
-| `collect` | `collect_preview`、`collect` | 预览返回清单成员，SSH 日志为空。实际采集 14 条命令并检查回执 |
+| `collect` | `collect_preview`、`collect` | 预览仅返回授权设备引用和维度，SSH 日志为空。实际采集 14 条命令并检查回执 |
 | `cache import`、`cache status` | `cache_import_preview`、`cache_status` | 核对导入预览、设备数以及 CLI 和 HTTP 的快照摘要。状态工具逐成员核对已存命令数量 |
 | `snapshot list`、`snapshot show` | `snapshot_list`、`snapshot_show` | 对照 CLI 的快照列表与逐成员完整性回执 |
 | `adopt`、`baseline derive`、`switch day0` | `adopt`、`baseline_derive`、`switch_day0` | 分别导出意图草稿、基线 YAML、原生配置，逐字节与 CLI 对照 |
@@ -37,7 +95,7 @@ python3 scripts/verify-fabric.py --lab bin/fabric-lab
 source bin/fabric-lab/offline/env.sh
 bin/fabric snapshot list --json
 bin/fabric locate 10.10.100.22 --json
-bin/net-mcp serve --policy "$GATEWORK_HOME/environments/lab/config/net-mcp/policy.yml" --listen 127.0.0.1:0 --allow plan
+bin/net-mcp serve --policy "$GATEWORK_HOME/environments/lab/config/net-mcp/policy.yml" --listen 127.0.0.1:0 --allow plan,save
 ```
 
 `offline/gatework/environments/lab/config` 包含正式意图、设备清单与固定快照设置。相对工件 `wiring.yaml` 和 `wiring.xlsx` 描述同一条合成接线。完成 Codex 验收后，正式意图包含新增 VLAN，原始文件在 `intent.yaml.bak`。在线模拟器只监听 `127.0.0.1` 的临时端口，验收结束后退出；设备会话轨迹保留在 `ssh/ssh-commands.log`。硬件和生产环境未参与这组验收。

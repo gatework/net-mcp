@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	fabric "github.com/gatework/fabric/operator"
 	"github.com/gatework/netops/v2/term"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -23,35 +24,29 @@ func New(version string, operations []operator.Operation, grants string) (*mcp.S
 	if err != nil {
 		return nil, err
 	}
-	operations = personalCatalog(operations, allowed)
+	operations, err = personalCatalog(operations, allowed)
+	if err != nil {
+		return nil, err
+	}
 	registry, err := newCatalogRegistry(operations)
 	if err != nil {
 		return nil, err
 	}
-	var instructions strings.Builder
-	instructions.WriteString("查询以本地资料为准。请通过显式采集补充证据，设备写入交给运维人员在 CLI 执行。")
-	var workflows []workflowPrompt
-	for _, guide := range guides {
-		if slices.ContainsFunc(operations, func(op operator.Operation) bool { return op.ID == guide.anchor }) {
-			instructions.WriteString(guide.routing)
-			workflows = append(workflows, guide.workflows...)
-		}
+	available := make(map[string]bool, len(operations))
+	for _, op := range operations {
+		available[nativeName(op.ID)] = true
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "net-mcp", Version: version}, &mcp.ServerOptions{
-		Instructions: instructions.String(),
+		Instructions: "查询以本地资料为准。设备写入由运维人员在 CLI 执行。" + routingGuidance(available),
 		Capabilities: serverCapabilities(),
 	})
 	dir := directory{}
 	for _, op := range registry.Operations() {
-		if ok, _ := allowed.Permits(op.Effect); ok {
-			dir.add(op, nativeName(op.ID), "")
-		}
+		dir.add(op, nativeName(op.ID), op.Effect)
 		register(server, registry, op, allowed)
 	}
-	dir.register(server)
-	for _, workflow := range workflows {
-		workflow.register(server)
-	}
+	dir.register(server, nil)
+	registerVisiblePrompts(server, available, nil)
 	return server, nil
 }
 
@@ -224,23 +219,43 @@ func deviceCatalog(ops []operator.Operation) []operator.Operation {
 		return op.Effect == "deploy" || op.Effect != "operator_cli" && (name == "cache.import" || name == "settings.import" || name == "change.apply" || name == "change.execute" || name == "change.prepare")
 	})
 	for i, op := range ops {
+		if op.ID == "fabric.collect.preview" {
+			ops[i] = fabric.ScopedCollectionPreview(op)
+		}
 		if interactiveOperation(op) {
-			ops[i].InputSchema = interactiveSchema(op.InputSchema)
+			ops[i].InputSchema = interactiveSchema(ops[i].InputSchema)
 		}
 	}
 	return ops
 }
 
 // Project discovery onto the same allowed descriptors as compact dispatch.
-func personalCatalog(ops []operator.Operation, allowed operator.Grants) []operator.Operation {
+func personalCatalog(ops []operator.Operation, allowed operator.Grants) ([]operator.Operation, error) {
 	ops = deviceCatalog(ops)
 	var visible []operator.Operation
-	for i, op := range ops {
-		if ok, _ := allowed.Permits(op.Effect); ok {
+	allFields := !slices.ContainsFunc(operator.IdentityFields(), func(f string) bool { return !allowed[f] })
+	for _, op := range ops {
+		permitted, err := allowed.Permits(op.Effect)
+		if err != nil {
+			return nil, err
+		}
+		permission, _ := op.ManagedAccess()
+		if permission == "sensitive_read" && !allowed["sensitive_read"] {
+			continue
+		}
+		if permitted && (allFields || !requiresFabricFields(op.ID)) {
+			if op.ID == "fabric.object.resolve" {
+				op, _ = argumentGrants{identityFields: fabricFields(func(f string) bool { return allowed[f] })}.project(op)
+			}
 			visible = append(visible, op)
 		}
+	}
+	if err := personalIdentity(visible, allowed); err != nil {
+		return nil, err
+	}
+	for i, op := range visible {
 		if op.ID == "netops.describe" {
-			ops[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
+			visible[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
 				if scoped, ok := op.ProjectCatalog(ctx, visible); ok {
 					return op.Invoke(scoped, args)
 				}
@@ -248,5 +263,5 @@ func personalCatalog(ops []operator.Operation, allowed operator.Grants) []operat
 			}
 		}
 	}
-	return ops
+	return visible, nil
 }

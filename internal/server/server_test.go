@@ -45,6 +45,12 @@ func TestDeniedOperationCannotDispatch(t *testing.T) {
 	defer cs.Close()
 	for _, op := range ops {
 		r, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "device_" + op.Effect, Arguments: map[string]any{}})
+		if op.Effect != "operator_cli" {
+			if err == nil && !r.IsError {
+				t.Fatalf("withheld operation %s accepted", op.ID)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -53,8 +59,6 @@ func TestDeniedOperationCannotDispatch(t *testing.T) {
 			if r.IsError || doc["status"] != "requires_operator" {
 				t.Fatal(doc)
 			}
-		} else if !r.IsError || doc["issues"].([]any)[0].(map[string]any)["code"] != "permission_denied" {
-			t.Fatal(doc)
 		}
 	}
 	if calls.Load() != 0 {
@@ -105,6 +109,19 @@ func TestCompositeEffectRequiresEveryGrant(t *testing.T) {
 				t.Fatal(err)
 			}
 			permitted := grants == "verify,plan"
+			if !permitted {
+				if len(tools.Tools) != 0 {
+					t.Fatal("ungranted operation visible")
+				}
+				got, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: "device_rollback"})
+				if (err == nil && !got.IsError) || calls.Load() != 0 {
+					t.Fatal("ungranted operation invoked")
+				}
+				return
+			}
+			if len(tools.Tools) != 1 {
+				t.Fatal("granted operation missing")
+			}
 			tool := tools.Tools[0]
 			if tool.Meta["gatework.dev/allowed"] != permitted || tool.Meta["gatework.dev/effect"] != "verify+plan" || tool.Annotations.ReadOnlyHint {
 				t.Fatal(tool)
