@@ -5,7 +5,7 @@ import (
 
 	"github.com/gatework/firemon/operator"
 	"github.com/gatework/net-mcp/internal/server"
-	native "github.com/gatework/netops/operator"
+	native "github.com/gatework/netops/v2/operator"
 )
 
 func TestFiremonAICatalog(t *testing.T) {

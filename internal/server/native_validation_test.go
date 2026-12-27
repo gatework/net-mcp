@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/gatework/netops/cli"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/cli"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestNativeUsageIsDistinctFromProviderFailure(t *testing.T) {

@@ -22,8 +22,8 @@ import (
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/server"
 	"github.com/gatework/netops-cli/suite"
-	"github.com/gatework/netops/bootstrap"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/bootstrap"
+	"github.com/gatework/netops/v2/operator"
 	swtele "github.com/gatework/swtele/operator"
 	wireless "github.com/gatework/wireless/operator"
 )

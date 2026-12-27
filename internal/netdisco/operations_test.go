@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestRelationRejectsWrongParentAfterLimit(t *testing.T) {

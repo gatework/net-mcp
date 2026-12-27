@@ -12,13 +12,13 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/net-mcp/internal/server"
-	"github.com/gatework/netops/bootstrap"
-	"github.com/gatework/netops/cache"
-	"github.com/gatework/netops/capture"
-	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/evidence"
-	"github.com/gatework/netops/ops"
-	"github.com/gatework/netops/store/environment"
+	"github.com/gatework/netops/v2/bootstrap"
+	"github.com/gatework/netops/v2/cache"
+	"github.com/gatework/netops/v2/capture"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/evidence"
+	"github.com/gatework/netops/v2/ops"
+	"github.com/gatework/netops/v2/store/environment"
 )
 
 // Exercise the actual subprocess. Read discovery and a model without an
@@ -48,7 +48,7 @@ func TestStdioPinnedModel(t *testing.T) {
 			t.Fatal(err)
 		}
 		doc, ok := result.StructuredContent.(map[string]any)
-		if !ok || doc["status"] != status || result.IsError != (status == "error") {
+		if !ok || doc["status"] != status || result.IsError != (status == "denied") {
 			t.Fatalf("%s: %v", name, doc)
 		}
 		b, err := json.Marshal(doc)
@@ -62,7 +62,7 @@ func TestStdioPinnedModel(t *testing.T) {
 			t.Errorf("missing model directory %s", domain)
 		}
 		call(domain+"_collections", map[string]any{"environment": "lab"}, "partial")
-		call(domain+"_refresh", map[string]any{"select": []string{"id=leaf"}}, "error")
+		call(domain+"_refresh", map[string]any{"select": []string{"id=leaf"}}, "denied")
 	}
 	d := device.Device{ID: "leaf", Mgmt: netip.MustParseAddr("192.0.2.17"), Platform: "cisco_nxos", Name: "PRIVATE"}
 	at := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -102,6 +102,11 @@ func TestStdioPinnedModel(t *testing.T) {
 	batch.Devices = nil
 	publish()
 	again := call("fabric_model", args, "ok")
+	if first["request_id"] == again["request_id"] {
+		t.Fatal("reused request id")
+	}
+	delete(first, "request_id")
+	delete(again, "request_id")
 	if !sameJSON(first, again) {
 		t.Fatal("publication changed pinned page")
 	}

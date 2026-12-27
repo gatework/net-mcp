@@ -4,7 +4,7 @@ import (
 	"context"
 
 	sdk "github.com/gatework/go-netdisco"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func portRows[T, R any](s *Service, name, desc string, load func(context.Context, sdk.PortRef) ([]T, error), project func(sdk.PortRef, T) (R, bool)) operator.Operation {

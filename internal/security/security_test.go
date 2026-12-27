@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/device"
+	"github.com/gatework/netops/v2/device"
 )
 
 func openStore(t *testing.T, path string) *security.Store {

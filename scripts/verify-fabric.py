@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay synthetic Fabric jobs against the native CLI, Streamable HTTP, loopback SSH and Codex."""
+"""Replay synthetic Fabric jobs against the native CLI, MCP, loopback SSH and Codex."""
 import argparse
 import contextlib
 import hashlib
@@ -16,6 +16,7 @@ import tempfile
 import zipfile
 
 import replay_checks
+import runtime_fixture
 import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,6 +35,26 @@ IP = "10.10.100.22"
 SWITCH = "DC1-LEF01"
 # stoneos --nxos-wiring uses this hostname for its SSH prompt.
 LIVE_SWITCH = "LAB"
+# The loopback lab manages a single leaf. The offline two-leaf intent also
+# reserves its vPC peer, which is outside this one-port transaction.
+LIVE_INTENT = """schema: 2
+regions:
+  - name: dc1
+    fabric:
+      asn: 65001
+      anycast_gateway_mac: 0000.2222.3333
+      replication: ingress
+      svi_mtu: 9216
+      suppress_arp: true
+    numbering:
+      l2vni_base: 10000
+    switches:
+      - {name: LAB, mgmt: 127.0.0.1, role: leaf, router_id: 10.0.0.11, vtep: 10.0.1.11}
+    tenants:
+      - {placement: all, name: PROD, l3vni: 50000, vlan: 999}
+    networks:
+      - {placement: all, name: web, vlan: 100, tenant: PROD, gateway: 10.10.100.1/24, acl_in: WEB-IN}
+"""
 
 
 def env_for(directory):
@@ -44,7 +65,7 @@ def env_for(directory):
 
 
 def artifact_dir(directory):
-    return directory / "data/v1/environments/lab/artifacts"
+    return directory / "data/v2/environments/lab/artifacts"
 
 
 def settings(directory, snapshot=None):
@@ -54,7 +75,7 @@ def settings(directory, snapshot=None):
     (directory / "conf/fabric.yml").write_text(content)
 
 
-def setup(directory, source, live=False):
+def setup(directory, source, live=False, *, variants=False):
     directory.mkdir(parents=True, exist_ok=False)
     conf = directory / "conf"
     profiles = conf / "environments"
@@ -66,16 +87,13 @@ def setup(directory, source, live=False):
     rows = [f"  - {{id: {name}, name: {name}, mgmt: {h}, platform: cisco_nxos, role: leaf}}"
             for name, h in zip(names, hosts)]
     (profiles / "devices.yml").write_text("devices:\n" + "\n".join(rows) + "\n")
-    intent = (source / "testdata/intent.yaml").read_text()
-    if live:
-        intent = intent.replace(HOSTS[0], hosts[0]).replace(SWITCH, LIVE_SWITCH)
+    intent = LIVE_INTENT if live else (source / "testdata/intent.yaml").read_text()
     (conf / "intent.yaml").write_text(intent)
     settings(directory)
     artifacts = artifact_dir(directory)
     for i, host in enumerate(hosts, 1):
-        capture = artifacts / "captures" / host
-        capture.mkdir(parents=True)
-        for j, (cmd, filename) in enumerate(SOURCES.items(), 1):
+        tables = {}
+        for cmd, filename in SOURCES.items():
             body = (source / "vendors/nxos/testdata" / filename).read_text()
             if cmd == "show running-config":
                 body += "\ninterface Ethernet1/8\n  shutdown\n"
@@ -89,9 +107,17 @@ def setup(directory, source, live=False):
                 body = body.replace("DC1-LEF01", "DC1-LEF02")
             if live:
                 body = body.replace(HOSTS[0], host).replace(SWITCH, LIVE_SWITCH)
-            base = capture / (f"{j:02}-" + cmd.replace(" ", "-"))
-            base.with_suffix(".json").write_text(json.dumps({"command": cmd, "recorded_at": "2026-01-01T00:00:00Z"}))
-            base.with_suffix(".txt").write_text(body)
+            tables[cmd] = body
+        exports = {"captures": tables}
+        if variants:
+            exports["missing-mac"] = {cmd: body for cmd, body in tables.items() if cmd != "show mac address-table"}
+            exports["changed"] = tables.copy()
+            if i == 1:
+                exports["changed"]["show running-config"] += "\nvlan 403\n  name fixture-diff\n"
+        for label, commands in exports.items():
+            at = "2026-01-01T00:01:00Z" if label == "changed" else "2026-01-01T00:00:00Z"
+            rows = [runtime_fixture.sample(cmd, body, at) for cmd, body in commands.items()]
+            runtime_fixture.export(directory, artifacts / label / host, rows)
     for file in ("wiring.yaml", "wiring.xlsx"):
         shutil.copyfile(ROOT / "testdata/fabric" / file, artifacts / file)
     if live:
@@ -101,6 +127,14 @@ def setup(directory, source, live=False):
     (directory / "env.sh").write_text("".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items()
                                              if k.startswith("GATEWORK_")))
     return env
+
+
+def import_fixture(binary, directory, label="captures"):
+    receipt = stdio_client.local_import("fabric", env_for(directory), artifact_dir(directory) / label, cli=binary)
+    snapshot = receipt["result"]["snapshot"]
+    require(receipt["result_version"] == 1 and re.fullmatch("[0-9a-f]{64}", snapshot),
+            f"invalid Fabric import receipt for {label}")
+    return snapshot
 
 
 def native(binary, directory, *args, codes=(0,)):
@@ -132,6 +166,10 @@ def route_checks(client, binary):
     catalog = set(schemas)
     require(all(name.startswith("fabric_") for name in catalog), "non-Fabric tool in Fabric catalog")
     expected = action_catalog(binary)
+    # Local import and intent migration stay in the native CLI.
+    for local in ("fabric_cache_import", "fabric_intent_migrate"):
+        expected.remove(local)
+        require(local not in catalog, f"MCP advertised a CLI-only action: {local}")
     extra = {"fabric_" + op + "_save" for op in ("assign", "network_add", "network_remove",
              "port_release", "switch_add", "switch_remove", "tenant_add")}
     extra.update(("fabric_collect_preview", "fabric_cache_import_preview", "fabric_template_list", "fabric_settings_import_preview"))
@@ -178,10 +216,16 @@ def compare_offline(client, binary, directory, snapshot):
         command = name.split("_") if name != "template_list" else ["template"]
         expected = native(binary, directory, *command, *positional, "--snapshot", snapshot, codes=(0, 1, 3, 4))
         actual = json_result(client, name, {**args, "snapshot": snapshot})
-        require(actual == expected, f"CLI/HTTP disagreement for {name}: {str(actual)[:300]} / {str(expected)[:300]}")
+        if name == "path":
+            # The destination is only seen remotely. The managed operator exposes
+            # the stable reason code in place of the native diagnostic string.
+            require(expected["code"] == "endpoint_incomplete" and args["destination"] in expected["detail"],
+                    "native path lost the missing-attachment evidence")
+            expected["detail"] = expected["code"]
+        require(actual == expected, f"CLI/MCP disagreement for {name}: {str(actual)[:300]} / {str(expected)[:300]}")
     for name in ("cache_status", "snapshot_list", "settings_show", "settings_validate"):
         actual = json_result(client, name, {})
-        require(actual == native(binary, directory, *name.split("_"), "--environment", "lab"), f"CLI/HTTP disagreement for {name}")
+        require(actual == native(binary, directory, *name.split("_"), "--environment", "lab"), f"CLI/MCP disagreement for {name}")
     config = directory / "conf/fabric.yml"
     old = config.read_bytes()
     candidate = "candidate-settings.yml"
@@ -198,27 +242,17 @@ def compare_offline(client, binary, directory, snapshot):
     snapshot_show = client.call("fabric_snapshot_show", {"target": snapshot})["result"]
     require(snapshot_show == native(binary, directory, "snapshot", "show", snapshot), "snapshot integrity differs")
     preview = client.call("fabric_cache_import_preview", {"file": "captures"})["result"]
-    require(preview["dry_run"] and preview["devices"] == 2, "incorrect import preview")
-    imported = client.call("fabric_cache_import", {"file": "captures"})["result"]
-    require(imported["snapshot"] == snapshot, "CLI and MCP imported different content")
+    require(preview["dry_run"] and preview["devices"] == len(HOSTS) and preview["snapshot"] == snapshot,
+            "MCP import preview disagrees with the local CLI snapshot")
     report = client.call("fabric_assign", {"file": "wiring.yaml", "snapshot": snapshot})["result"]
     require(report == native(binary, directory, "assign", "--file", str(artifact_dir(directory) / "wiring.yaml"),
                              "--snapshot", snapshot) and not report["saved"], "assignment preview mismatch")
     xlsx = client.call("fabric_assign", {"file": "wiring.xlsx", "snapshot": snapshot})["result"]
     require(xlsx == report, "XLSX and YAML produced different ports or commands")
-    incomplete = artifact_dir(directory) / "missing-mac"
-    shutil.copytree(artifact_dir(directory) / "captures", incomplete)
-    for record in incomplete.glob("*/*mac-address-table.*"):
-        record.unlink()
-    partial = client.call("fabric_cache_import", {"file": "missing-mac"})["result"]["snapshot"]
+    partial = import_fixture(binary, directory, "missing-mac")
     result = json_result(client, "impact", {"target": SWITCH, "snapshot": partial})
-    require(result["verdict"] == "无法判断" and "MAC 表" in result["missing"], "missing MAC evidence was treated as safe")
-    changed = artifact_dir(directory) / "changed"
-    shutil.copytree(artifact_dir(directory) / "captures", changed)
-    record = changed / HOSTS[0] / "01-show-running-config.txt"
-    with record.open("a") as stream:
-        stream.write("\nvlan 403\n  name fixture-diff\n")
-    updated = client.call("fabric_cache_import", {"file": "changed"})["result"]["snapshot"]
+    require(result["verdict_code"] == "unknown" and result["verdict"] == "无法判断" and "MAC 表" in result["missing"], "missing MAC evidence was treated as safe")
+    updated = import_fixture(binary, directory, "changed")
     diff = json_result(client, "diff", {"from": snapshot, "snapshot": updated})
     require(diff == native(binary, directory, "diff", "--from", snapshot, "--snapshot", updated, codes=(3,))
             and diff["from"] != diff["to"] and any(s["added"] for s in diff["switches"]), "missing VLAN change")
@@ -247,15 +281,25 @@ def compare_offline(client, binary, directory, snapshot):
             expected = directory / "template-reference.yaml"
             native(binary, directory, "template", "--reference", SWITCH + ":Eth1/2", "--output", str(expected))
             require(expected.read_bytes() == path.read_bytes(), "exported YAML differs")
-    print("MCP = native CLI: fixed snapshot and imports, 12 read operations, identical YAML/XLSX wiring, both templates, unknown maintenance impact without MACs", flush=True)
+    print("MCP = native CLI: fixed snapshot, local imports and MCP preview, 12 read operations, identical YAML/XLSX wiring, both templates, unknown maintenance impact without MACs", flush=True)
 
 
 def resource_parity(net_mcp, binary, directory, source, netops=None):
     env = setup(directory, source)
     artifacts = artifact_dir(directory)
-    snapshot = native(binary, directory, "cache", "import", str(artifacts / "captures"))["snapshot"]
+    snapshot = import_fixture(binary, directory)
     settings(directory, snapshot)
     intent = directory / "conf/intent.yaml"
+    # All-VTEP tenant placement must reject the unobserved border switch.
+    # Keep that negative case before exercising saves in the two-leaf lab.
+    original = intent.read_bytes()
+    incomplete = native(binary, directory, "tenant", "add", "--region", "dc1", "--name", "DMZ",
+                        "--vlan", "998", "--l3vni", "50998", "--snapshot", snapshot, "--dry-run", codes=(1,))
+    require([(r["switch"], r["code"]) for r in incomplete["plan"]["refused"]] ==
+            [("DC1-BDR01", "evidence_incomplete")] and intent.read_bytes() == original,
+            "missing border evidence did not stop the tenant preview cleanly")
+    border, = (line for line in original.splitlines(keepends=True) if b"name: DC1-BDR01," in line)
+    intent.write_bytes(original.replace(border, b""))
     operations = [
         ("network_add", {"region": "dc1", "name": "lab404", "vlan": 404, "switch": [SWITCH]}),
         ("network_remove", {"region": "dc1", "vlan": 404}),
@@ -323,11 +367,8 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
     env = setup(directory, source, live=True)
     artifacts = artifact_dir(directory)
     capture = artifacts / "captures/127.0.0.1"
-    snapshot = native(binary, directory, "cache", "import", str(artifacts / "captures"))["snapshot"]
+    snapshot = import_fixture(binary, directory)
     settings(directory, snapshot)
-    plan = native(binary, directory, "assign", "--save", "--file", str(artifacts / "wiring.yaml"))["plan_id"]
-    reviewed = native(binary, directory, "change", "--show", plan)
-    require([item["mgmt"] for item in reviewed["items"]] == ["127.0.0.1"], "fixture plan targets another host")
     for i, (command, output) in enumerate((
         ("show bgp ipv4 unicast summary vrf all", "BGP summary information for VRF PROD"),
         ("show ip route summary vrf all", "IP Route Table for VRF PROD")), 20):
@@ -342,8 +383,19 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
             require(host == "127.0.0.1" and 0 < int(port) < 65536, "unexpected fixture listener")
             profiles = directory / "conf/environments"
             (profiles / "known_hosts").write_text(f"[{host}]:{port} {key}\n")
-            (profiles / "lab.yml").write_text(f"inventory: devices.yml\nssh: {{port: {port}, known_hosts: known_hosts, "
+            # Format 4 binds the SSH profile and execution owner to the reviewed plan.
+            (profiles / "lab.yml").write_text("inventory: devices.yml\nexecution_owner: cli\n"
+                                              f"ssh: {{port: {port}, known_hosts: known_hosts, "
                                               "login_timeout: 3s, command_timeout: 3s}\n")
+            plan = native(binary, directory, "assign", "--save", "--file", str(artifacts / "wiring.yaml"))["plan_id"]
+            reviewed = native(binary, directory, "change", "--show", plan)
+            require(reviewed["id"] == plan and reviewed["snapshot"] == snapshot and reviewed["format"] == 4 and
+                    reviewed["environment"] == "lab" and reviewed["execution_owner"] == "cli" and
+                    re.fullmatch("[0-9a-f]{64}", reviewed["generation"]), "fixture plan lost its environment binding")
+            require([item["mgmt"] for item in reviewed["items"]] == [host], "fixture plan targets another host")
+            item, = reviewed["items"]
+            require(not item.get("peer_mgmt") and item["summary"] == {"create port": 1},
+                    "fixture plan exceeds the single-port transaction")
             env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture")
             with fabric_server(net_mcp, directory, env) as (url, token):
                 client = MCP(url, token)
@@ -365,9 +417,8 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
                 require(set(SOURCES) <= set(collected) and all(c.startswith(("show ", "terminal ")) or c == "exit"
                         for c in collected), "collection issued a write command")
                 # Only the native CLI sends the exact previously reviewed one-port fixture change.
-                apply = subprocess.run([binary, "change", "--apply", plan, "--confirm", plan, "--port", port,
-                                        "--known-hosts", str(profiles / "known_hosts"), "--command-timeout", "3s",
-                                        "--login-timeout", "3s", "--json"], env=env, cwd=directory,
+                apply = subprocess.run([binary, "change", "--apply", plan, "--confirm", plan, "--json"],
+                                       env=env, cwd=directory,
                                        capture_output=True, text=True, timeout=45)
                 require(apply.returncode == 0, f"one-port fixture apply: {apply.stderr} {apply.stdout[-800:]}")
                 result = json.loads(apply.stdout)["result"]
@@ -399,7 +450,7 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
         finally:
             lab.terminate()
             lab.wait(timeout=10)
-    print("HTTP → loopback NX-OS SSH: preview silent, 14/14 collected, CLI applied fixture port, verified execution "
+    print("MCP → loopback NX-OS SSH: preview silent, 14/14 collected, CLI applied fixture port, verified execution "
           "and checkpoint recovery plan read back, offline retry unconfirmed", flush=True)
 
 
@@ -433,7 +484,7 @@ def codex_job(url, token, directory, prompt, expected):
                     except ValueError:
                         pass
         if isinstance(doc, dict) and not reply.get("isError") and (doc.get("status") in
-                ("ok", "findings", "incomplete", "requires_operator", "needs_review")):
+                ("ok", "findings", "partial", "requires_operator", "needs_review")):
             calls[item["tool"]] = (item["arguments"], doc)
     require(set(expected) <= calls.keys(), f"Codex missing {set(expected) - calls.keys()}; observed {list(calls)}")
     print("Codex:", ", ".join(f"{k}={v[1]['status']}" for k, v in calls.items()), flush=True)
@@ -512,9 +563,8 @@ def main():
         if not args.ssh_fixture:
             subprocess.run(["go", "build", "-o", fixture, "./testdata/stoneos"], cwd=ROOT, check=True)
         directory = lab / "offline"
-        env = setup(directory, source)
-        imported = native(fabric, directory, "cache", "import", str(artifact_dir(directory) / "captures"))
-        snapshot = imported["snapshot"]
+        env = setup(directory, source, variants=True)
+        snapshot = import_fixture(fabric, directory)
         settings(directory, snapshot)
         print(f"lab {lab}, snapshot {snapshot}", flush=True)
         live_ssh(server_bin, fabric, fixture, lab / "ssh", source)

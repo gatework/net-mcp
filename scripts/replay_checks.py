@@ -10,7 +10,8 @@ def verify_replay(client, module, device, table, commands, probe):
 
     def call(action, **args):
         doc = client.call(f"{module}_{action}", args)
-        require(doc["schema"] == f"{module}.{action}.v1" and doc["status"] == "ok",
+        require(doc["schema"] == "gatework.operation.v2" and doc["operation"] == f"{module}.{action}"
+                and doc["result_version"] == 1 and doc["request_id"] and doc["status"] == "ok",
                 f"{action} returned {doc['status']} {doc['issues']}")
         result = doc["result"]
         require(result["module"] == module and result["environment"] == "lab", f"{action} changed scope")

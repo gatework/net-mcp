@@ -11,8 +11,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/gatework/netops/job"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/job"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // Generated evidence identifiers contain no credentials, target names or device output.
@@ -128,13 +128,13 @@ func (w *workProgress) round(run job.Run) {
 	w.send(fmt.Sprintf("已结束 %d 轮观测", w.rounds), map[string]any{"kind": "round", "completed": w.rounds, "status": run.Status})
 }
 
-func (w *workProgress) interrupted(op string) *mcp.CallToolResult {
-	return w.failed(op, "interrupted")
+func (w *workProgress) interrupted(ctx context.Context, op string) *mcp.CallToolResult {
+	return w.failed(ctx, op, "interrupted")
 }
 
-func (w *workProgress) failed(op, code string) *mcp.CallToolResult {
+func (w *workProgress) failed(ctx context.Context, op, code string) *mcp.CallToolResult {
 	if w == nil {
-		return failure(op, code)
+		return failure(ctx, op, code)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -151,5 +151,5 @@ func (w *workProgress) failed(op, code string) *mcp.CallToolResult {
 	if w.rounds > 0 {
 		evidence = append(evidence, map[string]any{"completed_rounds": w.rounds})
 	}
-	return failureWithEvidence(op, code, evidence)
+	return failureWithEvidence(ctx, op, code, evidence)
 }

@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/term"
+	"github.com/gatework/netops/v2/term"
 )
 
 type managementDocument struct {

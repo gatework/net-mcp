@@ -12,13 +12,15 @@
 
 ## Firemon 的 AI 入口
 
-net-mcp v0.11.0 配套 firemon v0.30.0 和 netops-cli v0.11.0。升级步骤见[迁移说明](docs/migration.md)。
+net-mcp v0.12.0 配套 firemon v0.31.0 和 netops-cli v0.12.0。升级步骤见[迁移说明](docs/migration.md)。
 
 本地独立开发环境使用 `GATEWORK_ENVIRONMENT=lab net-mcp --catalog firemon-ai`。常驻身份只提供固定环境的离线查询和规划。MCP 默认严格核查。HTTP 的角色划分、工件目录范围、按需采集和配套版本见 [Firemon 接入与验收](docs/firemon-ai.md)。
 
-## 从 v0.6 升级
+## v2 隔离联验和升级
 
-1. 停止发起新变更。保留各工具原版本和私有库，以原回执核实在途操作。新进程使用 [netops v1 私有目录](https://github.com/gatework/netops/blob/v1.1.0/docs/v1.md)，不会自动接管旧审批。
+六个业务模块使用正式的 NetOps v2 依赖。升级时保留旧环境只读，在新目录重新采集或重建证据。见[升级说明](docs/migration.md)。
+
+1. 停止发起新变更。保留各工具原版本和私有库，以原回执核实在途操作。新进程使用全新的 `gatework/v2` 私有目录。重建所有缓存，旧数据只用旧工具只读查看。
 2. 使用同一版本套件和固定环境创建新批次。刷新须显式提供 `select`，先用小范围清单核对采集结果。保留每个领域的批次 ID，按[证据回放流程](docs/atomic-evidence.md)确认来源和缺口。
 3. 重新列出可用工具、参数和权限。完整 stdio 中标为 `gatework.dev/allowed=false` 的工具无法执行。检查 BAM 参数变更和托管策略，复核服务账号的读取范围。
 
@@ -26,7 +28,7 @@ net-mcp v0.11.0 配套 firemon v0.30.0 和 netops-cli v0.11.0。升级步骤见[
 
 服务绑定一个 Gatework 环境。客户端连接 `/mcp` 即可查询默认的七个模块。各模块的完整目录位于 `/mcp/firemon`、`/mcp/fabric`、`/mcp/wireless`、`/mcp/swtele`、`/mcp/baseline`、`/mcp/bam` 和 `/mcp/netops`。每次请求都验证具名 Bearer Token。用户可发现的工具、提示词和操作说明随 Token 权限变化。
 
-每个环境运行一个服务。正式版使用已发布的原生执行器。打开设备下发时，在服务端授予 `deploy`，为管理员限定模块和设备范围，并配置独立的部署凭据。客户端使用具名执行工具提交已在管理主机确认的计划。
+每个环境运行一个服务。下例授权给 Fabric、Wireless 的管理员可以拟案、采集和复核。设备写入由管理主机的本地操作员完成。其他提供者须按其实际发布的能力独立授权。
 
 在可信配置目录创建 `access.yml`，文件及其父目录由部署人员管理。以下为 `lab` 环境的例子。将系统 UID 替换为管理主机上相应人员的实际 UID。维护人员负责 Token 和审计，`users` 将独立登录管理主机的人映射到其变更发起身份。
 
@@ -51,7 +53,7 @@ actors:
 export GATEWORK_ENVIRONMENT=lab
 net-mcp serve --policy /etc/net-mcp/access.yml --listen 127.0.0.1:8080 \
   --origin https://mcp.example.org --socket /run/net-mcp/control.sock \
-  --allow plan,collect,verify,deploy
+  --allow plan,collect,verify
 ```
 
 HTTPS 网关转发到回环监听地址，保留与 `--origin` 匹配的外部 Host。原生客户端可以省略 Origin。服务在每个 HTTP 请求中检查策略文件的所有者、权限和内容摘要。内容相同的请求复用编译结果。策略更新时应原子替换；文件损坏或权限不安全时请求会失败。生产客户端预先配置本机签发的 Token。需要 OAuth 发现和浏览器登录的客户端应按 MCP 的 HTTP 授权规范另行集成。HTTP Bearer 属于本环境，服务使用单独的只读设备凭据。启用设备写入的服务另行配置受保护的部署凭据文件 `GATEWORK_DEPLOY_ENV_FILE`。部署凭据文件使用绝对路径及 0600 权限。给 MCP 客户端或模型代理分配独立的操作系统账号，仅向它提供 HTTP Token。管理 socket 位于可信、管理员可遍历的目录，服务用内核提供的对端 UID 核实来访者。数据库目录仅供服务账号访问。[MCP HTTP 授权规范](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization)与[官方安全指南](https://modelcontextprotocol.io/docs/2025-11-25/tutorials/security/security_best_practices)说明了凭据隔离和最小授权原则。
@@ -91,22 +93,14 @@ codex mcp add network --url https://mcp.example.org/mcp --bearer-token-env-var N
 
 Netdisco 重新发现单独使用 `discover` 权限，需要在服务上限和管理员授权中显式启用。未验证后台能限定单设备范围时只提供人工交接。新管理权限需要服务上限、管理员策略和令牌三方显式授予。参阅[操作矩阵](docs/netdisco-coverage.md)和[升级说明](docs/migration.md)。参数、审批、租户保护和队列回执语义见 [Netdisco 接入与验收](docs/netdisco.md#启用单设备重新发现)。
 
-已接入原生执行器的模块提供 `*_change_prepare`、`*_change_execute`。准备时传入原生计划引用；在管理主机上执行 `net-mcp change approve --id CHANGE_ID`，核对目标及完整差异后按终端提示确认；最后在同一身份、同一 Token 下调用执行工具。使用返回的原生回执调用 `*_change_verify`。重复执行同一请求会返回已有状态。结果不确定时先复核原执行。现有 `*_change_apply` 继续提供人工 CLI 命令。
+SWTele、Baseline、Fabric、Wireless 以及通用 NetOps 支持授权范围内的查询、采集、拟案和复核。完整和精简 stdio、分模块 HTTP 与统一 HTTP 使用同一设备写入边界。即使服务另为其他模块开放 `deploy` 或 `rollback`，上述五个命名空间仍不提供远程设备执行。
 
-| 模块 | 管理员可以确认执行的内容 |
+| 操作 | 处理方式 |
 |---|---|
-| Fabric、Wireless、Baseline、Firemon | 各模块已登记且能按回执复核的原生设备变更计划 |
-| NetOps | 由原生 CLI 登记脚本、固定目标并绑定配置快照的计划；执行前再次比较设备配置 |
-| BAM | 修改指定 DNS TXT 记录的 TTL、DHCP 地址池名称或 IPv4 网络名称。服务要求强 ETag，以 If-Match 条件写入并回读对象；向 BDDS 部署仍由人工执行 |
-| SWTele | 只读遥测、授权采集与维护命令交接 |
-
-例如，先通过原生 CLI 登记设备脚本。备份必须与目标设备的完整配置对应。第二条命令的 `result.digest` 可作为 `netops_change_prepare` 的 `reference`。
-
-```sh
-netops --environment lab cache import ./backups --json
-netops --environment lab change --plan --kind deploy --snapshot SNAPSHOT_ID \
-  --select id=sw1 --script ./commands.txt --json
-```
+| 四业务模块的 `cache.import.preview` | 只预览。正式发布由本机 CLI 运行 `cache import`，需要重新核对来源与所属环境 |
+| 计划与复核 | 根据实际工具目录和角色选取。受限采集允许产生新证据。核验动作不会重放下发 |
+| `change.apply` 等人工交接 | 只返回 `requires_operator` 和 CLI 参数。由人核对证据、范围、工单及完整计划摘要后在管理主机执行。Baseline 须将 `TICKET_ID` 换成实际工单号 |
+| Firemon、BAM 等独立提供者 | 按各自受审策略管理。仅确实发布了 `*_change_prepare` 与 `*_change_execute` 的提供者可使用现有管理主机确认流程 |
 
 BAM 可以按对象登记待确认的修改。以下命令读取并登记旧值，返回的 `result.reference` 用于 `bam_change_prepare`。
 
@@ -124,7 +118,7 @@ net-mcp audit export --change CHANGE_ID
 
 请求日志以 JSON 写入 stderr。每个环境在私有的 `tools/net-mcp/security.sqlite` 中存储凭据摘要、待确认的审阅内容、执行状态及操作审计。日志仅记录请求 ID、身份、公开 Token ID、操作、处理结果和耗时等元数据。数据库含待审脚本，应与设备备份采用同等级访问控制；备份使用 SQLite 在线备份机制。确认有效期默认 10 分钟，审计保留期默认 180 天，分别用 `--confirmation-ttl` 和 `--audit-retention` 调整。生产客户端使用 HTTP。为个人 stdio 客户端配置独立的系统账号、数据目录和设备凭据。stdio 启动时发现部署凭据或同一数据根目录下有生产安全库会退出。
 
-配置备份、CSV 工单和云观测文件放在所选环境的 `artifacts/` 目录下。默认位置为 `~/.local/share/gatework/v1/environments/<环境>/artifacts/`，同套件一起受 `GATEWORK_DATA_HOME` 控制。向工具传入相对于该目录的引用，例如 `backups/edge.conf` 或 `tickets.csv`。导出返回新工件的相对路径，复核整单时保留同目录的设备方案。
+配置备份、CSV 工单和云观测文件放在所选环境的 `artifacts/` 目录下。默认位置为 `~/.local/share/gatework/v2/environments/<环境>/artifacts/`，同套件一起受 `GATEWORK_DATA_HOME` 控制。向工具传入相对于该目录的引用，例如 `backups/edge.conf` 或 `tickets.csv`。导出返回新工件的相对路径，复核整单时保留同目录的设备方案。
 
 | 运维问题 | 工具 |
 |---|---|
@@ -152,7 +146,7 @@ net-mcp audit export --change CHANGE_ID
 
 Wireless 提供证据、终端与认证、AP 与漫游、巡检与采样、处置与复核五组中文提示词。HTTP 的 `wireless_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；需要多轮时指定正整数 `rounds`，自定义 `interval` 至少为 30 秒。取消请求会停止采样。
 
-SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、清单维护五组中文提示词。HTTP 的 `swtele_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；多轮使用正整数 `rounds` 和原生 `every` 计划。采集目标来自当前有效清单。需要更新 Netdisco 来源时，`swtele_inventory_sync` 返回人工同步命令。
+SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、清单维护五组中文提示词。默认固定批次读取，只有显式授予 `collect` 并提供非空 `select` 才能调用 `swtele_refresh`。最多补采 50 台，多设备清单禁止全选。返回的 `collection_id` 用于查询成员和模型。整网采集、长期巡检及历史建账由运维人员使用 CLI 执行。需要更新 Netdisco 来源时，`swtele_inventory_sync` 返回人工同步命令。
 
 Baseline 的五组中文提示词覆盖证据选择、日常巡检、偏离定位、策略试算和整改复验。正式巡检使用环境策略，候选策略 YAML 通过 `baseline_check_trial` 离线试算。生成整改计划需要 `plan`，`baseline_change_apply` 返回附确认摘要的人工 CLI 命令。
 
@@ -170,7 +164,7 @@ BAM 查询工具读取所选环境的登记和公开快照。HTTP 刷新使用 `
 
 ### 本地候选构建与验收
 
-`/mcp/netops` 使用服务绑定的环境。`netops_describe` 默认展示 25 条摘要，可按 `module`、`task` 和 `offset` 翻页；`operation` 查询单项完整契约，`full: true` 兼容完整 v1 目录。定位和巡检缺少记录时，`issues` 给出原因。在已注册的 lab 上运行 `python3 scripts/verify-netops.py`，可将真实 Codex 调用与同次构建的 CLI 查询结果逐项对照。
+`/mcp/netops` 使用服务绑定的环境。`netops_describe` 默认展示 25 条摘要，可按 `module`、`task` 和 `offset` 翻页；`operation` 查询单项完整契约，`full: true` 返回完整目录，`result_version` 为 1。定位和巡检缺少记录时，`issues` 给出原因。在已注册的 lab 上运行 `python3 scripts/verify-netops.py`，可将真实 Codex 调用与同次构建的 CLI 查询结果逐项对照。
 
 在同一父目录下联调 firemon、netops-cli 和 net-mcp 时运行 `make verify-firemon-candidate`。它使用临时模块文件，运行授权、stdio、HTTP 和模拟设备测试，不修改正式依赖声明。
 
@@ -200,16 +194,16 @@ python3 scripts/verify-bam.py
 
 ## 发布包
 
-运行 `make release-archives VERSION=v0.11.0` 从本地同名 Git 标签构建两个平台的压缩包和 `SHA256SUMS`。产物写入 `bin/releases/v0.11.0/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
+运行 `make release-archives VERSION=v0.12.0` 从本地同名 Git 标签构建两个平台的压缩包和 `SHA256SUMS`。产物写入 `bin/releases/v0.12.0/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
 
 ## stdio 客户端
 
 从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，用同页的 `SHA256SUMS` 校验文件。自 v0.10.0 起，每个包包含 `net-mcp`、`netdisco` 和 `zabbix`，`SOURCE_COMMIT` 记录构建提交。也可按需运行以下命令安装。在支持 stdio 的 MCP 客户端中填写 `net-mcp` 的绝对路径。
 
 ```sh
-go install github.com/gatework/net-mcp/cmd/net-mcp@v0.11.0
-go install github.com/gatework/net-mcp/cmd/netdisco@v0.11.0
-go install github.com/gatework/net-mcp/cmd/zabbix@v0.11.0
+go install github.com/gatework/net-mcp/cmd/net-mcp@v0.12.0
+go install github.com/gatework/net-mcp/cmd/netdisco@v0.12.0
+go install github.com/gatework/net-mcp/cmd/zabbix@v0.12.0
 net-mcp --version
 ```
 
@@ -234,11 +228,11 @@ net-mcp --version
 
 通过 `netops_describe` 查看某个操作的契约。定位与巡检可传 `limit` 和 `offset`，响应的 `pagination.next_offset` 指向下一页。监听任务可通过 `netops_watch_status` 查询、`netops_watch_cancel` 取消。
 
-业务结果包含 `schema`、`status`、`result`、`evidence`、`issues` 和 `next_actions`。支持的本地查询、采集、计划和复核动作带有相应的 effect 元数据。需要人工执行的动作返回 `requires_operator` 和专业 CLI 的命令路径。工具的输入参数和领域判断与同版本的 Gatework 套件共同维护。
+业务结果使用 `gatework.operation.v2`。由 `operation` 和 `result_version` 标识载荷，`request_id` 关联审计。`status` 表示调用结果，`state` 可表示业务阶段。按需读取 `result`、`evidence`、`issues` 和 `next_actions`。支持的本地查询、采集、计划和复核动作带有相应的 effect 元数据。需要人工执行的动作返回 `requires_operator` 和专业 CLI 的命令路径。工具的输入参数和领域判断与同版本的 Gatework 套件共同维护。
 
 `net-mcp --version` 查看构建版本。普通启动在标准输入输出上传输 MCP 消息，客户端关闭连接即可结束进程。
 
-`wireless_watch` 和 `swtele_watch` 返回本地任务 ID。用 `netops_watch_status` 查看状态、完成轮数和最近一轮的结果。`netops_watch_cancel` 停止指定任务。任务属于当前 stdio 连接，客户端断开时服务器取消并等待任务结束。已结束任务保留最近 128 条状态。
+`wireless_watch` 返回本地任务 ID。用 `netops_watch_status` 查看状态、完成轮数和最近一轮的结果。`netops_watch_cancel` 停止指定任务。任务属于当前 stdio 连接，客户端断开时服务器取消并等待任务结束。已结束任务保留最近 128 条状态。
 
 ### 诊断权限
 

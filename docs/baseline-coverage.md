@@ -1,17 +1,17 @@
 # Baseline 配置巡检与复验
 
-`net-mcp serve` 在同一个进程的 `/mcp/baseline` 提供基线工具。服务绑定当前 Gatework 环境，设备、官方策略和工件目录随环境选取。38 个工具覆盖原生 `bin/baseline` v0.13.0 的 13 个一级业务命令。工具名省略 `baseline_` 前缀。
+`/mcp/baseline` 绑定当前环境的清单、策略和工件目录。当前目录包含 41 个工具和 5 个工作流提示。正式复查使用版本 5 的正式报告和观测时间更晚的独立配置证据。历史报告仅可解释。人工下发时必须提供经批准的工单。实际可用项由服务、角色和调用范围决定。设备变更均止于人工交接。
 
 | 原生入口 | MCP 工具 | 使用方式 |
 | --- | --- | --- |
 | `snapshot list/show` | `snapshot_list`、`snapshot_show` | 默认枚举配置快照。比较同一设备范围成员的观测时间，记录所用 ID、配置摘要、视图和缺档原因。执行后续查询时传同一个 `snapshot`。 |
-| `cache status/import`、`collect` | `cache_status`、`cache_import_preview`、`cache_import`、`collect` | 预览工件目录中的备份，按清单导入。采集及正式导入需要 `collect` 授权。 |
+| `cache status/import`、`collect` | `cache_status`、`cache_import_preview`、`collect` | 预览工件目录中的备份，按清单导入。采集需要 `collect` 授权，正式导入由本机 CLI 完成。 |
 | `checks`、`coverage`、`capabilities` | `checks`、`coverage`、`coverage_live`、`capabilities` | 查专项、规则和厂商维度。规划前核对该平台及规则是否支持检查、脚本、执行和回读。 |
 | `check`、`report` | `check`、`report`，各自的 `_live`、`_collect`、`_export` | 按设备、专项、规则和严重度筛选。正式检查使用环境策略。报告按适用目标展示达标情况，保留已豁免、未获支持、策略停用和缺证结果。 |
 | 试算候选策略 | `check_trial`、`check_trial_export` | 传相对路径 `policy` 离线试算。报告带试算标识和策略 SHA-256。需要正式销项或制定整改计划时，从环境正式策略重新生成报告。 |
 | `survey` | `survey`、`survey_live`、`survey_draft` | 用 `quorum` 设置共识比例，检查分布与覆盖情况。导出的 YAML 草案可以直接传给试算工具。 |
 | `explain` | `explain`、`explain_live` | 按 `target` 规则、`device`、`interface` 定位偏离。离线时也可以给 `report` 传入已保存的原生 JSON，查看当次证据。 |
-| `recheck` | `recheck`、`recheck_collect`、`recheck_live` | 传原生 JSON 报告，按设备、检查项和对象重新取证。离线复验指定新快照，分别列出已解决、仍未关闭、已豁免、策略变化和证据不足。 |
+| `recheck` | `recheck`、`recheck_collect`、`recheck_live` | 传原生 JSON 报告，按设备、检查项和对象重新取证。离线复验指定独立配置快照。分别列出配置已修复、仍未关闭、已豁免、对象消失、不适用、策略变化和证据不足。复用和回退不销项，业务恢复另验。 |
 | `change` | `change_plan`、`change_show`、`change_show_file`、`change_export`、`change_apply`、`change_verify` | 从正式报告、目标工件或固定快照设计。按摘要或计划工件审阅，导出分阶段脚本。执行交接使用 64 位计划摘要。人工执行后，联机回读使用该次的 32 位执行 ID。 |
 | `settings show/validate/import` | `settings_show`、`settings_validate`、`settings_import_preview`、`settings_import` | 查看和校验当前设置、预览候选工件。正式安装通过人工命令完成。 |
 
@@ -40,3 +40,10 @@ make build-local
 make check-local
 python3 scripts/verify-baseline.py
 ```
+
+
+### 自动化调用约束
+
+先校验 `schema=gatework.operation.v2`、`operation`、`result_version` 和 `status`，再读取 `result`。保留 `request_id`、证据来源、观测时间和快照 ID。部分结果允许同时包含确定的违规，不能把规则停用、平台不支持、不适用或豁免解释为缺少采集。固定批次不建议改查实时数据。
+
+`change_plan` 的 `readiness=review_only` 表示只可审阅，`reasons` 列出缺少凭据绑定、人工动作、被阻断动作或没有可执行动作的原因。`change_apply` 返回 `requires_operator`，不执行设备命令。人工核实摘要、审批工单和清单后方能进入本机流程。当前平台自动下发资格数为零。

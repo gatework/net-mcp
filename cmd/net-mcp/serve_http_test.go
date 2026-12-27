@@ -14,8 +14,8 @@ import (
 func TestHTTPClientCancellationReachesOperation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ version, endpoint, tool string }{
-		{"2025-11-25", swteleEndpoint, "swtele_watch"},
-		{"2026-07-28", swteleEndpoint, "swtele_watch"},
+		{"2025-11-25", swteleEndpoint, "swtele_refresh"},
+		{"2026-07-28", swteleEndpoint, "swtele_refresh"},
 		{"2025-11-25", wirelessEndpoint, "wireless_watch"},
 		{"2026-07-28", wirelessEndpoint, "wireless_watch"},
 		{"2026-07-28", firemonEndpoint, "firemon_collect"},

@@ -4,7 +4,6 @@ import argparse
 import contextlib
 import datetime
 import hashlib
-import http.client
 import json
 import os
 from pathlib import Path
@@ -13,14 +12,13 @@ import runpy
 import select
 import shlex
 import shutil
-import socket
 import subprocess
 import tempfile
-import time
 
 import replay_checks
+import runtime_fixture
 import stdio_client
-from urllib.parse import urlsplit
+import swtele_actions
 
 ROOT = Path(__file__).resolve().parents[1]
 common = runpy.run_path(str(ROOT / "scripts/verify-firemon.py"))
@@ -48,11 +46,10 @@ def setup(directory, hosts):
     return env
 
 
-def captures(directory, generation, hosts, at):
-    root = directory / "data/v1/environments/lab/artifacts" / generation
+def captures(directory, generation, hosts, at, *, extra=None, fixture=None):
+    root = swtele_actions.environment_dir(directory) / "artifacts" / generation
     for i, host in enumerate(hosts):
         capture = root / host
-        capture.mkdir(parents=True)
         crc = 13 if generation == "after" else 3
         state = "down" if generation == "after" and i == 0 else "up"
         neighbor = 1-i
@@ -80,11 +77,13 @@ def captures(directory, generation, hosts, at):
                                      '    *via 192.0.2.254, Eth1/48, [1/0], 1d, static',
         }
         if host == "127.0.0.1":
+            # A complete NX-OS resource probe must contain both readings.
+            tables["show system resources"] += "\nMemory usage: 1000K total, 400K used, 600K free"
             tables.update(json.loads((ROOT / "testdata/swtele/nxos-online.json").read_text()))
-        for j, (cmd, body) in enumerate(tables.items(), 1):
-            base = capture / f"{j:02}-{cmd.replace(' ', '-')}"
-            base.with_suffix(".json").write_text(json.dumps({"command": cmd, "recorded_at": at, "prompt": DEVICES[i]+"#"}))
-            base.with_suffix(".txt").write_text(body+"\n")
+        if extra:
+            tables.update(extra)
+        rows = [runtime_fixture.sample(cmd, body + "\n", at, DEVICES[i] + "#") for cmd, body in tables.items()]
+        runtime_fixture.export(directory, capture, rows, fixture)
     return root
 
 
@@ -101,7 +100,10 @@ def seed(directory, cli):
     for i, name in enumerate(("before", "after")):
         at = (now-datetime.timedelta(minutes=10-5*i)).isoformat()
         source = captures(directory, name, HOSTS, at)
-        snapshot = native(cli, env, "cache", "import", source, codes=(0,))["snapshot"]
+        imported = stdio_client.local_import("swtele", env, source, cli=cli)
+        require(imported["status"] == "ok" and imported["result"]["environment"] == "lab"
+                and not imported["result"]["dry_run"], "could not seed the selected lab")
+        snapshot = imported["result"]["snapshot"]
         result = native(cli, env, "ledger", "build", "--snapshot", snapshot)
         records.append({"snapshot": snapshot, "batch": result["batch"]["batch"]})
     require(records[0]["batch"] != records[1]["batch"], "batch identity was reused")
@@ -157,8 +159,7 @@ def compare_offline(client, cli, env, records):
     before, latest = records[0]["batch"], records[1]["batch"]
     actions = cli_actions(cli, env)
     tools = client.tools()
-    require(len(actions) == 71 and actions <= tools and all(n.startswith("swtele_") for n in tools),
-            f"catalog mismatch, {len(actions)} CLI actions; missing {actions - tools}")
+    covered = swtele_actions.verify_catalog(actions, tools)
     prompts = {p["name"] for p in client.send("prompts/list", {})["prompts"]}
     require(prompts == {"swtele_" + n for n in ("evidence", "endpoint", "forwarding", "health_review", "catalog_review")},
             "unexpected SWTele prompts")
@@ -206,125 +207,56 @@ def compare_offline(client, cli, env, records):
     check("history", [IPS[0]], {"target": IPS[0]})
     require(check("snapshot_show", [records[-1]["snapshot"]], {"target": records[-1]["snapshot"]}, batch=False),
             "missing snapshot")
-    print(f"MCP: {len(actions)} native actions, {len(tools)} tools, {len(prompts)} prompts; "
+    print(f"MCP: {len(covered)} of {len(actions)} CLI actions, {len(tools)} tools, {len(prompts)} prompts; "
           f"fixed-batch evidence, path, scoped routes, ambiguity, trends and change agree with CLI", flush=True)
     return actions
 
 
-def watch_request(client, args, token=None):
-    # A complete two-round SWTele operation outlives the common client's 60-second deadline.
-    url = urlsplit(client.url)
-    conn = http.client.HTTPConnection(url.hostname, url.port, timeout=180)
-    client.request += 1
-    params = {"name": "swtele_watch", "arguments": args}
-    if token is not None:
-        params["_meta"] = {"progressToken": token}
-    body = json.dumps({"jsonrpc": "2.0", "id": client.request, "method": "tools/call", "params": params})
-    conn.request("POST", url.path, body=body, headers=client.headers)
-    return conn
+def partial_resources(directory, cli, fixture):
+    env = setup(directory, ("127.0.0.1",))
+    at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    source = captures(directory, "memory", ("127.0.0.1",), at,
+                      extra={"show system resources": "Memory usage: 1000K total, 400K used, 600K free"})
+    with switch(directory, fixture, source / "127.0.0.1", env) as trace:
+        p = subprocess.run([cli, "devices", "id=LAB-EDGE", "--live", "--json"],
+                           cwd=directory, env=env, timeout=90, capture_output=True, text=True)
+        doc = json.loads(p.stdout)
+        (directory / "devices.json").write_text(p.stdout)
+        require(p.returncode == 1 and doc["status"] == "partial", "incomplete live resource query must be partial")
+        row, = doc["result"]
+        require(row["memory_percent"] == 40 and row["cpu_percent"] is None and row["score"] is None,
+                "memory must survive missing CPU without a health score")
+        received, = doc["evidence"]["devices"]
+        dims = {d["dimension"]: d["status"] for d in received["receipt"]["dimensions"]}
+        require(dims["memory"] == "complete" and dims["cpu"] in ("partial", "failed"),
+                "missing CPU and complete memory must be distinguishable")
+        require(trace_commands(trace).count("show system resources") == 1, "expected a single joint resource probe")
+    print("SSH: incomplete CPU evidence retained memory, left health unknown and exited 1.", flush=True)
 
 
-def watch_checks(client, trace):
-    def seen():
-        return trace_commands(trace).count("show system resources")
-    start = seen()
-    session = watch_request(client, {"rounds": 2, "every": "@every 1m"}, "bounded-rounds")
-    try:
-        response = session.getresponse()
-        body = response.read().decode()
-        require(response.getheader("Content-Type", "").startswith("text/event-stream"), "watch progress requires SSE")
-        messages = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:") and line[5:].strip()]
-        msg = next(msg for msg in messages if msg.get("id") == client.request)
-        updates = [m["params"] for m in messages if m.get("method") == "notifications/progress"]
-        require(all(p["progressToken"] == "bounded-rounds" for p in updates)
-                and [p["progress"] for p in updates] == list(range(1, len(updates) + 1)), "invalid progress sequence")
-        events = [p["_meta"]["gatework.dev/progress"] for p in updates]
-        require([e["completed"] for e in events if e["kind"] == "round"] == [1, 2],
-                "watch did not report each completed native round")
-        result = msg["result"]["structuredContent"]["result"]
-        require(result["rounds"] == 2 and result["failed"] == 0 and len(result["receipts"]) == 2 and seen() == start+2,
-                f"bounded watch failed: {result}")
-    finally:
-        session.close()
-    cancellation = cancel_watch(client, trace)
-    return {"two_rounds": result, **cancellation}
-
-
-def cancel_watch(client, trace):
-    # Start the disconnect timer after the first receipt has been persisted.
-    # A slow collection can continue well past the first SSH command.
-    history_dir = trace.parent / "data/v1/environments/lab/tools/swtele/runs/runs"
-    history, = history_dir.glob("swtele.watch-*.json")
-    before = len(json.loads(history.read_text()))
-    start = trace_commands(trace).count("terminal length 0")
-    session = watch_request(client, {"rounds": 3, "every": "@every 1m"})
-    try:
-        until = time.monotonic() + 45
-        while len(json.loads(history.read_text())) == before and time.monotonic() < until:
-            time.sleep(0.1)
-        persisted = json.loads(history.read_text())
-        require(len(persisted) == before + 1 and persisted[-1]["status"] == "succeeded"
-                and trace_commands(trace).count("terminal length 0") == start + 1,
-                "watch cancellation test did not finish the first round")
-        session.sock.shutdown(socket.SHUT_RDWR)
-    finally:
-        session.close()
-    time.sleep(64)
-    sessions = trace_commands(trace).count("terminal length 0")
-    require(sessions == start + 1 and len(json.loads(history.read_text())) == before + 1,
-            "HTTP client disconnect left an active sampler")
-    return {"cancelled_after": 1, "last_completed": persisted[-1], "post_disconnect_samples": sessions - start - 1}
-
-
-def online(directory, binary, fixture):
+def online(directory, cli, binary, fixture):
     env = setup(directory, ("127.0.0.1",))
     capture = captures(directory, "after", ("127.0.0.1",), datetime.datetime.now(datetime.timezone.utc).isoformat())
-    with mcp_service(binary, directory, env | {"NC_DEVICE_USERNAME": "fixture", "NC_DEVICE_PASSWORD": "fixture"},
-                     "collect") as (client, _):
-        with switch(directory, fixture, capture / "127.0.0.1", env) as trace:
+    with switch(directory, fixture, capture / "127.0.0.1", env) as trace:
+        with mcp_service(binary, directory, env, "collect") as (client, _):
             preview = client.call("swtele_collect_preview", {})["result"]
             require(preview["devices"][0]["device"]["mgmt"] == "127.0.0.1" and not trace_commands(trace),
                     f"collect preview contacted the switch or selected the wrong scope: {preview}")
-            row = client.call("swtele_collect", {})["result"]["collect"]
-            require(row["collected"] == 1 and row["receipts"][0]["stored"] and row["collection_id"], "missing live receipt")
+            schema = client.tool_schemas()["swtele_refresh"]
+            require("select" in schema["required"] and "max-age" not in schema["properties"],
+                    "supplemental collection needs a selector and must not reuse prior evidence")
+            # Seed an existing collection as an operator, then prove that the
+            # sole MCP collection route reads the fixture once and publishes a new ID.
+            row = native(cli, env, "collect", "id=LAB-EDGE", "--native-only")["collect"]
+            require(row["collected"] == 1 and row["receipts"][0]["stored"] and row["collection_id"],
+                    "missing local CLI collection receipt")
             arp = replay_checks.verify_replay(client, "swtele", DEVICES[0], "arp", lambda: trace_commands(trace),
                                               "show ip arp vrf all")
             require(arp["ip"] == IPS[0] and not arp["incomplete"], "unexpected ARP model")
-            if client.stdio:
-                once = stdio_client.watch(client, "swtele")
-                observed = {"ticket": once["id"]}
-            else:
-                once = client.call("swtele_watch", {})["result"]
-                require(once["rounds"] == 1 and once["failed"] == 0 and len(once["receipts"]) == 1,
-                        "default HTTP watch did not return one round")
-                bad = client.send("tools/call", {"name": "swtele_watch", "arguments": {"rounds": 0}})
-                require(bad.get("isError"), "zero HTTP watch rounds accepted")
-                observed = watch_checks(client, trace)
-            # Each fresh query is scoped to the single loopback fixture. Keep both
-            # modes in the route matrix; they have distinct collection semantics.
-            fields = {"device": {"target": "127.0.0.1"}, "locate": {"target": IPS[0]},
-                      "route": {"target": "203.0.113.8"}, "path_access": {"target": IPS[0]},
-                      "path": {"source": IPS[0], "destination": IPS[1]}}
-            queries = ("assets_hardware assets_optics assets_software capacity device devices discover endpoints "
-                       "errors flap health locate optics path path_access port report risk route topology topology_map topology_peers").split()
-            for name in queries:
-                for suffix in ("live", "collect"):
-                    args = {"select": ["id=LAB-EDGE"], **fields.get(name, {})}
-                    response = client.call(f"swtele_{name}_{suffix}", args)
-                    require(response["result"] is not None, f"{name}_{suffix} omitted its result")
             require(all(c.startswith(("show ", "terminal ")) or c in ("", "exit") for c in trace_commands(trace)),
                     "collection issued a write command")
-        if client.stdio:
-            return {"collect": row, "watch": {"status": "ok", "single_round": once, **observed}}
-        response = client.send("tools/call", {"name": "swtele_watch", "arguments": {}})
-        failure = response["structuredContent"]
-        require(failure["result"]["failed"] == 1 and failure["result"]["receipts"][0]["status"] == "failed",
-                f"lost failed watch round: {failure}")
-    print("SSH: preview made no connection, captured LAB-EDGE and completed one and two actual rounds. "
-          "Cancellation stopped subsequent SSH sampling; offline fixture returned a failed receipt.", flush=True)
-    return {"collect": {"status": "ok", "collection_id": row["collection_id"], "collected": row["collected"],
-                        "source": row["receipts"][0]["source"], "stored": row["receipts"][0]["stored"]},
-            "watch": {"status": "ok", "single_round": once, "offline_round": failure["result"], **observed}}
+    print("SSH: preview stayed offline, native collection and scoped refresh each read the loopback fixture. "
+          "Pinned replay issued no commands.", flush=True)
 
 
 def codex_job(url, token, directory, prompt, required):
@@ -394,8 +326,7 @@ def action_sweep(directory, cli, binary):
     env, records = seed(directory, cli)
     batch = records[-1]["batch"]
     with mcp_service(binary, directory, env, "") as (reader, _):
-        for name, args in [("collect", {}), ("refresh", {"select": ["id=absent"]}),
-                           ("watch", {}), ("topology_export", {"batch": batch})]:
+        for name, args in [("refresh", {"select": ["id=absent"]}), ("topology_export", {"batch": batch})]:
             reader.denied("swtele_" + name, args)
     with mcp_service(binary, directory, env, "collect,plan") as (client, _):
         formats = [("topology", "mermaid"), ("topology", "dot"), ("discover", "yaml"),
@@ -403,7 +334,7 @@ def action_sweep(directory, cli, binary):
         for name, fmt in formats:
             doc = client.call("swtele_" + name + "_export", {"batch": batch, "format": fmt})
             ref, = doc["artifacts"]
-            root = directory / "data/v1/environments/lab/artifacts"
+            root = swtele_actions.environment_dir(directory) / "artifacts"
             path = (root / ref).resolve()
             require(not Path(ref).is_absolute() and path.is_relative_to(root), "export escaped artifact root")
             actual = path.read_bytes()
@@ -419,14 +350,15 @@ def action_sweep(directory, cli, binary):
             if fmt == "json":
                 actual, expected = json.loads(actual), json.loads(expected)
                 require(actual.pop("generated") and expected.pop("generated"), "missing report generation times")
+                require(actual.pop("request_id") and expected.pop("request_id"), "missing report request IDs")
             require(actual == expected and expected, f"{name} {fmt} export differs from native")
-        root = directory / "data/v1/environments/lab/artifacts"
+        root = swtele_actions.environment_dir(directory) / "artifacts"
         (root / "candidate.yml").write_text("environment: lab\n")
-        for name, args in (("ledger_prune_preview", {}), ("cache_import_preview", {"file": "after"}),
+        for name, args in (("ledger_prune_preview", {}),
                            ("settings_import_preview", {"file": "candidate.yml", "replace": True})):
             result = client.call("swtele_" + name, args)
             require(result["result"] is not None, name + " returned no preview")
-        return runpy.run_path(str(ROOT / "scripts/swtele_actions.py"))["verify_actions"](
+        swtele_actions.verify_actions(
             client, cli, env, records, cli_actions(cli, env))
 
 
@@ -459,15 +391,15 @@ def main():
         directory = lab / "offline"
         env, records = seed(directory, cli)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            ssh = pool.submit(online, lab / "ssh", binary, fixture)
+            ssh = pool.submit(online, lab / "ssh", cli, binary, fixture)
             sweep = pool.submit(action_sweep, lab / "actions", cli, binary)
             with mcp_service(binary, directory, env, "collect") as (client, token):
                 compare_offline(client, cli, env, records)
                 if not args.skip_codex:
                     codex_checks(client, token, directory, records)
-            action_report = sweep.result()
-            online_results = ssh.result()
-            runpy.run_path(str(ROOT / "scripts/swtele_actions.py"))["finish_report"](action_report, online_results)
+            sweep.result()
+            ssh.result()
+            partial_resources(lab / "partial", cli, fixture)
         print(f"Passed with server SHA-256 {hashlib.sha256(binary.read_bytes()).hexdigest()}\n"
               f"Lab: {lab}\nEvidence: {json.dumps(records)}")
 

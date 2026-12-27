@@ -9,7 +9,7 @@ import (
 	nd "github.com/gatework/go-netdisco"
 	z "github.com/gatework/go-zabbix"
 	"github.com/gatework/net-mcp/internal/netdisco"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func (r *Runtime) query(ctx context.Context, module, name string, q request, w window, rows []target, started time.Time) (response, error) {

@@ -5,7 +5,6 @@ package querycli
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -17,11 +16,11 @@ import (
 	"time"
 
 	"github.com/gatework/net-mcp/internal/observe"
-	"github.com/gatework/netops/bootstrap"
-	"github.com/gatework/netops/cli"
-	"github.com/gatework/netops/failure"
-	"github.com/gatework/netops/operator"
-	"github.com/gatework/netops/term"
+	"github.com/gatework/netops/v2/bootstrap"
+	"github.com/gatework/netops/v2/cli"
+	"github.com/gatework/netops/v2/failure"
+	"github.com/gatework/netops/v2/operator"
+	"github.com/gatework/netops/v2/term"
 )
 
 // Main runs a standalone query process and releases signal handlers before exit.
@@ -67,7 +66,7 @@ func Run(ctx context.Context, name string, args []string, out, diag io.Writer) i
 	if err != nil {
 		return emit(out, diag, machine, rejected(in.op.ID, bootstrap.ErrConfig))
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(term.WithRequest(ctx), time.Minute)
 	defer cancel()
 	started := time.Now()
 	doc, err := in.call(ctx)
@@ -76,6 +75,8 @@ func Run(ctx context.Context, name string, args []string, out, diag io.Writer) i
 			err = ctx.Err()
 		}
 		doc = rejected(in.op.ID, err)
+	} else if doc["schema"] == term.OperationSchema {
+		doc = queryDocument(in.op.ID, doc)
 	}
 	status, _ := doc["status"].(string)
 	level := slog.LevelInfo
@@ -85,7 +86,7 @@ func Run(ctx context.Context, name string, args []string, out, diag io.Writer) i
 		level = slog.LevelWarn
 	}
 	logger.LogAttrs(context.WithoutCancel(ctx), level, "operation", slog.String("operation", in.op.ID),
-		slog.String("request_id", rand.Text()), slog.String("stage", "finished"),
+		slog.String("request_id", term.RequestID(ctx)), slog.String("stage", "finished"),
 		slog.String("status", status), slog.Int64("duration_ms", time.Since(started).Milliseconds()))
 	return emit(out, diag, machine, doc)
 }
@@ -143,6 +144,27 @@ func (in *invocation) call(ctx context.Context) (object, error) {
 		return nil, operator.ErrResult
 	}
 	return registry.Call(ctx, in.op.ID, in.args, operator.Grants{"collect": true})
+}
+
+func queryFailed(doc object) bool {
+	switch doc["status"] {
+	case "denied", "invalid", "failed", "interrupted":
+		return true
+	}
+	return false
+}
+
+// Keep the six-field CLI contract independent of the MCP transport envelope.
+// Only project fields covered by the query schema.
+func queryDocument(id string, doc object) object {
+	schema, status := id+".v1", doc["status"]
+	if queryFailed(doc) {
+		schema, status = id+".error.v1", "error"
+	}
+	return object{
+		"schema": schema, "status": status, "result": doc["result"],
+		"issues": doc["issues"], "evidence": doc["evidence"], "next_actions": doc["next_actions"],
+	}
 }
 
 func success(id string, v any) object {

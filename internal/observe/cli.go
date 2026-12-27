@@ -2,7 +2,7 @@ package observe
 
 import (
 	"github.com/gatework/net-mcp/internal/netdisco"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // QueryCatalog describes the public query syntax before credentials are loaded.

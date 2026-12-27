@@ -18,7 +18,7 @@ verify-routes:
 
 .PHONY: verify-managed
 verify-managed:
-	@set -e; for module in fabric wireless baseline firemon netops; do python3 scripts/verify-managed-change.py $(if $(MCP_BINARY),--net-mcp "$(MCP_BINARY)") --module "$$module"; done
+	@set -e; for module in fabric wireless baseline swtele firemon netops; do python3 scripts/verify-managed-change.py $(if $(MCP_BINARY),--net-mcp "$(MCP_BINARY)") --module "$$module"; done
 	python3 scripts/verify-managed-bam.py $(if $(MCP_BINARY),--net-mcp "$(MCP_BINARY)")
 
 .PHONY: verify-routing verify-routing-codex

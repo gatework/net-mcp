@@ -7,6 +7,7 @@ import (
 
 // The wiring fixture models the one port in the synthetic assignment sheet.
 type fixtureDevice struct {
+	hostname                  string
 	mu                        sync.Mutex
 	wiring                    bool
 	wireless, blocked, kicked bool

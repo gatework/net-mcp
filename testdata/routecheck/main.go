@@ -82,7 +82,7 @@ func check(domain, path string, required []string) error {
 			}
 		}
 		status, _ := row.Document["status"].(string)
-		if status != "" && !slices.Contains([]string{"invalid", "failed", "error", "interrupted"}, status) && row.Document["result"] != nil {
+		if slices.Contains([]string{"ok", "partial", "findings", "needs_review", "requires_operator"}, status) && row.Document["result"] != nil {
 			success[row.Tool] = true
 		}
 	}

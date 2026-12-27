@@ -1,28 +1,34 @@
 # SWTele 的 CLI 与 MCP 覆盖
 
-`/mcp/swtele` 提供当前环境的交换机遥测。以 `swtele v0.16.0` 的 71 个原生业务动作为基准。验收读取 CLI 的真实帮助树，包括本身也可执行的 `path`、`risk`、`topology`，再比对 HTTP 工具目录。71 个基础动作包含 47 个读取、19 个人工交接、4 个采集或证据入库动作和 1 个监听。22 个查询分别提供实时读取及采集后查询版本，另有 4 个预览和 3 个导出，合计 122 个工具。用 `tools/list` 查看具体参数。
+`/mcp/swtele` 面向当前环境提供离线分析和限定范围的补采。按完整目录计算，71 项原生 CLI 操作中有 47 项读取和 19 项人工交接进入 MCP。再加上 4 项预览、3 项导出、3 项采集记录查询和 1 项补采，共 77 个工具。服务、角色和资源范围会进一步限制调用方可见的工具。
 
 | 运维任务 | 工具及行为 |
 |---|---|
-| 取证与建账 | `swtele_snapshot_list`、`swtele_snapshot_show` 核对运行态或配置快照。用 `swtele_cache_import_preview` 预览工件目录，正式导入取得快照 ID。用 `swtele_ledger_build` 将运行快照和可选的配置快照、转发表工件发布为批次。导入、建账、历史回填需要 `collect`。 |
-| 离线定位 | 先用 `swtele_ledger_list` 的 `latest` 标记选定批次。对同一 `batch` 调用 `swtele_locate`、`swtele_path_access`、`swtele_path`，可按命令支持的站点、VRF、VLAN 或 VNI 缩小范围。`target` 查单个终端，`targets` 可批量定位。用 ARP、FDB、EVPN 表和终端历史说明每一段的来源。 |
+| 取证与建账 | 用 `swtele_snapshot_list`、`swtele_snapshot_show` 核对快照，`swtele_cache_import_preview` 可预览工件目录。正式导入由运维人员在本地执行 `swtele cache import`，再用 `swtele ledger build --snapshot ID` 发布批次。 |
+| 离线定位 | 用 `swtele_ledger_list` 的 `latest` 标记选定批次。固定同一个 `batch` 调用 `swtele_locate`、`swtele_path_access`、`swtele_path`，按支持的站点、VRF、VLAN 或 VNI 缩小范围。`target` 查单个终端，`targets` 可批量定位。用 ARP、FDB、EVPN 表和终端历史说明每一段的来源。 |
 | 路由与邻接 | `swtele_route` 支持 IP 和 CIDR，按设备和 VRF 核查转发出口。`swtele_topology` 查询物理邻接，`swtele_topology_peers` 核对协议会话，`swtele_topology_map` 比对发现的链路和手工记录。 |
 | 检查与变化 | `swtele_ledger_diff` 接收 `from`、`to` 两个批次并保留不可比较项。用 `swtele_devices`、`swtele_port`、资产、终端、风险、光模块、错包、抖动及趋势工具核对设备、端口和观测窗口。明细裁剪、设备漏采和完整空表分别记录。 |
-| 补采与监听 | `swtele_collect_preview` 查看当前有效清单和命令范围。实际采集、各查询的 `_live` 和 `_collect` 版本、监听都需要 `collect`。已配置 Netdisco 时也只使用现有清单。HTTP `swtele_watch` 的首轮立即运行，多轮传正整数 `rounds`；`every` 接受原生五字段 cron 或 `@every 1m` 等表达式。响应含逐轮回执和失败数，断开请求会停止后续轮次。stdio 使用会话任务票据。 |
-| 清单与维护 | 设备、网络范围、子网、拓扑节点和链路可直接查询。新增、更新、移除、恢复、Netdisco 同步、正式裁剪、安装设置均返回 `requires_operator`。执行命令见 `result.cli` 参数数组，HTTP 的命令带绑定环境。设置文件用工件目录下的相对位置，在该目录执行交接命令。裁剪和设置安装各有独立预览。 |
-| 导出 | `swtele_report_export` 生成 JSON、文本或 Markdown，`swtele_topology_export` 生成 Mermaid 或 DOT，`swtele_discover_export` 生成候选清单 YAML。导出需要 `plan`，`artifacts` 返回新文件的相对引用。 |
+| 补采与复核 | `swtele_collect_preview` 预览设备和命令范围。获得授权后，向 `swtele_refresh` 传入显式 `select`，例如 `["id=LAB-EDGE"]`。记录返回的 `collection_id`，通过 `swtele_members` 取得 `device_key`，再用 `swtele_model` 分页复核运行态表。`swtele_collections` 用于查找历史采集记录。 |
+| 清单与维护 | 新增、更新、移除、恢复、Netdisco 同步、正式裁剪、安装设置均返回 `requires_operator`。交接命令见 `result.cli` 参数数组。HTTP 的命令带绑定环境。裁剪和设置安装各有独立预览。 |
+| 导出 | `swtele_report_export` 生成 JSON、文本或 Markdown，`swtele_topology_export` 生成 Mermaid 或 DOT，`swtele_discover_export` 生成候选清单 YAML。托管环境要求 `plan` 和 `save`，`artifacts` 返回新文件的相对引用。 |
+
+**权限边界**　除 `swtele_refresh` 外，MCP 只公开 `read`、`plan` 和 `operator_cli` 三类操作。补采需要 `collect` 权限，目标为 1 至 50 台，清单包含多台设备时不能覆盖整份清单。补采仅针对本模块设备，不复用旧批次。采集记录的 `collection_id` 与台账的 `batch` 用途不同。
+
+即使获得采集权限，MCP 也不会公开 `swtele_collect`、`swtele_watch`、`swtele_cache_import`、`swtele_ledger_build`、`swtele_ledger_backfill` 或各查询的 `_live`、`_collect` 变体。全量采集、定时监听和历史回填由运维人员通过本地 CLI 执行。
 
 ## 复测
 
-从 net-mcp 根目录执行。本次接入使用相邻工作区中的操作声明。正式构建需要所依赖模块发布带环境绑定入口的版本。复测使用已登录的 Codex CLI 和同一父目录下的套件源码。`--lab` 需指定新目录；加 `--skip-codex` 可仅运行确定性检查。
+从 net-mcp 根目录执行。复测依赖同一父目录下的套件源码。`--lab` 需指定新目录。以下命令仅使用合成数据和本机回环 SSH 夹具。如需额外验证 Codex 调用，可在登录 Codex CLI 后移除 `--skip-codex`。
 
 ```sh
 make build-local
 make check-local
-python3 scripts/verify-swtele.py --lab bin/swtele-delivery
+python3 scripts/verify-swtele.py --lab bin/swtele-delivery --skip-codex
 ```
 
-验收保留用于本次测试的二进制、两个批次及其快照 ID（`offline/batches.json`）、Codex 调用回执（`offline/codex-calls.jsonl`）、逐动作验收表（`actions/action-results.json`）和回环交换机的 SSH 命令轨迹（`ssh/ssh-commands.log`）。清单维护用例核对带设备及站点的命令，并回读清单。多轮监听和断线测试跨越真实的一分钟采样间隔。
+验收脚本先用本地 CLI 导入合成快照并建账，再逐项核对 MCP 读取和人工交接。回环测试用本地 CLI 采集一轮，调用 `swtele_refresh` 复采单台设备，检查采集 ID 发生变化且固定记录查询不再发送设备命令。工具清单需要与允许的操作逐项匹配。
+
+保留的结果包括二进制、两个批次及其快照 ID（`offline/batches.json`）、66 项原生命令对应的验收表（`actions/action-results.json`）和回环 SSH 命令轨迹（`ssh/ssh-commands.log`）。另一个回环场景只返回内存读数。`partial/devices.json` 应显示 `partial`、内存使用率 40、CPU 和健康分为空，命令退出码为 1。启用 Codex 验证时还会生成 `offline/codex-calls.jsonl`。
 
 ## 在共享 lab 中使用 Codex
 

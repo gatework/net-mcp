@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestCrossEndpointSuggestionUsesTargetScope(t *testing.T) {

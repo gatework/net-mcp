@@ -17,7 +17,6 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 fabric = runpy.run_path(str(ROOT / "scripts/verify-fabric.py"))
-switch = runpy.run_path(str(ROOT / "scripts/verify-swtele.py"))["switch"]
 MCP, require = fabric["MCP"], fabric["require"]
 
 
@@ -105,56 +104,38 @@ def confirm(binary, sock, change, target):
         os.close(fd)
 
 
-def exercise(directory, mcp=None):
-    mcp = mcp or build(directory, "./cmd/net-mcp", "net-mcp")
-    cli = build(directory, "github.com/gatework/fabric/cmd/fabric", "fabric")
-    ssh = build(directory, "./testdata/stoneos", "device")
-    workspace = directory / "lab"
-    env = fabric["setup"](workspace, module_source("fabric"), live=True)
-    artifacts = fabric["artifact_dir"](workspace)
-    captures = artifacts / "captures"
-    capture = captures / "127.0.0.1"
-    native = fabric["native"]
-    snapshot = native(cli, workspace, "cache", "import", str(captures))["snapshot"]
-    fabric["settings"](workspace, snapshot)
-    ref = native(cli, workspace, "assign", "--save", "--file", str(artifacts / "wiring.yaml"))["plan_id"]
-    for i, (cmd, value) in enumerate([("show bgp ipv4 unicast summary vrf all", "BGP summary information for VRF PROD"),
-                                      ("show ip route summary vrf all", "IP Route Table for VRF PROD")], 20):
-        (capture / f"{i}.json").write_text(json.dumps({"command": cmd}))
-        (capture / f"{i}.txt").write_text(value)
-    deploy = directory / "fixture-deploy.env"
-    deploy.write_text("NC_DEVICE_USERNAME=fixture\nNC_DEVICE_PASSWORD=fixture\n")
-    deploy.chmod(0o600)
-    env["GATEWORK_DEPLOY_ENV_FILE"] = str(deploy)
-    with switch(workspace, ssh, capture, env, mode="--nxos-wiring") as trace, service(mcp, env, directory) as (url, sock, token):
-        bearer = token("alice")
-        admin = MCP(url, bearer)
-        unified = MCP(url.rsplit("/", 1)[0], bearer)
-        reader = MCP(url.rsplit("/", 1)[0], token("reader"))
-        require("fabric_change_prepare" in admin.tools() and "fabric_change_execute" not in reader.tools(), "catalog role isolation failed")
-        restricted = MCP(url, token("alice", "--scope", "id=unauthorized"))
-        reply = restricted.send("tools/call", {"name": "fabric_change_prepare", "arguments": {"reference": ref}})
-        require(reply.get("isError"), "out-of-scope target reached preparation")
-        prepared = unified.call("fabric_change_prepare", {"reference": ref})["result"]
-        require(prepared["status"] == "pending" and prepared["reference"] == ref, "missing immutable prepared plan")
-        args = {"change_id": prepared["change_id"]}
-        early = admin.send("tools/call", {"name": "fabric_change_execute", "arguments": args})
-        require(early.get("isError") and trace.stat().st_size == 0, "device contacted before confirmation")
-        confirm(mcp, sock, prepared, fabric["LIVE_SWITCH"])
-        delegated = unified.send("tools/call", {"name": "netops_operation_run", "arguments":
-            {"operation": "fabric.change.execute", "arguments": args}})
-        require(delegated.get("isError") and trace.stat().st_size == 0, "generic dispatch reached a confirmed write")
-        executed = unified.call("fabric_change_execute", args)["result"]
-        require(executed["status"] == "completed" and executed["receipt"], f"native execution failed: {executed}")
-        mark = trace.stat().st_size
-        duplicate = admin.call("fabric_change_execute", args)["result"]
-        require(mark > 0 and trace.stat().st_size == mark and executed == duplicate, "retry wrote a second time")
-        proof = unified.call("netops_operation_run", {"operation": "fabric.change.verify",
-            "arguments": {"reference": executed["receipt"]}})["result"]
-        require(proof["switches"][0]["status"] == "verified", "readback failed")
-        audit = subprocess.check_output([mcp, "audit", "export", "--socket", sock, "--change", prepared["change_id"]])
-        require(b"change.receipt" in audit and b"change.result" in audit and b"fabric.change.verify" in audit, "missing durable native audit link")
-    print("Fabric verified: scoped discovery, independent approval, single SSH write, native readback and audit.")
+def verify_device_boundary(directory, module, binary=None):
+    """Device domains have no remote prepare or execution path, even as admin."""
+    binary = binary or build(directory, "./cmd/net-mcp", "net-mcp")
+    env = fabric["setup"](directory / "lab", module_source("fabric"))
+    forbidden = {module + "_change_prepare", module + "_change_execute"}
+    if module != "netops":
+        forbidden.add(module + "_cache_import")
+    with service(binary, env, directory, module) as (url, _, token):
+        for actor in ("alice", "reader"):
+            bearer = token(actor)
+            for endpoint in (url, url.rsplit("/", 1)[0]):
+                client = MCP(endpoint, bearer)
+                tools = client.tools()
+                if endpoint == url:
+                    require(any(name.startswith(module + "_") for name in tools), "empty domain projection")
+                else:
+                    require("netops_operation_search" in tools, "missing unified catalog")
+                    for op in forbidden:
+                        key = op.replace("_", ".")
+                        reply = client.send("tools/call", {"name": "netops_operation_search",
+                                                           "arguments": {"query": key}})
+                        hits = reply["structuredContent"]["matches"]
+                        require(all(row.get("id") != key for row in hits), "local action listed in compact search")
+                        try:
+                            denied = client.send("tools/call", {"name": "netops_operation_run",
+                                                                "arguments": {"operation": key, "arguments": {}}})
+                        except RuntimeError as error:
+                            require("tool unavailable" in str(error), "unexpected MCP routing failure")
+                        else:
+                            require(denied.get("isError"), "local action reached compact dispatch")
+                require(not forbidden.intersection(tools), "device write exposed to MCP")
+    print(module, "operator-only execution verified for both HTTP endpoints", flush=True)
 
 
 def execute_fixture(binary, module, directory, env, reference, target, trace, terminal, manual_step=None):
@@ -190,90 +171,21 @@ def execute_fixture(binary, module, directory, env, reference, target, trace, te
 
 
 def verify_module(directory, module, mcp=None):
-    fixture_name = "baseline" if module == "netops" else module
-    fixture = runpy.run_path(str(ROOT / f"scripts/verify-{fixture_name}.py"))
+    if module != "firemon":
+        verify_device_boundary(directory, module, mcp)
+        return
+    fixture = runpy.run_path(str(ROOT / "scripts/verify-firemon.py"))
     mcp = mcp or build(directory, "./cmd/net-mcp", "net-mcp")
-    package = "netops-cli" if module == "netops" else module
+    package = module
     cli = build(directory, f"github.com/gatework/{package}/cmd/{module}", module)
     ssh = build(directory, "./testdata/stoneos", "device")
     lab = directory / "lab"
-    if module == "firemon":
-        def managed(env, ref, trace):
-            _, proof = execute_fixture(mcp, module, directory, env, ref, "LAB", trace, {"unconfirmed"})
-            return proof
-        fixture["check_live"](mcp, cli, ssh, lab, managed=managed)
-        return
-    source = module_source(fixture_name)
-    fixture["setup"](lab, source, live=True)
-    trace = lab / "ssh.log"
-    if module == "wireless":
-        snapshot = fixture["pinned"](cli, lab, "captures")
-        with fixture["controller"](ssh, lab) as (_, env):
-            planned = fixture["native"](cli, lab, ["change", "--plan", "--action", "block", "--save",
-                        "--snapshot", snapshot, "--file", str(fixture["artifact_dir"](lab) / "stations.txt")], env)
-            _, proof = execute_fixture(mcp, module, directory, env, planned["result"]["plan_id"],
-                                    "ac1", trace, {"completed"})
-            steps = proof["result"]["steps"]
-            require([r["status"] for r in steps] == ["verified", "verified"], f"wireless readback: {steps}")
-    elif module == "netops":
-        host = fixture["HOST"]
-        native = fixture["native"]
-        with fixture["switch"](ssh, lab, source) as (_, env):
-            env = {k: v for k, v in env.items() if not k.startswith("NETOPS_")}
-            env.update(NETOPS_DEVICE_USERNAME="fixture", NETOPS_DEVICE_PASSWORD="fixture", EXPECT_RECORD="off")
-            backup = lab / "backup"
-            backup.mkdir()
-            # NetOps Config returns the command body without its framing terminal newline.
-            captured = (lab / "switch/initial.txt").read_bytes().removesuffix(b"\n")
-            (backup / f"{host}-127.0.0.1.txt").write_bytes(captured)
-            snapshot = native(cli, lab, "cache", "import", str(backup), env=env, codes=(0,))["result"]["snapshot"]
-            line = "ntp-service unicast-server 198.51.100.50"
-            script = directory / "reviewed.txt"
-            script.write_text(f"system-view\n{line}\nreturn\n")
-            plan = native(cli, lab, "change", "--plan", "--kind", "deploy", "--snapshot", snapshot, "--select", host,
-                          "--script", str(script), env=env, codes=(0,))["result"]
-            _, proof = execute_fixture(mcp, module, directory, env, plan["digest"], host, trace, {"completed"})
-            require(proof["result"]["state"] == "verified" and fixture["commands"](lab).count(line) == 1,
-                    "NetOps script was not verified exactly once")
-    else:
-        host = fixture["HOST"]
-        with fixture["switch"](ssh, lab, source) as (_, env):
-            backup = lab / "backup"
-            backup.mkdir()
-            (backup / f"{host}-127.0.0.1.txt").write_bytes((lab / "switch/running.txt").read_bytes())
-            snapshot = fixture["native"](cli, lab, "cache", "import", str(backup), env=env)["result"]["snapshot"]
-            plan = fixture["native"](cli, lab, "change", "--plan", "--snapshot", snapshot,
-                                     "--select", host, "--check", "ntp.servers", env=env)["result"]
-            # This release has no qualified automatic writers. A confirmed
-            # manual plan registers an attempt and never writes the switch.
-            require(plan["waves"] == 0 and plan["actions"] == {"manual": 1}, "expected a manual-only NTP plan")
 
-            def manual_step(client, receipt):
-                recorded = fixture["native"](cli, lab, "change", "--show", receipt, env=env, codes=(0,))["result"]
-                require(recorded["plan"] == plan["digest"] and recorded["status"] == "incomplete"
-                        and recorded["action_counts"] == {"manual": 1}, "unexpected manual receipt")
-                review = fixture["native"](cli, lab, "change", "--show", plan["digest"], env=env, codes=(0,))["result"]
-                device, = review["devices"]
-                require(device["device"]["mgmt"] == "127.0.0.1" and review["snapshot"] == snapshot
-                        and review["environment"] == "lab", "manual action not bound to the fixture")
-                action, = device["actions"]
-                prior = client.call("baseline_change_verify", {"reference": receipt})["result"]
-                require(prior["source_execution_id"] == receipt and prior["status"] == "incomplete" and
-                        not prior["devices"][host]["config_verified"], "uncorrected switch reported verified")
-                fixture["manual_ntp"](lab, action)
+    def managed(env, ref, trace):
+        _, proof = execute_fixture(mcp, module, directory, env, ref, "LAB", trace, {"unconfirmed"})
+        return proof
 
-            run, proof = execute_fixture(mcp, module, directory, env, plan["digest"], host, trace,
-                                         {"unconfirmed"}, manual_step)
-            require(proof["result"]["source_execution_id"] == run["receipt"] and
-                    proof["result"]["devices"][host]["config_verified"] and proof["result"]["devices"][host]["business_verified"],
-                    "baseline readback failed")
-            reads = fixture["commands"](lab)
-            require(reads.count("display current-configuration") >= 2 and
-                    all(c.startswith(("display ", "screen-length ")) or c == "quit" for c in reads),
-                    "manual verification must be read-only")
-            print("baseline verified: peer approval, manual-only receipt, fixture correction and read-only verification")
-            return
-    print(module, "verified through independent peer confirmation, one device write, and readback", flush=True)
+    fixture["check_live"](mcp, cli, ssh, lab, managed=managed)
 
 
 if __name__ == "__main__":
@@ -281,13 +193,11 @@ if __name__ == "__main__":
     parser.add_argument("--net-mcp", type=Path, help="test this installed or extracted net-mcp executable")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--handoff-only", action="store_true", help="verify an older build without a device executor rejects managed writes")
-    mode.add_argument("--module", choices=["fabric", "wireless", "baseline", "firemon", "netops"], default="fabric")
+    mode.add_argument("--module", choices=["fabric", "wireless", "baseline", "swtele", "firemon", "netops"], default="fabric")
     args = parser.parse_args()
     binary = args.net_mcp.resolve(strict=True) if args.net_mcp else None
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="managed-") as temp:
         if args.handoff_only:
             verify_handoff_only(Path(temp), binary)
-        elif args.module == "fabric":
-            exercise(Path(temp), binary)
         else:
             verify_module(Path(temp), args.module, binary)

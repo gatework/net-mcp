@@ -14,8 +14,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/bootstrap"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/bootstrap"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestStdioGrantedSuggestionsAndNormalizedStatus(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/gatework/net-mcp/internal/querycli"
-	"github.com/gatework/netops/term"
+	"github.com/gatework/netops/v2/term"
 )
 
 func runCommand(ctx context.Context, args []string, out, diag io.Writer) int {

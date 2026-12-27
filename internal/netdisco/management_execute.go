@@ -15,7 +15,7 @@ import (
 
 	sdk "github.com/gatework/go-netdisco"
 	"github.com/gatework/net-mcp/internal/netdiscochange"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // The upstream user endpoint can create missing users even on revoke.

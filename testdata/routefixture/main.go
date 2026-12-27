@@ -8,12 +8,13 @@ import (
 	"os"
 	"time"
 
-	"github.com/gatework/netops/cache"
-	"github.com/gatework/netops/capture"
-	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/failure"
-	"github.com/gatework/netops/store/environment"
-	"github.com/gatework/netops/store/journal"
+	"github.com/gatework/netops/v2/cache"
+	"github.com/gatework/netops/v2/capture"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/evidence"
+	"github.com/gatework/netops/v2/failure"
+	"github.com/gatework/netops/v2/store/environment"
+	"github.com/gatework/netops/v2/store/journal"
 )
 
 func main() {
@@ -21,11 +22,13 @@ func main() {
 	var err error
 	switch {
 	case len(os.Args) == 3 && os.Args[1] == "evidence":
-		err = evidence(ctx, os.Args[2], time.Now().UTC().Truncate(time.Second))
+		err = seedEvidence(ctx, os.Args[2], time.Now().UTC().Truncate(time.Second))
 	case len(os.Args) == 3 && os.Args[1] == "routing":
-		err = evidence(ctx, os.Args[2], time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC))
+		err = seedEvidence(ctx, os.Args[2], time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC))
 	case len(os.Args) == 3 && os.Args[1] == "routing-ledger":
 		err = routingLedger(ctx, os.Args[2])
+	case len(os.Args) == 4 && os.Args[1] == "export":
+		err = exportRuntime(ctx, os.Args[2], os.Args[3])
 	case len(os.Args) == 4 && os.Args[1] == "attempt":
 		var a *journal.Attempt
 		a, err = journal.StartAttempt(ctx, os.Args[2], os.Args[3])
@@ -34,7 +37,7 @@ func main() {
 			err = a.Close()
 		}
 	default:
-		err = fmt.Errorf("usage: routefixture evidence ROOT | routing ROOT | routing-ledger ROOT | attempt ROOT PLAN")
+		err = fmt.Errorf("usage: routefixture evidence ROOT | routing ROOT | routing-ledger ROOT | attempt ROOT PLAN | export INVENTORY DEVICE_DIR")
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -42,11 +45,12 @@ func main() {
 	}
 }
 
-func evidence(ctx context.Context, root string, now time.Time) error {
+func seedEvidence(ctx context.Context, root string, now time.Time) error {
 	sw := device.Device{ID: "LAB-EDGE", Name: "LAB-EDGE", Site: "campus", Platform: "cisco_nxos", Mgmt: netip.MustParseAddr("127.0.0.1")}
 	key := cache.DeviceKey(sw, "")
 	out := capture.Output{Command: "show version", RecordedAt: now, Raw: "Cisco Nexus Operating System (NX-OS) Software\n  Device name: LAB-EDGE\n"}
-	m := environment.Member{Device: sw, Receipt: cache.Receipt{Device: sw, Source: cache.SourceStored, Stored: true},
+	proof := cache.CommandReceipt{Command: out.Command, ObservedAt: now, Digest: out.Digest(), Source: cache.SourceStored}
+	m := environment.Member{Device: sw, Receipt: cache.Receipt{Device: sw, Source: cache.SourceStored, Stored: true, Dimensions: []cache.DimensionReceipt{{Dimension: "version", Status: evidence.StatusComplete, ObservedAt: now, Source: proof.Source, Commands: []cache.CommandReceipt{proof}}}},
 		Capture: capture.Capture{Host: sw.Mgmt, DeviceKey: key, Outputs: []capture.Output{out}}}
 	ev := environment.ObservationID("swtele-fixture", key, 0)
 	c := environment.Collection{ID: "swtele-fixture", Module: "swtele", Started: now, Finished: now,

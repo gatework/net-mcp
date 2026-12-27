@@ -129,7 +129,15 @@ func checkNetopsCatalog(t *testing.T, session *mcp.ClientSession) {
 		args = map[string]any{"full": true}
 	}
 	described := callNetops(t.Context(), t, session, "netops_describe", args, "ok")["result"].([]any)
-	if len(tools) != len(source) || len(described) != len(tools) {
+	if len(tools) != len(source) {
+		t.Fatalf("unexpected tool count %d want %d", len(tools), len(source))
+	}
+	for name, tool := range tools {
+		if tool.Meta["gatework.dev/allowed"] == false {
+			delete(tools, name)
+		}
+	}
+	if len(described) != len(tools) {
 		t.Fatalf("advertised %d tools, described %d, suite declares %d", len(tools), len(described), len(source))
 	}
 	for _, row := range described {
@@ -155,7 +163,11 @@ func callNetops(ctx context.Context, t *testing.T, session *mcp.ClientSession, n
 		t.Fatalf("%s: %v", name, err)
 	}
 	doc, ok := reply.StructuredContent.(map[string]any)
-	if !ok || doc["status"] != status || reply.IsError != (status == "error") {
+	wantError := status == "error"
+	if wantError {
+		status = expectedFailure(t, doc)
+	}
+	if !ok || doc["status"] != status || reply.IsError != wantError {
 		t.Fatalf("%s: want %s, got %v (isError=%t)", name, status, reply.StructuredContent, reply.IsError)
 	}
 	return doc

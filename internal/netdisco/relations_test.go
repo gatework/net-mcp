@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/gatework/net-mcp/internal/netdisco"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestAttributedRelations(t *testing.T) {

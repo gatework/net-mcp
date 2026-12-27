@@ -17,7 +17,7 @@ import (
 
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/server"
-	"github.com/gatework/netops/store/disk"
+	"github.com/gatework/netops/v2/store/disk"
 )
 
 var (

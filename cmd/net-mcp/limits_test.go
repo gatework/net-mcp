@@ -7,7 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/gatework/netops/budget"
+	"github.com/gatework/netops/v2/budget"
 )
 
 func TestServiceLimits(t *testing.T) {

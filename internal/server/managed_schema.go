@@ -6,12 +6,12 @@ import (
 	"strings"
 
 	"github.com/gatework/net-mcp/internal/security"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // A catalog view may include a query while withholding its file or export
 // mode. Its advertised schema and runtime checks use the same argument grants.
-type argumentGrants struct{ artifacts, export bool }
+type argumentGrants struct{ artifacts, export, wirelessSensitive bool }
 
 func (m *Managed) argumentGrants(id Identity) argumentGrants {
 	return m.catalogArguments(id.Policy.CatalogAccess(id.Token))
@@ -19,17 +19,21 @@ func (m *Managed) argumentGrants(id Identity) argumentGrants {
 
 func (m *Managed) catalogArguments(key security.CatalogAccess) argumentGrants {
 	return argumentGrants{
-		artifacts: m.ceiling["sensitive_read"] && fullCoverage(key, "sensitive_read"),
-		export:    m.ceiling["save"] && key.Allows(m.module, "save", true),
+		wirelessSensitive: m.ceiling["sensitive_read"] && key.Allows("wireless", "sensitive_read", true),
+		artifacts:         m.ceiling["sensitive_read"] && fullCoverage(key, "sensitive_read"),
+		export:            m.ceiling["save"] && key.Allows(m.module, "save", true),
 	}
 }
 
 func (g argumentGrants) allows(op operator.Operation, key string) bool {
+	if strings.HasPrefix(op.ID, "wireless.") && (key == "include_sensitive" || key == "user" || key == "ssid") && !g.wirelessSensitive {
+		return false
+	}
 	return (g.artifacts || !artifactInput(op, key)) && (g.export || key != "export" || op.Effect == "operator_cli")
 }
 
 func (g argumentGrants) project(op operator.Operation) (operator.Operation, bool) {
-	if g.export && g.artifacts {
+	if g.export && g.artifacts && g.wirelessSensitive {
 		return op, true
 	}
 	props, _ := op.InputSchema["properties"].(map[string]any)

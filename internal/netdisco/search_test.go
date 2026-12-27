@@ -15,8 +15,8 @@ import (
 	"testing"
 
 	"github.com/gatework/net-mcp/internal/netdisco"
-	"github.com/gatework/netops/device"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // Check both the schema advertised to MCP clients and the provider when

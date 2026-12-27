@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gatework/netops/v2/term"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 type resolvedOperationKey struct{}
@@ -46,6 +48,7 @@ func LogStdio(ctx context.Context, srv *mcp.Server, logger *slog.Logger, ops []o
 			ctx = context.WithValue(ctx, resolvedOperationKey{}, &resolved)
 			start := time.Now()
 			requestID := rand.Text()
+			ctx = term.WithRequestID(ctx, requestID)
 			module, _, _ := strings.Cut(op, ".")
 			logger.LogAttrs(ctx, slog.LevelDebug, "operation", slog.String("request_id", requestID),
 				slog.String("tool", tool), slog.String("module", module), slog.String("operation", op), slog.String("stage", "started"))

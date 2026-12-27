@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	z "github.com/gatework/go-zabbix"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestTrafficItemIdentity(t *testing.T) {

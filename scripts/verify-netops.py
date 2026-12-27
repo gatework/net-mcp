@@ -17,7 +17,8 @@ QUERIES = {"netops_locate": {"target": TARGET}, "netops_check": {}}
 
 def evidence(document):
     # Each invocation has its own generation time. The observed times and IDs live in the rows.
-    return {k: document[k] for k in ("schema", "status", "result", "issues", "evidence", "pagination")}
+    require(document["schema"] == "gatework.operation.v2" and document["request_id"], "missing operation metadata")
+    return {k: document[k] for k in ("schema", "operation", "result_version", "status", "result", "issues", "evidence", "pagination")}
 
 
 def native(cli, lab, tool):

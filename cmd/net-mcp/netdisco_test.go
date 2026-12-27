@@ -111,7 +111,20 @@ func ndCall(t *testing.T, s *mcp.ClientSession, tool string, args ndArgs, want s
 		t.Fatalf("%s: %v", tool, err)
 	}
 	doc, ok := reply.StructuredContent.(map[string]any)
-	if !ok || doc["status"] != want || reply.IsError != (want == "error" || want == "failed") {
+	status := want
+	switch want {
+	case "pending", "approved", "running", "completed", "verified", "accepted", "unconfirmed":
+		if doc["state"] != want {
+			t.Fatalf("%s: expected state %s, got %v", tool, want, doc["state"])
+		}
+		status = "ok"
+		if want == "unconfirmed" {
+			status = "needs_review"
+		}
+	case "error":
+		status = expectedFailure(t, doc)
+	}
+	if !ok || doc["status"] != status || doc["schema"] != "gatework.operation.v2" || reply.IsError != (want == "error" || want == "failed") {
 		t.Fatalf("%s: expected %s, got %#v", tool, want, doc)
 	}
 	return doc

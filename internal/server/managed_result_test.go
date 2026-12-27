@@ -9,9 +9,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/gatework/netops/budget"
-	"github.com/gatework/netops/evidence"
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/budget"
+	"github.com/gatework/netops/v2/evidence"
+	"github.com/gatework/netops/v2/operator"
 )
 
 func TestManagedResultNormalizesNestedEvidence(t *testing.T) {

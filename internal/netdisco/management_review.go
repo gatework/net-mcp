@@ -10,9 +10,8 @@ import (
 
 	sdk "github.com/gatework/go-netdisco"
 	"github.com/gatework/net-mcp/internal/netdiscochange"
-	"github.com/gatework/netops/device"
-
-	"github.com/gatework/netops/operator"
+	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // Only non-secret inputs accepted by a fixed operation schema enter the journal.
