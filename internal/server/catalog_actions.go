@@ -67,6 +67,11 @@ func validationFailure(ctx context.Context, op operator.Operation, err error, in
 		}
 	}
 	issue := map[string]any{"code": "invalid_arguments", "reason": reason, "allowed_fields": slices.Sorted(maps.Keys(properties))}
+	// Keep the safe restart signal for versioned pages. Never forward
+	// provider error text, arbitrary issue codes, or the supplied cursor.
+	if _, ok := properties["revision"]; ok && operator.ErrorIssue(err).Code == "revision_changed" {
+		issue["code"], field = "revision_changed", "revision"
+	}
 	if _, ok := properties["select"]; ok {
 		issue["select_example"] = []string{"site=campus"}
 	}

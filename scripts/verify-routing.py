@@ -81,7 +81,9 @@ def service(binary, seed, root, cases):
                                     {"role": "viewer", "modules": ["fabric"], "fields": ["ip", "mac", "hostname", "interface_description"]}]
                       for case in ["catalog", *[r["id"] for r in cases]]}}
     policy.write_text(json.dumps(cfg))
-    proc = subprocess.Popen([binary, "serve", "--listen", "127.0.0.1:0", "--policy", policy, "--socket", sock,
+    # These fixed tickets compare the original seven-domain CLI-compatible routes.
+    compat = ["--baseline-catalog","full"] if "--baseline-catalog" in subprocess.check_output([binary,"serve","--help"], text=True) else []
+    proc = subprocess.Popen([binary, "serve", *compat, "--listen", "127.0.0.1:0", "--policy", policy, "--socket", sock,
                              "--allow", "sensitive_read,operator_cli,ip,mac,hostname,interface_description"], cwd=root, env=env, stderr=subprocess.PIPE, text=True)
     try:
         require(select.select([proc.stderr], [], [], 60)[0], "fixture service failed to start")
@@ -129,7 +131,7 @@ def compact_stdio(binary, root):
             inventory = call("netops_inventory_list", environment="lab")["structuredContent"]
             require(inventory["status"] == "ok" and "LAB-EDGE" in [r["device"]["id"] for r in inventory["result"]["targets"]],
                     "compact stdio lost native inventory")
-            invalid = call("netops_operation_read", operation="baseline.checks", arguments={"unexpected": True})
+            invalid = call("netops_operation_read", operation="baseline.rules", arguments={"unexpected": True})
             require(invalid.get("isError") and invalid["structuredContent"]["issues"][0]["code"] == "invalid_arguments",
                     "compact stdio accepted invalid arguments")
             digest = "a" * 64

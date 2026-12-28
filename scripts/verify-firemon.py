@@ -137,7 +137,7 @@ def cli_reference(binary, directory):
 
 
 @contextlib.contextmanager
-def server(binary, directory, env, grants="collect,plan", module="firemon", *, ai=False, bulk=False):
+def server(binary, directory, env, grants="collect,plan", module="firemon", *, ai=False, bulk=False, baseline_catalog=None):
     if os.environ.get("GATEWORK_VERIFY_TRANSPORT") == "stdio":
         if module in {"fabric", "netops"}:
             grants = ",".join(filter(None, [grants, "ip,mac,hostname,interface_description", "sensitive_read" if grants else ""]))
@@ -168,6 +168,8 @@ def server(binary, directory, env, grants="collect,plan", module="firemon", *, a
     if bulk:
         ceiling += ",collect_bulk"
     argv = [binary, "serve", "--listen", "127.0.0.1:0", "--policy", policy, "--socket", socket, "--allow", ceiling]
+    if baseline_catalog:
+        argv += ["--baseline-catalog", baseline_catalog]
     with subprocess.Popen(argv, cwd=directory, env=env, stderr=subprocess.PIPE,
                           stdout=subprocess.DEVNULL, text=True) as process:
         try:

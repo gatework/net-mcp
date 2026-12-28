@@ -9,3 +9,5 @@ var baselineWorkflows = []workflowPrompt{
 	{"baseline_policy", "调查共识与试算候选策略", "request", "设备范围、共识阈值或候选策略工件", "用 baseline_survey 查看配置分布，并说明适用设备、已观测和未知的数量。需要策略草案时用 baseline_survey_draft。对候选 YAML 只用 baseline_check_trial 离线评估，报告试算用途、策略摘要和证据范围。正式巡检、销项与整改均使用环境策略。"},
 	{"baseline_remediation", "整改设计与逐项复验", "reference", "原报告、目标工件、计划摘要或执行 ID", "用 baseline_capabilities 核对平台对该规则的脚本、执行和回读能力。离线设计用 baseline_change_plan，传同一摘要给 baseline_change_show，逐阶段列出命令、依赖、回读和回退条件。核对 readiness 和 reasons。review_only 仅供审阅，当前无自动下发资格。请求人工执行时用 baseline_change_apply 取得本机命令，由操作者核对完整摘要和已批准的工单。对原报告按更新且独立核验的配置快照或新采集用 baseline_recheck 分别列出配置已修复、仍未关闭、对象缺失、不适用、已豁免、策略变化与证据不足。缓存复用或回退只供参考。配置已修复不代表业务已恢复，业务恢复另验。已有原执行回执且用户要求联机核实时，用 baseline_change_verify。"},
 }
+
+const baselineAIRouting = " 用 baseline_current 查证据状态，按 baseline_collections 和 baseline_members 固定批次和设备键。用 baseline_rules 核对规则，baseline_assess 离线巡检，baseline_gaps 单列缺证。用 baseline_findings 按风险顺序列出问题，把同一来源、device_key 和 finding_id 交给 baseline_diagnose。续页保持条件不变，传回 revision 和 next_offset 作为 offset。用 baseline_compare 查看差异，只有 baseline_recheck 的 config_resolved 可用于配置销项。需要补采时必须先取得用户对具体单台设备的明确授权。"

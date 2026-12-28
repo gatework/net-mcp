@@ -85,13 +85,13 @@ func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.O
 			return m.withDeviceFilter(ctx, id, op, rule.Permission), ""
 		case rule.Scope == "environment" && (rule.Permission == "collect" || rule.Permission == "watch+collect"):
 			if !offlineProjection(op.ID) {
-				return m.boundTargets(ctx, id, rule.Permission, args)
+				return m.boundCollectionTargets(ctx, id, rule.Permission, op.ID, args)
 			}
 		}
 	}
 	switch rule.Scope {
 	case "observation":
-		return m.boundTargets(ctx, id, rule.Permission, args)
+		return m.boundCollectionTargets(ctx, id, rule.Permission, op.ID, args)
 	case "environment":
 		if m.module == "netdisco" {
 			if !id.Policy.Permits(id.Token, m.module, rule.Permission, nil) {

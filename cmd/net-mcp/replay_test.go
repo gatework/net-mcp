@@ -24,7 +24,7 @@ import (
 // Exercise the actual subprocess. Read discovery and a model without an
 // inventory, credentials or network, then publish a second generation.
 func TestStdioPinnedModel(t *testing.T) {
-	ctx, session, home := dialFixture(t, allFabricFields)
+	ctx, session, home := dialFixture(t, "sensitive_read,"+allFabricFields)
 	seen := map[string]bool{}
 	for r, err := range session.Resources(ctx, nil) {
 		if err != nil {
@@ -66,7 +66,7 @@ func TestStdioPinnedModel(t *testing.T) {
 		if slices.Contains(names, domain+"_refresh") {
 			t.Errorf("ungranted refresh published for %s", domain)
 		}
-		if _, err := session.CallTool(ctx, &mcp.CallToolParams{Name: domain + "_refresh", Arguments: map[string]any{"select": []string{"id=leaf"}}}); err == nil {
+		if _, err := session.CallTool(ctx, &mcp.CallToolParams{Name: domain + "_refresh", Arguments: map[string]any{"select": []string{"id=leaf"}}}); err == nil || !strings.Contains(err.Error(), "unknown tool") {
 			t.Errorf("ungranted refresh registered for %s", domain)
 		}
 	}

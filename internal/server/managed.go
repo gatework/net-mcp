@@ -10,7 +10,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/gatework/netops/v2/term"
@@ -48,6 +47,7 @@ type access struct{ Permission, Scope string }
 
 // Managed is the compiled catalog for a single module in one environment.
 type Managed struct {
+	atomicBaseline bool
 	// IssueNetdiscoToken is wired only to the authenticated management socket.
 	IssueNetdiscoToken         TokenIssuer
 	bulk                       *collectionQueue
@@ -71,9 +71,17 @@ type Managed struct {
 func NewManaged(module, version, inventory, policy string, ops []operator.Operation, ceiling map[string]bool, store *security.Store, logger *slog.Logger, limits *Limits, middleware ...mcp.Middleware) (*Managed, error) {
 	rules := make(map[string]access, len(ops))
 	m := &Managed{limits: limits, middleware: middleware, module: module, version: version, inventory: inventory, policyPath: policy, ceiling: maps.Clone(ceiling), store: store, logger: logger}
+	m.atomicBaseline = module == "baseline" && atomicBaseline(ops)
 	extra, err := m.collectionOperations(ops)
 	if err != nil {
 		return nil, err
+	}
+	// When the assistant catalog supports controlled fleet jobs, only the
+	// queue owns the native collect pair. Never register the underlying routes.
+	if module == "baseline" && slices.ContainsFunc(ops, func(o operator.Operation) bool { return o.ID == "baseline.refresh.one" }) {
+		ops = slices.DeleteFunc(slices.Clone(ops), func(o operator.Operation) bool {
+			return o.ID == "baseline.collect" || o.ID == "baseline.collect.preview"
+		})
 	}
 	ops = append(addManagedChanges(deviceCatalog(ops), store, policy, ceiling, limits), extra...)
 	for i, op := range ops {
@@ -100,7 +108,7 @@ func (m *Managed) SupportsChanges() bool {
 var promptTool = regexp.MustCompile(`(?:netops|fabric|baseline|firemon|wireless|swtele|bam|netdisco|zabbix|assurance)_[a-z0-9_-]+`)
 
 func (m *Managed) view(p *projection) *mcp.Server {
-	visible, available := p.visible, p.available
+	visible, available := m.directOperations(p)
 	v := mcp.NewServer(&mcp.Implementation{Name: "net-mcp", Version: m.version}, &mcp.ServerOptions{
 		Instructions: "使用当前目录中的工具。查询结果须注明证据范围。配置下发须在管理主机确认具体计划。" + routingGuidance(available),
 		Capabilities: serverCapabilities(),
@@ -129,7 +137,7 @@ func (m *Managed) auditUnknown(available map[string]bool) mcp.Middleware {
 				id, _ := caller(ctx)
 				op := "unknown"
 				for _, d := range m.registry.Operations() {
-					if strings.ReplaceAll(d.ID, ".", "_") == call.Params.Name {
+					if nativeName(d.ID) == call.Params.Name {
 						op = d.ID
 						break
 					}

@@ -118,7 +118,7 @@ func isolated[T, U any](run func() (T, U)) (result T, detail U, returned bool) {
 }
 
 func toolDefinition(op operator.Operation, allowed bool) *mcp.Tool {
-	name := strings.ReplaceAll(op.ID, ".", "_")
+	name := nativeName(op.ID)
 	return &mcp.Tool{
 		Name: name, Title: op.ID, Description: op.Description,
 		InputSchema: op.InputSchema, OutputSchema: wireSchema(op.OutputSchema),

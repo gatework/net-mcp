@@ -14,6 +14,7 @@ import (
 	"github.com/gatework/netops/v2/cache"
 	"github.com/gatework/netops/v2/collection"
 	"github.com/gatework/netops/v2/device"
+	"github.com/gatework/netops/v2/evidence"
 	"github.com/gatework/netops/v2/operator"
 )
 
@@ -52,7 +53,12 @@ func (m *Managed) collectionPolicy(ctx context.Context, id Identity) *security.P
 // Freeze identities independently of both the user's selector and provider
 // inventory reload. Never silently narrow a denied positive selection.
 func (m *Managed) boundTargets(ctx context.Context, id Identity, permission string, args map[string]any) (context.Context, string) {
-	return freezeTargets(ctx, args, &m.inventoryCache, m.inventory, func(actual []device.Device, dims []string) bool {
+	return m.boundCollectionTargets(ctx, id, permission, "", args)
+}
+
+func (m *Managed) boundCollectionTargets(ctx context.Context, id Identity, permission, operation string, args map[string]any) (context.Context, string) {
+	request := targetRequest{operation: operation, args: args}
+	return freezeTargets(ctx, request, &m.inventoryCache, m.inventory, func(actual []device.Device, dims []string) bool {
 		if !m.permitsTargets(id, permission, actual, dims) {
 			return false
 		}
@@ -66,7 +72,50 @@ func (m *Managed) boundTargets(ctx context.Context, id Identity, permission stri
 	})
 }
 
-func freezeTargets(ctx context.Context, args map[string]any, cache *targets.Cache, path string, permits func([]device.Device, []string) bool) (context.Context, string) {
+type targetRequest struct {
+	operation string
+	args      map[string]any
+	personal  bool
+}
+
+// Resolve a device key against the same inventory snapshot used for selection.
+// Only the authorization layer sees the internal selector and fixed dimension.
+// The provider receives the original request and must match its frozen target.
+func (r targetRequest) selection(ctx context.Context, cache *targets.Cache, path string) (*device.Inventory, map[string]any, string) {
+	var key string
+	if r.operation == "baseline.refresh.one" {
+		for name, value := range r.args {
+			if name != "device_key" {
+				if _, ok := value.(string); !r.personal || name != "environment" || !ok {
+					return nil, nil, "invalid_arguments"
+				}
+			}
+		}
+		key, _ = r.args["device_key"].(string)
+		if !evidence.Digest(key).Valid() {
+			return nil, nil, "invalid_arguments"
+		}
+	}
+	inv, err := cache.Read(ctx, path)
+	if err != nil {
+		return nil, nil, "permission_denied"
+	}
+	if key == "" {
+		return inv, r.args, ""
+	}
+	for _, d := range inv.All() {
+		if targetKey(d) == key {
+			return inv, map[string]any{"select": []any{"ip=" + d.Mgmt.String()}, "dimension": []any{"configuration"}}, ""
+		}
+	}
+	return nil, nil, "permission_denied"
+}
+
+func freezeTargets(ctx context.Context, request targetRequest, cache *targets.Cache, path string, permits func([]device.Device, []string) bool) (context.Context, string) {
+	inv, args, code := request.selection(ctx, cache, path)
+	if code != "" {
+		return ctx, code
+	}
 	include, err := selectors(args, "select")
 	if err != nil || len(include) == 0 || args["all"] == true {
 		return ctx, "invalid_arguments"
@@ -78,10 +127,6 @@ func freezeTargets(ctx context.Context, args map[string]any, cache *targets.Cach
 	sel, err := device.ParseSelection(include, exclude)
 	if err != nil {
 		return ctx, "invalid_arguments"
-	}
-	inv, err := cache.Read(ctx, path)
-	if err != nil {
-		return ctx, "permission_denied"
 	}
 	targets := inv.Select(sel)
 	dims, err := selectors(args, "dimension")
@@ -177,7 +222,8 @@ func PersonalCollections(ops []operator.Operation, env bootstrap.Env) []operator
 				return nil, operator.ErrDenied
 			}
 			args = maps.Clone(args)
-			ctx, code := freezeTargets(ctx, args, &inventory, profile.Inventory, func([]device.Device, []string) bool { return true })
+			request := targetRequest{operation: op.ID, args: args, personal: true}
+			ctx, code := freezeTargets(ctx, request, &inventory, profile.Inventory, func([]device.Device, []string) bool { return true })
 			switch code {
 			case "":
 				return op.Invoke(operator.WithParallelLimit(ctx, maxParallel), args)

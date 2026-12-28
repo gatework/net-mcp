@@ -52,7 +52,7 @@ func (m *Managed) projectSuggestion(ctx context.Context, id Identity, row map[st
 	if !ok {
 		return false
 	}
-	name := strings.ReplaceAll(operation, ".", "_")
+	name := nativeName(operation)
 	var visible []operator.Operation
 	if target.access[operation].Scope == "catalog" {
 		if p, err := target.projection(ctx, id); err == nil && p != nil {
@@ -101,7 +101,7 @@ func suggestionArgs(row map[string]any, environment, operation, path string) (bo
 		}
 		delete(bound, "environment")
 	}
-	name := strings.ReplaceAll(operation, ".", "_")
+	name := nativeName(operation)
 	var h any
 	h, hasHTTP = row["http"]
 	if hasHTTP {

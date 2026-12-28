@@ -4,13 +4,13 @@ go 1.27.0
 
 require (
 	github.com/gatework/bam-cli v0.9.0
-	github.com/gatework/baseline v0.22.0
+	github.com/gatework/baseline v0.23.1
 	github.com/gatework/fabric v0.31.0
 	github.com/gatework/firemon v0.32.0
 	github.com/gatework/go-netdisco v0.5.0
 	github.com/gatework/go-zabbix v0.11.0
-	github.com/gatework/netops-cli v0.17.0
-	github.com/gatework/netops/v2 v2.7.0
+	github.com/gatework/netops-cli v0.18.1
+	github.com/gatework/netops/v2 v2.8.0
 	github.com/gatework/swtele v0.25.0
 	github.com/gatework/wireless v0.26.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
@@ -47,7 +47,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/gatework/bam v0.6.0 // indirect
 	github.com/gatework/expect v0.12.0 // indirect
-	github.com/gatework/net-connector v0.30.0 // indirect
+	github.com/gatework/net-connector v0.31.0 // indirect
 	github.com/gatework/netparse v0.5.0 // indirect
 	github.com/gobwas/glob v1.1.0 // indirect
 	github.com/gofrs/flock v0.13.2 // indirect

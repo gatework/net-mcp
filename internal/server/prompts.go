@@ -29,6 +29,10 @@ var guides = []struct {
 	{"wireless.status", wirelessRouting, wirelessWorkflows},
 	{"swtele.ledger.list", swteleRouting, swteleWorkflows},
 	{"baseline.check", baselineRouting, baselineWorkflows},
+	{"baseline.assess", baselineAIRouting, []workflowPrompt{
+		{"baseline_inspect_configuration", "离线检查与逐项诊断", "scope", "固定证据和设备键", baselineAIRouting},
+		{"baseline_verify_configuration", "复验配置偏差", "finding_id", "原报告中的问题标识", "用 baseline_recheck 核验更晚的独立证据。只有 config_resolved 表示配置销项。业务恢复另验。"},
+	}},
 	{"bam.ip", bamRouting, bamWorkflows},
 	{"netops.locate", netopsRouting, netopsWorkflows},
 }
