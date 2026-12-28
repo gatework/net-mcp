@@ -10,6 +10,10 @@
 
 [跨仓工程审查](docs/runtime-review.md) 记录三个模块的职责、风险、回归点和复验流程。
 
+## Baseline 的 AI 入口
+
+`GATEWORK_ENVIRONMENT=lab net-mcp --catalog baseline-ai` 只加载基线。默认离线。个人 stdio 默认可读规则、批次、成员和当前证据。检查与诊断须显式指定 `--allow sensitive_read`。显式授权后方可补采单台。HTTP 缺省也用原子目录，旧客户端使用 `net-mcp serve --baseline-catalog full`。默认 stdio、紧凑 stdio 和 HTTP 统一入口 `/mcp` 可以通过 `netops_operation_search` 按权限检索基线能力、整改设计、工件导出和人工交接。同名复验工具的参数随目录变化，切换后重新获取 `tools/list`。见[原子工作流](docs/atomic-evidence.md)。
+
 ## Firemon 的 AI 入口
 
 net-mcp v0.16.0 配套 firemon v0.32.0 和 netops-cli v0.16.0。升级步骤见[迁移说明](docs/migration.md)。
@@ -43,7 +47,7 @@ net-mcp v0.16.0 配套 firemon v0.32.0 和 netops-cli v0.16.0。升级步骤见[
 
 ## 生产 HTTP 服务
 
-服务绑定一个 Gatework 环境。客户端连接 `/mcp` 即可查询默认的七个模块。各模块的完整目录位于 `/mcp/firemon`、`/mcp/fabric`、`/mcp/wireless`、`/mcp/swtele`、`/mcp/baseline`、`/mcp/bam` 和 `/mcp/netops`。每次请求都验证具名 Bearer Token。用户可发现的工具、提示词和操作说明随 Token 权限变化。
+服务绑定一个 Gatework 环境。客户端连接 `/mcp` 即可查询默认的七个模块。各模块的独立目录位于 `/mcp/firemon`、`/mcp/fabric`、`/mcp/wireless`、`/mcp/swtele`、`/mcp/baseline`、`/mcp/bam` 和 `/mcp/netops`。每次请求都验证具名 Bearer Token。用户可发现的工具、提示词和操作说明随 Token 权限变化。
 
 每个环境运行一个服务。下例授权给 Fabric、Wireless 的管理员可以拟案、采集和复核。设备写入由管理主机的本地操作员完成。其他提供者须按其实际发布的能力独立授权。
 
@@ -159,8 +163,8 @@ net-mcp audit export --change CHANGE_ID
 | “两个批次之间哪些接口变了” | `swtele_ledger_diff` 比较旧、新批次，同时返回无法比较的项目 |
 | “查这台终端的接入和认证是否一致” | 用 `netops_diagnose` 传 `target`，指定 `to` 可延伸到转发路径。按 `steps`、`gaps` 和 `evidence` 报告结论，复查时用 `collection` 数组传入 `模块=批次ID`。 |
 | “离线定位这个 IP，并查看所在环境的巡检证据” | 用 `netops_locate` 查环境库中的登记和设备观测，用 `netops_check` 查检查结果。复核某次采集时传入其 `collection` |
-| “按最新配置检查设备的 Telnet 和 SNMP，并指出缺证” | `baseline_snapshot_list`、`baseline_snapshot_show` 比较同范围成员时间，再用 `baseline_check` 查规则和证据行 |
-| “上次发现的时区问题解决了吗” | 用 `baseline_report_export` 保留原生 JSON，向 `baseline_recheck` 传原报告和新快照，逐项查看复验状态 |
+| “按最新配置检查设备的 Telnet 和 SNMP，并指出缺证” | 用 `baseline_members` 确定设备键，向 `baseline_assess`、`baseline_gaps` 传固定快照或批次和设备键 |
+| “上次发现的时区问题解决了吗” | 用 `baseline_findings` 选出原报告的问题，向 `baseline_recheck` 传原报告、设备键、问题 ID 和新快照 |
 | “这个 IP 有分配记录吗，证据是哪次采的” | `bam_ip` 查本地登记；需要取证时用获准的 `bam_ip_refresh`，再用相同参数离线复查 |
 
 服务按当前身份展示得到授权的查询和操作。需采集、设计或回读时在部署上限和用户策略中授权。工具结果保留快照、判定前提、问题和下一步操作。客户端可通过 `prompts/list` 和 `prompts/get` 使用证据准备、访问排障、变更、整单复核、审计和迁移六组 Firemon 中文模板。Fabric 端点支持[固定批次的八类查询和诊断](docs/fabric-coverage.md)。补采预览需要读取权限，内存变更预览需要 `plan`。HTTP 明文字段要同时加入部署 `--allow`、策略 `fields` 和令牌 `--field`。固定证据、维护和独立复验提示词按可用操作展示。可通过 `resources/templates/list` 查看结果回读入口。组合效果 `verify+plan` 需要两项授权，如 `--allow verify,plan`。
@@ -171,7 +175,7 @@ Wireless 支持[按设备授权的 13 项固定证据查询](docs/wireless-cover
 
 SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、清单维护五组中文提示词。默认固定批次读取，只有显式授予 `collect` 并提供非空 `select` 才能调用 `swtele_refresh`。最多补采 50 台，多设备清单禁止全选。返回的 `collection_id` 用于查询成员和模型。常规整网采集、长期巡检及历史建账由运维人员使用 CLI 执行。管理员也可以只为 HTTP 单独启用带预览和摘要校验的 `collect_bulk` 任务。需要更新 Netdisco 来源时，`swtele_inventory_sync` 返回人工同步命令。
 
-Baseline 的五组中文提示词覆盖证据选择、日常巡检、偏离定位、策略试算和整改复验。正式巡检使用环境策略，候选策略 YAML 通过 `baseline_check_trial` 离线试算。生成整改计划需要 `plan`，`baseline_change_apply` 返回附确认摘要的人工 CLI 命令。
+完整兼容目录按权限提供 Baseline 的五组中文提示词，覆盖证据选择、日常巡检、偏离定位、策略试算和整改复验。正式巡检使用环境策略，候选策略 YAML 通过 `baseline_check_trial` 离线试算。生成整改计划需要 `plan`，`baseline_change_apply` 返回附确认摘要的人工 CLI 命令。
 
 BAM 查询工具读取所选环境的登记和公开快照。HTTP 刷新使用 `online_read`，聚合 stdio 刷新使用 `collect`。所有环境读取 `config/bam.yml`。可用 `BAM_CONFIG` 指定同一环境 `config/` 下的文件，请移除 YAML 顶层的 `environment` 字段。受管对象变更按上表进入确认流程，其他写操作提供人工 CLI 入口。查询示例和证据字段见 [BAM 接入与验收](docs/bam-coverage.md)。
 
@@ -247,7 +251,7 @@ net-mcp --version
 
 完整目录与紧凑目录都会过滤不可调用的后续操作，包括嵌套在 `evidence` 中的建议。缺少 `collect` 授权时，客户端仍能看到离线证据缺口。授予该权限后，符合目标契约的补采建议才会出现。收到无法识别的操作状态时，服务返回 `invalid_result`。
 
-个人 stdio 默认使用紧凑目录和检索接口。依赖完整工具名的旧客户端请显式配置 `"args": ["--catalog", "full"]`。两种目录都只公布当前获权工具。需要在线采集或生成计划时，由启动进程的运维人员在客户端配置中添加 `"args": ["--allow", "collect,plan"]`。可以独立授予 `collect`、`plan`、`save`、`verify`、`sensitive_read`。监听任务使用 `collect` 授权。未授予的工具不会出现在个人目录中。查看 [Fabric 字段授权与标识符作用域](docs/fabric-coverage.md) 后重新评估现有客户端。
+个人 stdio 默认使用紧凑目录和检索接口。Baseline 默认使用原子操作。只需要基线可指定 `--catalog baseline-ai`。依赖完整工具名的旧客户端请显式配置 `"args": ["--catalog", "full"]`。两种目录都只公布当前获权工具。需要在线采集或生成计划时，由启动进程的运维人员在客户端配置中添加 `"args": ["--allow", "collect,plan"]`。可以独立授予 `collect`、`plan`、`save`、`verify`、`sensitive_read`。监听任务使用 `collect` 授权。未授予的工具不会出现在个人目录中。查看 [Fabric 字段授权与标识符作用域](docs/fabric-coverage.md) 后重新评估现有客户端。
 
 通过 `netops_describe` 查看某个操作的契约。定位与巡检可传 `limit` 和 `offset`，响应的 `pagination.next_offset` 指向下一页。监听任务可通过 `netops_watch_status` 查询、`netops_watch_cancel` 取消。
 

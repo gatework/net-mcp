@@ -108,7 +108,7 @@ def seed(binary, directory):
 
 @contextlib.contextmanager
 def service(binary, directory, env, grants="collect,plan,save,verify,sensitive_read"):
-    with server(binary, directory, env, grants, module="baseline") as (url, token):
+    with server(binary, directory, env, grants, module="baseline", baseline_catalog="full") as (url, token):
         yield url.removesuffix("firemon") + "baseline", token
 
 
@@ -213,7 +213,7 @@ def catalog(client, binary):
 
 def stdio(binary, directory):
     env = {**env_for(directory), "GATEWORK_HOME": lab_layout.personal(directory)}
-    proc = subprocess.Popen([binary, "--catalog", "full"], cwd=directory, env=env, stdin=subprocess.PIPE,
+    proc = subprocess.Popen([binary, "--catalog", "full", "--allow", "sensitive_read"], cwd=directory, env=env, stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     def request(method, params, identifier=None):
         message = {"jsonrpc":"2.0","method":method,"params":params}
@@ -352,7 +352,7 @@ def exports(client, directory, ids):
     raw = call(client, "report_export", **check, format="json")
     file, ref = output_path(directory, raw, ".json")
     report = json.loads(file.read_bytes())["result"]
-    require(report["schema_version"] == 5 and report["devices"][0]["source"]["snapshot_id"] == ids["before"],
+    require(report["schema_version"] == 6 and report["devices"][0]["source"]["snapshot_id"] == ids["before"],
             "formal report lost its configuration snapshot")
     require(report["policy_basis"] == "formal" and report["environment"] == "lab", "formal provenance not bound")
     explained = call(client, "explain", target="snmp.default_community", device=HOST, report=ref)

@@ -8,11 +8,15 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/gatework/net-mcp/internal/observe"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	baseline "github.com/gatework/baseline/operator"
 	firemon "github.com/gatework/firemon/operator"
 	"github.com/gatework/net-mcp/internal/server"
 	"github.com/gatework/netops-cli/suite"
@@ -36,17 +40,17 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 	allow := flags.String("allow", "", "explicitly enable collect,plan,save,verify,sensitive_read,ip,mac,hostname,interface_description")
 	manifest := flags.String("config", "", "private provider manifest")
-	catalog := flags.String("catalog", "compact", "full, compact, firemon-ai, netdisco, zabbix or assurance tool catalog")
+	catalog := flags.String("catalog", "compact", "default, baseline-ai, full, compact, firemon-ai, netdisco, zabbix or assurance tool catalog")
 	ndConfig := flags.String("netdisco-config", "", "absolute path to the private read-only Netdisco configuration")
 	showVersion := flags.Bool("version", false, "show the executable version")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
-		_, err := fmt.Fprintln(out, "net-mcp query|diagnose|evidence|config --help  查询与历史证据，支持 --json\nnet-mcp --catalog netdisco|zabbix|assurance --config FILE\nnet-mcp serve [--config FILE] --policy FILE     启动具名授权的 HTTP 服务\nnet-mcp token|audit|change --help 查看本机管理命令\nnet-mcp --catalog netdisco --netdisco-config FILE\nnet-mcp [--catalog full|compact|firemon-ai] [--allow collect,plan,save,verify,sensitive_read,ip,mac,hostname,interface_description] [--version]\n通过标准输入和输出为本地 MCP 客户端提供 Gatework 运维工具。缺省允许本地查询和人工执行交接。collect 授权同时允许启动监听任务。")
+		_, err := fmt.Fprintln(out, "net-mcp query|diagnose|evidence|config --help  查询与历史证据，支持 --json\nnet-mcp --catalog netdisco|zabbix|assurance --config FILE\nnet-mcp serve [--config FILE] --policy FILE     启动具名授权的 HTTP 服务\nnet-mcp token|audit|change --help 查看本机管理命令\nnet-mcp --catalog netdisco --netdisco-config FILE\nnet-mcp [--catalog default|baseline-ai|full|compact|firemon-ai] [--allow collect,plan,save,verify,sensitive_read,ip,mac,hostname,interface_description] [--version]\nnet-mcp --catalog baseline-ai [--allow sensitive_read[,collect]]\n个人目录缺省按授权提供查询和人工交接。Baseline 默认 4 项，sensitive_read 开放 11 项读取，另授 collect 可补采单台。旧入口使用 --catalog full，托管服务使用 serve --baseline-catalog full。collect 授权同时允许启动监听任务。")
 		return err
 	} else if err != nil {
 		return errors.New("net-mcp: 启动参数无效，请用 --help 查看启动方式")
 	}
 	provider := *catalog == "netdisco" || *catalog == "zabbix" || *catalog == "assurance"
-	if flags.NArg() != 0 || (!provider && *catalog != "compact" && *catalog != "full" && *catalog != "firemon-ai") ||
+	if flags.NArg() != 0 || (!provider && *catalog != "default" && *catalog != "baseline-ai" && *catalog != "compact" && *catalog != "full" && *catalog != "firemon-ai") ||
 		provider && *allow != "" || *ndConfig != "" && (*catalog != "netdisco" || *manifest != "") || *manifest != "" && !provider {
 		return errors.New("net-mcp: 请用 --help 查看启动方式")
 	}
@@ -71,11 +75,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if provider {
 		return serveProvider(ctx, *manifest, *catalog, version, logger)
 	}
-	ops, closeSession := suite.Session()
+	ops, closeSession, err := stdioSession(*catalog, *allow)
+	if err != nil {
+		return err
+	}
 	defer closeSession()
 	ops = server.PersonalCollections(ops, processLayout())
 	build := server.New
-	if *catalog == "compact" {
+	if *catalog == "compact" || *catalog == "default" {
 		build = server.NewCompact
 	}
 	srv, err := build(version, ops, *allow)
@@ -83,6 +90,48 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("net-mcp: 无法初始化操作目录，请检查 --allow 授权和操作声明")
 	}
 	return servePersonal(ctx, srv, logger, ops)
+}
+
+func stdioSession(profile, allow string) ([]operator.Operation, func(), error) {
+	grants, err := operator.ParseGrants(allow)
+	if err != nil {
+		return nil, nil, errors.New("net-mcp: --allow 授权无效")
+	}
+	if profile == "full" {
+		ops, closeSession := suite.Session()
+		ops = slices.DeleteFunc(ops, func(op operator.Operation) bool {
+			return strings.HasPrefix(op.ID, "baseline.") && !allowLegacyBaseline(op, grants)
+		})
+		return ops, closeSession, nil
+	}
+	ops, closeSession := suite.AssistantSession(profile == "baseline-ai", grants)
+	if profile != "baseline-ai" {
+		// Keep native aggregate handlers bound to their original domain catalogs.
+		for _, op := range baseline.Operations() {
+			if server.BaselineReview(op) && allowLegacyBaseline(op, grants) {
+				ops = append(ops, op)
+			}
+		}
+	}
+	return ops, closeSession, nil
+}
+
+// Legacy personal descriptors contain effects but omit the permission of
+// the corresponding bound operation. Reuse the native declarations without
+// substituting their environment-specific routes or invocation handlers.
+var legacyBaselinePermissions = sync.OnceValue(func() map[string]string {
+	permissions := make(map[string]string)
+	for _, op := range baseline.OperationsForEnvironment("", "") {
+		permission, _ := op.ManagedAccess()
+		permissions[op.ID] = permission
+	}
+	return permissions
+})
+
+func allowLegacyBaseline(op operator.Operation, grants operator.Grants) bool {
+	permission := legacyBaselinePermissions()[op.ID]
+	allowed, err := grants.Permits(permission)
+	return err == nil && allowed
 }
 
 func serveProvider(ctx context.Context, manifest, name, version string, logger *slog.Logger) error {

@@ -23,18 +23,27 @@ const (
 func navigationRoutes() []operator.Operation { return operator.Operation{}.NavigationRoutes() }
 
 type catalogEntry struct {
+	atomicTool bool
 	op         operator.Operation
 	permission string
 	call       mcp.ToolHandler
 }
 
-func nativeName(id string) string { return strings.ReplaceAll(id, ".", "_") }
+func nativeName(id string) string {
+	if id == "baseline.finding.recheck" {
+		return "baseline_recheck"
+	}
+	return strings.ReplaceAll(id, ".", "_")
+}
 
 func (e catalogEntry) direct() bool {
+	if e.atomicTool {
+		return true
+	}
 	switch e.op.ID {
 	case "assurance.port.observe", "assurance.endpoint.locate", "netops.diagnose", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
 		"wireless.find", "wireless.auth", "fabric.locate", "fabric.diagnose", "fabric.risk.list", "fabric.object.resolve", "swtele.ledger.list",
-		"swtele.locate", "swtele.route", "baseline.check", "firemon.search", "bam.ip", "bam.dns.lookup":
+		"swtele.locate", "swtele.route", "baseline.check", "baseline.assess", "firemon.search", "bam.ip", "bam.dns.lookup":
 		return true
 	}
 	return e.op.Effect == "deploy" && (strings.HasSuffix(e.op.ID, ".change.prepare") || strings.HasSuffix(e.op.ID, ".change.execute"))
@@ -58,6 +67,7 @@ func NewCompact(version string, ops []operator.Operation, grants string) (*mcp.S
 	if err != nil {
 		return nil, err
 	}
+	atomic := atomicBaseline(ops)
 	ops, err = personalCatalog(ops, allowed)
 	if err != nil {
 		return nil, err
@@ -72,7 +82,10 @@ func NewCompact(version string, ops []operator.Operation, grants string) (*mcp.S
 		if !ok {
 			continue
 		}
-		entries = append(entries, catalogEntry{op: op, call: stdioHandler(registry, op, allowed)})
+		// Publish the authorized atomic tools directly. Plans and handoffs
+		// remain behind the compact catalog's search and dispatch tools.
+		direct := atomic && strings.HasPrefix(op.ID, "baseline.") && !BaselineReview(op)
+		entries = append(entries, catalogEntry{op: op, atomicTool: direct, call: stdioHandler(registry, op, allowed)})
 	}
 	return compactServer(version, entries, nil), nil
 }
@@ -224,12 +237,21 @@ func decodeControl(raw json.RawMessage, dst any, keys ...string) bool {
 func routingGuidance(available map[string]bool) string {
 	var out strings.Builder
 	for _, guide := range guides {
-		for sentence := range strings.SplitSeq(guide.routing, "。") {
-			names := promptTool.FindAllString(sentence, -1)
-			if len(names) != 0 && !slices.ContainsFunc(names, func(n string) bool { return !available[n] }) {
-				out.WriteString(sentence)
-				out.WriteString("。")
-			}
+		if strings.HasPrefix(guide.anchor, "baseline.") && !available[nativeName(guide.anchor)] {
+			continue
+		}
+		out.WriteString(visibleSentences(guide.routing, available))
+	}
+	return out.String()
+}
+
+func visibleSentences(text string, available map[string]bool) string {
+	var out strings.Builder
+	for sentence := range strings.SplitSeq(text, "。") {
+		names := promptTool.FindAllString(sentence, -1)
+		if len(names) != 0 && !slices.ContainsFunc(names, func(n string) bool { return !available[n] }) {
+			out.WriteString(sentence)
+			out.WriteString("。")
 		}
 	}
 	return out.String()

@@ -39,10 +39,12 @@ const (
 	bamEndpoint      = "/mcp/bam"
 )
 
-var httpModules = []struct {
+type httpModule struct {
 	path       string
 	operations func(string, string) []operator.Operation
-}{
+}
+
+var httpModules = []httpModule{
 	{firemonEndpoint, firemon.OperationsForEnvironment},
 	{fabricEndpoint, fabric.OperationsForEnvironment},
 	{wirelessEndpoint, wireless.OperationsForEnvironment},
@@ -53,6 +55,7 @@ var httpModules = []struct {
 }
 
 type serveOptions struct {
+	baselineCatalog                                       string
 	config                                                observe.Config
 	runtime                                               *observe.Runtime
 	listen, allow, policy, socket, origin, netdiscoConfig string
@@ -67,6 +70,7 @@ func serve(ctx context.Context, version string, args []string, out, log io.Write
 	flags.StringVar(&opts.config.Zabbix, "zabbix-config", "", "path to private Zabbix configuration")
 	flags.StringVar(&opts.config.Bindings, "bindings", "", "path to private port bindings")
 	flags.StringVar(&opts.netdiscoConfig, "netdisco-config", "", "absolute path to the private Netdisco configuration")
+	flags.StringVar(&opts.baselineCatalog, "baseline-catalog", "baseline-ai", "baseline-ai or full")
 	flags.StringVar(&opts.listen, "listen", defaultListen, "HTTP listener address")
 	flags.StringVar(&opts.allow, "allow", "", "deployment permission ceiling")
 	flags.StringVar(&opts.policy, "policy", "", "required access policy file")
@@ -79,10 +83,13 @@ func serve(ctx context.Context, version string, args []string, out, log io.Write
 		for _, module := range httpModules {
 			paths = append(paths, module.path)
 		}
-		_, err = fmt.Fprintf(out, "net-mcp serve [--config FILE] [--policy FILE] [--netdisco-config FILE] [--zabbix-config FILE --bindings FILE] [--listen 127.0.0.1:8080] [--origin https://mcp.example.org] [--allow PERMISSIONS] [--socket PATH]\n使用当前 Gatework 环境，在 %s 提供 Streamable HTTP 服务。配置 Netdisco 后增加 %s，配置 Zabbix 和绑定后增加 /mcp/zabbix，两者齐备时还可使用 /mcp/assurance。\n", strings.Join(paths, "、"), netdiscoEndpoint)
+		_, err = fmt.Fprintf(out, "net-mcp serve [--baseline-catalog baseline-ai|full] [--config FILE] [--policy FILE] [--netdisco-config FILE] [--zabbix-config FILE --bindings FILE] [--listen 127.0.0.1:8080] [--origin https://mcp.example.org] [--allow PERMISSIONS] [--socket PATH]\n使用当前 Gatework 环境，在 %s 提供 Streamable HTTP 服务。配置 Netdisco 后增加 %s，配置 Zabbix 和绑定后增加 /mcp/zabbix，两者齐备时还可使用 /mcp/assurance。\n", strings.Join(paths, "、"), netdiscoEndpoint)
 		return err
 	} else if err != nil {
 		return err
+	}
+	if opts.baselineCatalog != "baseline-ai" && opts.baselineCatalog != "full" {
+		return errors.New("net-mcp: --baseline-catalog 仅支持 baseline-ai 或 full")
 	}
 	manifestPath, err := serveManifest(*manifest)
 	if err != nil {
@@ -93,18 +100,10 @@ func serve(ctx context.Context, version string, args []string, out, log io.Write
 		if err != nil {
 			return err
 		}
-		if opts.netdiscoConfig == "" {
-			opts.netdiscoConfig = c.Netdisco
-		}
-		if opts.config.Zabbix == "" {
-			opts.config.Zabbix = c.Zabbix
-		}
-		if opts.config.Bindings == "" {
-			opts.config.Bindings = c.Bindings
-		}
-		if opts.policy == "" {
-			opts.policy = c.Policy
-		}
+		opts.netdiscoConfig = cmp.Or(opts.netdiscoConfig, c.Netdisco)
+		opts.config.Zabbix = cmp.Or(opts.config.Zabbix, c.Zabbix)
+		opts.config.Bindings = cmp.Or(opts.config.Bindings, c.Bindings)
+		opts.policy = cmp.Or(opts.policy, c.Policy)
 	}
 	opts.config.Netdisco = opts.netdiscoConfig
 	opts.config.Policy = opts.policy
@@ -229,6 +228,21 @@ func (o serveOptions) prepareServiceDirs(layout bootstrap.Env, name, artifacts s
 	return nil
 }
 
+func (m httpModule) catalog(environment, artifacts, profile string, bulk bool) []operator.Operation {
+	if m.path != baselineEndpoint || profile == "full" {
+		return m.operations(environment, artifacts)
+	}
+	items := baseline.AtomicOperationsForEnvironment(environment, artifacts)
+	// Only the unified directory exposes the review routes. NewManaged
+	// extracts the optional private pair for the controlled fleet queue.
+	for _, op := range m.operations(environment, artifacts) {
+		if server.BaselineReview(op) || bulk && (op.ID == "baseline.collect" || op.ID == "baseline.collect.preview") {
+			items = append(items, op)
+		}
+	}
+	return items
+}
+
 func (o serveOptions) catalogs(version, environment, artifacts string, profile *bootstrap.Environment, ceiling map[string]bool, store *security.Store, logger *slog.Logger) (map[string]*server.Managed, error) {
 	var inventory string
 	if profile != nil {
@@ -240,7 +254,8 @@ func (o serveOptions) catalogs(version, environment, artifacts string, profile *
 	var changes bool
 	for _, mod := range httpModules {
 		m := strings.TrimPrefix(mod.path, "/mcp/")
-		endpoint, err := server.NewManaged(m, version, inventory, o.policy, mod.operations(environment, artifacts), ceiling, store, logger, limits, cancelWithHTTPRequest, bounds)
+		items := mod.catalog(environment, artifacts, o.baselineCatalog, ceiling["collect_bulk"])
+		endpoint, err := server.NewManaged(m, version, inventory, o.policy, items, ceiling, store, logger, limits, cancelWithHTTPRequest, bounds)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m, err)
 		}

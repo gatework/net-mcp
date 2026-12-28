@@ -1,0 +1,14 @@
+{
+  "baseline.assess": ["5f0c2b71365c0e4db50019710423ca78c22c5bd31a1ab4bd99e7c5a96a5e814f","sensitive_read","environment"],
+  "baseline.collections": ["f988f3d8599df909106701fd94c6f9ed8f6758128854510e6dda08c2ee103b19","read","environment"],
+  "baseline.compare": ["6f4507bd8837799211310f80883658d23c39d7f9536711bfdc8b60fa4a1e37df","sensitive_read","environment"],
+  "baseline.current": ["fa7c4c457de2b4ffcdd6d737f4451cbe2b33db245f4c40255384a6405d7944ea","read","environment"],
+  "baseline.diagnose": ["f1c74b82a663b4f348cae58596f53377637374c1716dcb6be0f3ec06559fed0e","sensitive_read","environment"],
+  "baseline.finding.recheck": ["4fc1e61eb69972f31e79649ab0cc637db3603ce5e1664223894c2fdaba56d613","sensitive_read","environment"],
+  "baseline.findings": ["01811815e1d6181595439dde6b4bda973e3df872e393b953a2c2096cf4655687","sensitive_read","environment"],
+  "baseline.gaps": ["9fa41c824c311e82a1df3a8ff9f5e66b6c4c22923f22c3c310ffffcbaa19e038","sensitive_read","environment"],
+  "baseline.members": ["c6dd758310720b891ae02a2440fcca1569e144986a8143bd478c0bdd16245afd","read","environment"],
+  "baseline.model": ["34f45ad7bedb5f752e91d1eac74673b7594f6a3b92ec6e32df1b6da994b4a3e6","sensitive_read","environment"],
+  "baseline.refresh.one": ["b2f3a2b3fcbb4695d8de359028da97bc9a464c13dd4a097dad414fb57e9025c6","collect","observation"],
+  "baseline.rules": ["a548e739e195155e0779d3b46a94aef46450c67ed9f4a27930691d1fafe38e3c","read","environment"]
+}

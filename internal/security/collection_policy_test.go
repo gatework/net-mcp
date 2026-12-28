@@ -70,3 +70,27 @@ actors:
 		}
 	}
 }
+
+func TestBaselineCollectionDiscoveryRequiresConfiguration(t *testing.T) {
+	t.Parallel()
+	p, err := compilePolicy([]byte(`environment: lab
+actors:
+  interfaces:
+    - {role: admin, modules: [baseline, swtele], permissions: [collect], collect_dimensions: [interfaces]}
+  configuration:
+    - {role: admin, modules: [baseline], permissions: [collect], scope: [id=leaf], collect_dimensions: [configuration]}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := Token{Actor: "interfaces", Environment: "lab", ExpiresAt: time.Now().Add(time.Hour)}
+	a := p.CatalogAccess(token)
+	if a.Allows("baseline", "collect", false) || !a.Allows("swtele", "collect", false) {
+		t.Fatal("configuration grant not reflected in catalog")
+	}
+	token.Actor = "configuration"
+	a = p.CatalogAccess(token)
+	if !a.Allows("baseline", "collect", false) || a.Allows("baseline", "collect", true) {
+		t.Fatal("lost scoped configuration grant")
+	}
+}

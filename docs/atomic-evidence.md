@@ -1,5 +1,22 @@
 # 从 MCP 调用批次和模型
 
+## Baseline 默认工作流
+
+1. 从 `baseline_rules` 获取规则。用 `baseline_collections` 查已有批次。若已有离线快照，用 `baseline_members(snapshot_id)` 获取设备键。
+2. 向 `baseline_assess` 传 `device_key` 和 `snapshot_id` 或 `collection_id`。向 `baseline_findings`、`baseline_gaps` 传相同条件或正式报告 `report`。报告名相对当前环境的 `artifacts/`。分页续传 `next_offset` 为 `offset`，另带原 `revision`。
+3. 向 `baseline_diagnose` 传原输入、`device_key` 和 `finding_id`。只采用结构化依据。缺证时遵循 `next_actions`，不自动刷新。
+4. 以原报告和另一份固定证据做 `baseline_compare` 或 `baseline_recheck`。原子目录中后者绑定 `baseline.finding.recheck`。比较通过只表示一次观测。配置销项与服务恢复分开判断。
+
+默认读目录按身份过滤。个人 stdio 默认公开规则、批次、成员和当前证据 4 项。显式指定 `--allow sensitive_read` 后可读取 11 项，使用 `--allow sensitive_read,collect` 可以同时授权单设备采集。显式授予采集权限且允许采集配置后可见 `baseline_refresh_one`，只接受单个设备键，stdio 还可指定环境。下文通用批量刷新参数仅适用于显式兼容目录的 Baseline 或其他支持的模块。HTTP 批量使用受控采集任务。模式切换后应丢弃旧客户端缓存的工具参数。
+
+默认 stdio 与 `--catalog compact` 均直接展示获权的原子工具。两者和 HTTP 统一入口 `/mcp` 另提供受控操作。先用 `netops_operation_search` 搜索操作 ID，再按返回的 `tool` 传入 `operation` 与 `arguments`。例如用 `netops_operation_read` 调用 `{"operation":"baseline.capabilities","arguments":{}}`。个人 `--catalog baseline-ai` 和默认 HTTP 模块入口 `/mcp/baseline` 只提供原子工具，批量任务需管理员单独启用。
+
+| 用途 | 可按权限检索的操作 |
+|---|---|
+| 能力和计划审阅 | `baseline.capabilities` 查询能力，`baseline.change.show` 需要 `sensitive_read` |
+| 设计与工件导出 | `baseline.change.plan` 需要 `plan`。另授 `save` 后可使用 `baseline.change.export`、`baseline.check.export`、`baseline.report.export` |
+| 人工交接 | `baseline.change.apply` 只返回 `requires_operator` 和管理主机命令，网关不会写设备 |
+
 ## 发现
 
 在会话建立后使用 `resources/list`、`resources/read`。例如读取 `gatework://capabilities/wireless`。响应的 `gatework.capabilities.v1` 文档为每项操作列出原生 ID、实际工具名、作用、可用参数名、必填项和可选的模型表。资源只描述本次投影可用的操作。实际调用仍经权限、参数、资源限制和审计检查。资源没有设备数据和动态状态。

@@ -55,7 +55,7 @@ func (m *Managed) buildProjection(key security.CatalogAccess) (*projection, erro
 		projected, ok := args.project(op)
 		if ok {
 			p.visible = append(p.visible, projected)
-			p.available[strings.ReplaceAll(op.ID, ".", "_")] = true
+			p.available[nativeName(op.ID)] = true
 		}
 	}
 	if len(p.visible) == 0 {
