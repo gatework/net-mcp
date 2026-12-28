@@ -82,6 +82,11 @@ func annotations(op operator.Operation) *mcp.ToolAnnotations {
 		if op.Effect == "read" {
 			a.OpenWorldHint = new(false)
 		}
+	case "port.check", "clock.check", "access.check", "uplink.check":
+		if op.Effect == "read" && strings.HasPrefix(op.ID, "netops.") {
+			a.OpenWorldHint = new(false)
+			a.IdempotentHint = true
+		}
 	case "refresh":
 		if op.Effect == "collect" {
 			a.OpenWorldHint = new(true)

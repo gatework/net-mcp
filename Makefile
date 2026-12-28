@@ -16,6 +16,10 @@ check-local:
 verify-routes:
 	python3 scripts/verify-routes.py
 
+.PHONY: verify-baseline-ai verify-baseline-ai-load
+verify-baseline-ai verify-baseline-ai-load:
+	@python3 -B scripts/verify-routes.py --domains baseline-ai $(if $(filter verify-baseline-ai-load,$@),--load)
+
 .PHONY: verify-managed
 verify-managed:
 	@set -e; for module in fabric wireless baseline swtele firemon netops; do python3 scripts/verify-managed-change.py $(if $(MCP_BINARY),--net-mcp "$(MCP_BINARY)") --module "$$module"; done

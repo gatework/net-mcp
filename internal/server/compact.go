@@ -29,6 +29,15 @@ type catalogEntry struct {
 	call       mcp.ToolHandler
 }
 
+// A nonempty entry permission also selects HTTP hints and follow-ups.
+// Keep that transport distinction when advertising a personal grant.
+func (e catalogEntry) advertisedPermission() string {
+	if e.permission != "" {
+		return e.permission
+	}
+	return personalPermission(e.op)
+}
+
 func nativeName(id string) string {
 	if id == "baseline.finding.recheck" {
 		return "baseline_recheck"
@@ -41,7 +50,7 @@ func (e catalogEntry) direct() bool {
 		return true
 	}
 	switch e.op.ID {
-	case "assurance.port.observe", "assurance.endpoint.locate", "netops.diagnose", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
+	case "assurance.port.observe", "assurance.endpoint.locate", "netops.port.check", "netops.diagnose", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
 		"wireless.find", "wireless.auth", "fabric.locate", "fabric.diagnose", "fabric.risk.list", "fabric.object.resolve", "swtele.ledger.list",
 		"swtele.locate", "swtele.route", "baseline.check", "baseline.assess", "firemon.search", "bam.ip", "bam.dns.lookup":
 		return true
@@ -114,13 +123,12 @@ func compactServer(version string, entries []catalogEntry, audit catalogAudit) *
 	})
 	dir := directory{}
 	for _, e := range entries {
-		dir.add(e.op, e.entrypoint(), e.permission)
+		permission := e.advertisedPermission()
+		dir.add(e.op, e.entrypoint(), permission)
 		if e.direct() {
 			tool := toolDefinition(e.op, true)
 			tool.Description += index.directHint(e.op.ID)
-			if e.permission != "" {
-				tool.Meta["gatework.dev/permission"] = e.permission
-			}
+			tool.Meta["gatework.dev/permission"] = permission
 			srv.AddTool(tool, index.handler(e))
 		}
 	}

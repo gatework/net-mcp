@@ -116,6 +116,10 @@ var taskTerms = map[string]string{
 	"firemon.search":            "访问排障 为什么被拒绝 是否放行 访问策略 源目的",
 	"firemon.order.verify":      "复核整单 工单复核",
 	"netops.locate":             "跨模块定位 历史观测 IP MAC 综合定位 两边位置证据",
+	"netops.clock.check":        "NTP 时钟同步 时间源 配置核对 时钟偏移 stratum clock offset",
+	"netops.access.check":       "有线准入 接入口认证 授权会话 802.1X dot1x MAB 接入认证",
+	"netops.uplink.check":       "上联口质量 两批次 CRC 输入错误增量 邻居 聚合变化 计数器清零",
+	"netops.port.check":         "端口运行状态 基线配置 shutdown 管理状态 链路断开 单接口观测",
 	"netops.diagnose":           "终端接入排障 认证失败 授权 VLAN 无线关联 接口故障 基线诊断",
 	"netops.path":               "跨域路径 两端路径 端到端路径 跨模块路径",
 	"netops.check":              "环境巡检 综合巡检 跨模块巡检 采集检查结果",
@@ -260,7 +264,7 @@ func (e catalogEntry) hit() searchHit {
 		usage = strings.Join(e.op.Route, " ")
 	}
 	return searchHit{Operation: e.op.ID, Tool: e.entrypoint(), Source: module, Description: e.op.Description,
-		Effect: e.op.Effect, Permission: e.permission, Required: e.op.InputSchema["required"], InputSchema: e.op.InputSchema, Usage: usage}
+		Effect: e.op.Effect, Permission: e.advertisedPermission(), Required: e.op.InputSchema["required"], InputSchema: e.op.InputSchema, Usage: usage}
 }
 
 type searchResult struct {

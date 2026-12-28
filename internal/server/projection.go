@@ -80,11 +80,11 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 	case "change":
 		global := m.module == "netdisco" && strings.HasPrefix(a.Permission, "netdisco_token_")
 		return slices.ContainsFunc(strings.Split(a.Permission, "|"), func(p string) bool { return m.ceiling[p] && key.Allows(m.module, p, global) })
-	case "observation", "environment", "cross_module", "path_sources", "diagnostic_sources", "inventory", "catalog", "device_filter", "receipt":
+	case "observation", "environment", "cross_module", "path_sources", "diagnostic_sources", "port_sources", "uplink_sources", "inventory", "catalog", "device_filter", "receipt":
 	default:
 		return false
 	}
-	unbounded := a.Scope == "environment" || a.Scope == "cross_module" || a.Scope == "path_sources" || a.Scope == "diagnostic_sources"
+	unbounded := a.Scope == "environment" || a.Scope == "cross_module" || a.Scope == "path_sources" || a.Scope == "diagnostic_sources" || a.Scope == "port_sources" || a.Scope == "uplink_sources"
 	for p := range strings.SplitSeq(a.Permission, "+") {
 		if m.module == "assurance" && (!key.Allows("netdisco", p, false) || !key.Allows("zabbix", p, false)) {
 			return false
@@ -94,6 +94,13 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 		}
 	}
 	switch a.Scope {
+	case "uplink_sources":
+		return m.module == "netops" && a.Permission == "sensitive_read" && key.Allows("swtele", "read", true)
+	case "port_sources":
+		// Only redacted runtime facts leave the join. Reading configuration
+		// requires independent sensitive access to Baseline.
+		return m.module == "netops" && a.Permission == "sensitive_read" &&
+			key.Allows("baseline", "sensitive_read", true) && key.Allows("swtele", "read", true)
 	case "cross_module":
 		return fullCoverage(key, a.Permission)
 	case "diagnostic_sources":

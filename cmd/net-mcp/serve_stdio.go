@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 
@@ -99,19 +98,12 @@ func stdioSession(profile, allow string) ([]operator.Operation, func(), error) {
 	}
 	if profile == "full" {
 		ops, closeSession := suite.Session()
-		ops = slices.DeleteFunc(ops, func(op operator.Operation) bool {
-			return strings.HasPrefix(op.ID, "baseline.") && !allowLegacyBaseline(op, grants)
-		})
-		return ops, closeSession, nil
+		return legacyBaselineCatalog(ops, grants, false), closeSession, nil
 	}
 	ops, closeSession := suite.AssistantSession(profile == "baseline-ai", grants)
 	if profile != "baseline-ai" {
 		// Keep native aggregate handlers bound to their original domain catalogs.
-		for _, op := range baseline.Operations() {
-			if server.BaselineReview(op) && allowLegacyBaseline(op, grants) {
-				ops = append(ops, op)
-			}
-		}
+		ops = append(ops, legacyBaselineCatalog(baseline.Operations(), grants, true)...)
 	}
 	return ops, closeSession, nil
 }
@@ -119,19 +111,34 @@ func stdioSession(profile, allow string) ([]operator.Operation, func(), error) {
 // Legacy personal descriptors contain effects but omit the permission of
 // the corresponding bound operation. Reuse the native declarations without
 // substituting their environment-specific routes or invocation handlers.
-var legacyBaselinePermissions = sync.OnceValue(func() map[string]string {
-	permissions := make(map[string]string)
+var legacyBaselineAccess = sync.OnceValue(func() map[string]operator.AccessGroup {
+	access := make(map[string]operator.AccessGroup)
 	for _, op := range baseline.OperationsForEnvironment("", "") {
-		permission, _ := op.ManagedAccess()
-		permissions[op.ID] = permission
+		permission, scope := op.ManagedAccess()
+		access[op.ID] = operator.AccessGroup{
+			Effect: op.Effect, Permission: permission, Scope: scope,
+			Names: strings.TrimPrefix(op.ID, "baseline."),
+		}
 	}
-	return permissions
+	return access
 })
 
-func allowLegacyBaseline(op operator.Operation, grants operator.Grants) bool {
-	permission := legacyBaselinePermissions()[op.ID]
-	allowed, err := grants.Permits(permission)
-	return err == nil && allowed
+func legacyBaselineCatalog(ops []operator.Operation, grants operator.Grants, reviewOnly bool) []operator.Operation {
+	visible := ops[:0]
+	for _, op := range ops {
+		if reviewOnly && !server.BaselineReview(op) {
+			continue
+		}
+		if strings.HasPrefix(op.ID, "baseline.") {
+			group := legacyBaselineAccess()[op.ID]
+			if allowed, err := grants.Permits(group.Permission); err != nil || !allowed {
+				continue
+			}
+			op = operator.DeclareAccess([]operator.Operation{op}, []operator.AccessGroup{group})[0]
+		}
+		visible = append(visible, op)
+	}
+	return visible
 }
 
 func serveProvider(ctx context.Context, manifest, name, version string, logger *slog.Logger) error {
