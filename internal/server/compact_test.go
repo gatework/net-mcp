@@ -45,7 +45,7 @@ func TestCatalogFollowupsUseVisibleToolAndOriginalScope(t *testing.T) {
 	if !slices.Equal(got[0].Arguments["arguments"].(map[string]any)["dimension"].([]string), []string{"cpu"}) {
 		t.Fatal("lost dimension", got)
 	}
-	if _, ok := entry.followup(nil, map[string]any{"dimension": []string{"unsupported"}}); ok {
+	if _, ok := ctx.Value(catalogKey{}).(*operationIndex).byID[entry.op.ID].followup(nil, map[string]any{"dimension": []string{"unsupported"}}); ok {
 		t.Fatal("invalid scope inherited")
 	}
 }

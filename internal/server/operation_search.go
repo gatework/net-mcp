@@ -6,7 +6,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
+
+	"github.com/gatework/netops/v2/operator"
 )
 
 // These labels expand operator vocabulary for ranking. Catalog membership,
@@ -60,6 +63,25 @@ var actionTerms = map[string]string{
 }
 
 var taskTerms = map[string]string{
+	"fabric.reference.list":       "审核版本 历史依据 基线版本 意图版本",
+	"fabric.baseline.evaluate":    "设备基线 固定批次 检查 配置合规",
+	"fabric.baseline.explain":     "配置基线 偏离 依据 期望",
+	"fabric.intent.drift":         "意图偏离 预期 配置漂移",
+	"fabric.region.evaluate":      "区域规则 一致性检查 跨设备核对",
+	"fabric.capacity.inspect":     "容量 资源 利用率 MAC表",
+	"fabric.bgp.peer":             "EVPN BGP 对等体 邻居 会话 前缀",
+	"fabric.ospf.neighbor":        "OSPF 邻居 邻接 Underlay",
+	"fabric.interface.inspect":    "接口 端口 物理口 运行",
+	"fabric.portchannel.inspect":  "聚合链路 成员 捆绑 port-channel",
+	"fabric.path.trace":           "固定批次 路径分析 端点 连通性 逐跳",
+	"fabric.maintenance.assess":   "固定批次 维护接管 备链路 影响分析",
+	"fabric.risk.explain":         "单项风险 解释 规则 原因 证据",
+	"fabric.risk.recheck":         "单项风险 复核 恢复",
+	"fabric.collection.quality":   "采集质量 超时 中断 采样跨度",
+	"fabric.retry.review":         "补采 复核 命令恢复",
+	"fabric.evidence.gaps":        "证据缺口 缺失维度 缺证",
+	"fabric.refresh.one":          "单台设备 定向补采 单机刷新",
+	fabricCompliance:              "Fabric 关联 独立基线 已归档 合规",
 	"fabric.object.resolve":       "固定批次 解析对象 作用域 歧义",
 	"fabric.fact.list":            "观测事实 属性 事实清单",
 	"fabric.relation.list":        "对象关系 归属 邻接 关联",
@@ -181,6 +203,12 @@ func newOperationIndex(entries []catalogEntry) *operationIndex {
 	idx := &operationIndex{byID: make(map[string]catalogEntry, len(entries)), byWire: map[string]string{}, available: map[string]bool{}, postings: map[string][]posting{}}
 	for _, e := range entries {
 		op := e.op
+		// The projected schema is immutable and private to this directory. Avoid
+		// copying schemas for unused operations and re-compiling on every suggestion.
+		validator := sync.OnceValue(func() func(map[string]any) error {
+			return operator.InputValidator(op.InputSchema)
+		})
+		e.validate = func(args map[string]any) error { return validator()(args) }
 		idx.byID[op.ID], idx.byWire[nativeName(op.ID)] = e, op.ID
 		idx.available[nativeName(op.ID)] = true
 		module, action, _ := strings.Cut(op.ID, ".")

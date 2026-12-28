@@ -1,11 +1,37 @@
 """Offline drift and platform tests for the shared release gate."""
 import copy
 import json
+import runpy
 import tempfile
 import unittest
 from pathlib import Path
 
 import verify_suite as gate
+
+
+class FabricTransportChecks(unittest.TestCase):
+    def test_bulk_requires_managed_transport(self):
+        compare = runpy.run_path(str(Path(__file__).with_name("verify-routes.py")))["compare"]
+        bulk = {"fabric_collection_" + action for action in ("plan", "submit", "cancel", "status")}
+        query = "fabric_collection_quality"
+        catalogs = {"http": bulk | {query}, "stdio": {query}}
+        observed = {t: {name: [{"schema": "gatework.operation.v2", "operation": name.replace("_", "."),
+                                "result_version": 1, "status": "ok"}] for name in names}
+                    for t, names in catalogs.items()}
+        report = compare("fabric", catalogs, observed)
+        self.assertEqual({r["tool"] for r in report["routes"] if r["http"] and not r["stdio"]}, bulk)
+        for name in bulk:
+            with self.assertRaises(RuntimeError):
+                compare("fabric", dict(catalogs, stdio={query, name}), observed)
+            with self.assertRaises(RuntimeError):
+                compare("fabric", dict(catalogs, http=catalogs["http"] - {name}), observed)
+            missing = copy.deepcopy(observed)
+            del missing["http"][name]
+            with self.assertRaises(RuntimeError):
+                compare("fabric", catalogs, missing)
+        observed["stdio"][query][0]["result_version"] = 2
+        with self.assertRaises(RuntimeError):
+            compare("fabric", catalogs, observed)
 
 
 class SuiteChecks(unittest.TestCase):

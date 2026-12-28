@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	fabric "github.com/gatework/fabric/operator"
 	"github.com/gatework/netops/v2/budget"
 	"github.com/gatework/netops/v2/collection"
 	"github.com/gatework/netops/v2/device"
@@ -47,6 +48,7 @@ type collectionTicket struct {
 
 type collectionRecord struct {
 	Ticket      collectionTicket `json:"ticket"`
+	Retry       retryBinding     `json:"retry,omitzero"`
 	Actor       string           `json:"actor"`
 	Token       string           `json:"token_id"`
 	Environment string           `json:"environment"`
@@ -59,6 +61,7 @@ type collectionRecord struct {
 type pendingCollection struct {
 	record  collectionRecord
 	input   map[string]any
+	args    map[string]any
 	devices []device.Device
 }
 
@@ -129,38 +132,55 @@ func (q *collectionQueue) operations() []operator.Operation {
 			schema["required"] = []string{"job_id", "digest"}
 		}
 		id := m.module + ".collection." + a.action
-		op := operator.Operation{ID: id, Effect: a.effect, Description: a.desc, InputSchema: schema, OutputSchema: operator.ResultSchemaFor[collectionTicket]()}.WithResultVersions(2)
-		op.Invoke = func(ctx context.Context, args obj) (obj, error) {
-			who, ok := caller(ctx)
-			if !ok || !q.allowed(ctx, who) {
-				return nil, operator.ErrDenied
-			}
-			var t collectionTicket
-			var err error
+		output := operator.ResultSchemaFor[collectionTicket]()
+		if m.module == "fabric" {
+			output = operator.ResultSchemaFor[collectionResponse]()
 			if a.action == "plan" {
-				t, err = q.plan(ctx, who, args)
-			} else {
-				t, err = q.control(ctx, who, a.action, args)
+				fabricPlanSchema(schema, fields)
+				a.desc = "预览全量、多设备采集或原批次失败设备的一次补采。补采仅传 retry_collection_id，不能追加范围或维度。10 分钟内可提交。"
 			}
-			if err != nil {
-				return nil, err
-			}
-			status := "ok"
-			var issues = []obj{}
-			switch t.State {
-			case "failed", "interrupted", "partial", "cancelled":
-				status = "partial"
-				issues = append(issues, obj{"code": "collection_" + t.State})
-			}
-			if t.Unconfirmed > 0 && t.State != "running" && t.State != "cancelling" {
-				status = "partial"
-				issues = append(issues, obj{"code": "collection_unconfirmed"})
-			}
-			return obj{"schema": id + ".v2", "status": status, "result": t, "evidence": t.Collections, "issues": issues, "next_actions": []obj{}}, nil
+		}
+		op := operator.Operation{ID: id, Effect: a.effect, Description: a.desc, InputSchema: schema, OutputSchema: output}.WithResultVersions(2)
+		op.Invoke = func(ctx context.Context, args obj) (obj, error) {
+			return q.invokeCollection(ctx, id, a.action, args)
 		}
 		result = append(result, operator.DeclareAccess([]operator.Operation{op}, []operator.AccessGroup{{Effect: a.effect, Scope: "environment", Permission: "collect+collect_bulk", Names: "collection." + a.action}})[0])
 	}
 	return result
+}
+
+func (q *collectionQueue) invokeCollection(ctx context.Context, id, action string, args map[string]any) (map[string]any, error) {
+	type obj = map[string]any
+	who, ok := caller(ctx)
+	if !ok || !q.allowed(ctx, who) {
+		return nil, operator.ErrDenied
+	}
+	var t collectionResponse
+	var err error
+	if action == "plan" {
+		t, err = q.plan(ctx, who, args)
+	} else {
+		t, err = q.control(ctx, who, action, args)
+	}
+	if err != nil {
+		return nil, err
+	}
+	status := "ok"
+	var issues = []obj{}
+	switch t.State {
+	case "failed", "interrupted", "partial", "cancelled":
+		status = "partial"
+		issues = append(issues, obj{"code": "collection_" + t.State})
+	}
+	if t.Unconfirmed > 0 && t.State != "running" && t.State != "cancelling" {
+		status = "partial"
+		issues = append(issues, obj{"code": "collection_unconfirmed"})
+	}
+	var ticket any = t.collectionTicket
+	if q.m.module == "fabric" {
+		ticket = t
+	}
+	return obj{"schema": id + ".v2", "status": status, "result": ticket, "evidence": t.Collections, "issues": issues, "next_actions": []obj{}}, nil
 }
 
 func (q *collectionQueue) allowed(ctx context.Context, id Identity) bool {
@@ -229,15 +249,16 @@ func (q *collectionQueue) bindPreview(ctx context.Context, targets []device.Devi
 	return nil
 }
 
-func (q *collectionQueue) plan(ctx context.Context, who Identity, in map[string]any) (collectionTicket, error) {
-	targets, dims, err := q.preview(ctx, in)
+func (q *collectionQueue) plan(ctx context.Context, who Identity, in map[string]any) (collectionResponse, error) {
+	preview, err := q.prepare(ctx, who, in)
 	if err != nil {
-		return collectionTicket{}, err
+		return collectionResponse{}, err
 	}
+	targets, dims := preview.devices, preview.dimensions
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	t := collectionTicket{ID: hex.EncodeToString(nonce[:]), State: "preview", Targets: len(targets), Unstarted: len(targets), GroupSize: groupSize, Dimensions: dims, Expires: time.Now().UTC().Add(previewLifetime), Collections: []string{}}
-	rec := collectionRecord{Ticket: t, Actor: who.Token.Actor, Token: who.Token.ID, Environment: who.Token.Environment, Module: q.m.module}
+	rec := collectionRecord{Ticket: t, Retry: preview.retry, Actor: who.Token.Actor, Token: who.Token.ID, Environment: who.Token.Environment, Module: q.m.module}
 	for group := range slices.Chunk(targets, groupSize) {
 		keys := make([]string, len(group))
 		for i, d := range group {
@@ -247,7 +268,7 @@ func (q *collectionQueue) plan(ctx context.Context, who Identity, in map[string]
 	}
 	body, err := json.Marshal([]any{in, targets})
 	if err != nil {
-		return collectionTicket{}, err
+		return collectionResponse{}, err
 	}
 	rec.Snapshot = evidence.DigestString(string(body))
 	t.Digest = rec.planDigest()
@@ -260,10 +281,10 @@ func (q *collectionQueue) plan(ctx context.Context, who Identity, in map[string]
 		}
 	}
 	if q.closed || len(q.pending) >= 32 {
-		return collectionTicket{}, errRateLimited
+		return collectionResponse{}, errRateLimited
 	}
-	q.pending[t.ID] = pendingCollection{record: rec, input: maps.Clone(in), devices: targets}
-	return t, nil
+	q.pending[t.ID] = pendingCollection{record: rec, input: maps.Clone(in), args: maps.Clone(preview.args), devices: targets}
+	return rec.response(), nil
 }
 
 func (q *collectionQueue) save(parent context.Context, rec collectionRecord) error {
@@ -281,10 +302,10 @@ func (q *collectionQueue) owns(who Identity, r collectionRecord) bool {
 	return r.Actor == who.Token.Actor && r.Token == who.Token.ID && r.Environment == who.Token.Environment && r.Module == q.m.module
 }
 
-func (q *collectionQueue) control(ctx context.Context, who Identity, action string, args map[string]any) (collectionTicket, error) {
+func (q *collectionQueue) control(ctx context.Context, who Identity, action string, args map[string]any) (collectionResponse, error) {
 	id, _ := args["job_id"].(string)
 	digest, _ := args["digest"].(string)
-	var zero collectionTicket
+	var zero collectionResponse
 	if b, err := hex.DecodeString(id); err != nil || len(b) != 16 {
 		return zero, operator.ErrArguments
 	}
@@ -310,7 +331,8 @@ func (q *collectionQueue) control(ctx context.Context, who Identity, action stri
 			}
 		}
 		q.mu.Unlock()
-		return q.recoverTicket(ctx, r)
+		ticket, err := q.recoverTicket(ctx, r)
+		return collectionResponse{ticket, r.Retry}, err
 	}
 	defer q.mu.Unlock()
 	if !errors.Is(err, fs.ErrNotExist) {
@@ -321,12 +343,12 @@ func (q *collectionQueue) control(ctx context.Context, who Identity, action stri
 		return zero, operator.ErrDenied
 	}
 	if action == "status" {
-		return p.record.Ticket, nil
+		return p.record.response(), nil
 	}
 	if action == "cancel" {
 		delete(q.pending, id)
 		p.record.Ticket.State = "cancelled"
-		return p.record.Ticket, nil
+		return p.record.response(), nil
 	}
 	if string(p.record.Ticket.Digest) != digest {
 		return zero, operator.ErrDenied
@@ -346,7 +368,7 @@ func (q *collectionQueue) control(ctx context.Context, who Identity, action stri
 	}
 	delete(q.pending, id)
 	q.start(who, p) //nolint:contextcheck // Service-owned worker must not retain HTTP request values.
-	return p.record.Ticket, nil
+	return p.record.response(), nil
 }
 
 // The service owns the worker and cancels it on shutdown. A request-scoped
@@ -398,14 +420,14 @@ func (q *collectionQueue) run(ctx context.Context, who Identity, p pendingCollec
 		t.State = "interrupted"
 		return
 	}
-	fresh, dims, err := q.preview(ctx, p.input)
-	if err != nil || !slices.Equal(dims, t.Dimensions) || !reflect.DeepEqual(fresh, p.devices) {
+	fresh, err := q.prepare(ctx, who, p.input)
+	if err != nil || !p.matches(fresh) {
 		t.State = "failed"
 		return
 	}
 	state := "completed"
 	for group := range slices.Chunk(p.devices, groupSize) {
-		batch, ok, collectErr := q.collect(ctx, who, p.input, group, &rec)
+		batch, ok, collectErr := q.collect(ctx, who, fresh.args, group, &rec)
 		if t.Unconfirmed == 0 { // The provider was never invoked.
 			t.State = "interrupted"
 			return
@@ -460,11 +482,19 @@ func (q *collectionQueue) collect(ctx context.Context, who Identity, in map[stri
 	}
 	args := q.arguments("collect", in)
 	delete(args, "exclude")
-	var selected []string
-	for _, d := range group {
-		selected = append(selected, "ip="+d.Mgmt.String())
+	args["select"] = collectionSelectors(group)
+	if rec.Retry.Source != "" {
+		dims, _ := in["dimension"].([]string)
+		if !q.permitsRetry(ctx, who, group, dims) {
+			return "", false, operator.ErrDenied
+		}
+		ctx = q.guardRetry(ctx, who, dims)
+		ctx = operator.WithParallelLimit(ctx, rec.Retry.Parallel)
+		ctx = fabric.WithCollectionRetry(ctx, rec.Retry.Source, rec.Ticket.ID)
+		if _, ok := args["parallel"]; ok {
+			args["parallel"] = rec.Retry.Parallel
+		}
 	}
-	args["select"] = selected
 	b, err := budget.New(budget.Limits{})
 	if err != nil {
 		return "", false, err
@@ -478,7 +508,13 @@ func (q *collectionQueue) collect(ctx context.Context, who Identity, in map[stri
 		return "", false, err
 	}
 	ok, aborted := false, true
-	dispatchErr := q.dispatch(ctx, rec, len(group))
+	var dispatchErr error
+	if rec.Retry.Source != "" && rec.Dispatched == 0 {
+		dispatchErr = fabric.ClaimCollectionRetry(ctx, q.database, rec.Environment, rec.Retry.Source, rec.Ticket.ID)
+	}
+	if dispatchErr == nil {
+		dispatchErr = q.dispatch(ctx, rec, len(group))
+	}
 	if dispatchErr == nil {
 		doc, callErr, returned := isolated(func() (map[string]any, error) {
 			return q.native.Call(ctx, q.m.module+".collect", args, operator.Grants{"collect": true})
@@ -504,6 +540,16 @@ func (q *collectionQueue) collect(ctx context.Context, who Identity, in map[stri
 		return committed(), false, operator.ErrResult
 	}
 	return committed(), ok, nil
+}
+
+// Admission and provider initialization may span a policy reload.
+func (q *collectionQueue) guardRetry(ctx context.Context, who Identity, dims []string) context.Context {
+	return collection.WithTargetGuard(ctx, func(actual []device.Device) error {
+		if !q.permitsRetry(ctx, who, actual, dims) {
+			return operator.ErrDenied
+		}
+		return nil
+	})
 }
 
 // Admission can block behind a live request. Recheck the service grant and

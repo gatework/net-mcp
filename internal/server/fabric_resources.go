@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"maps"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	fabricoperator "github.com/gatework/fabric/operator"
+	"github.com/gatework/netops/v2/operator"
 )
 
 // Publish only static examples for authorized routes. Dynamic evidence is
@@ -20,19 +22,37 @@ func registerFabricGuides(srv *mcp.Server, items []capability) {
 	var examples []example
 	risk := false
 	for _, c := range items {
-		if !fabricQuery(c.Operation) && c.Operation != "fabric.collect.preview" {
+		if !usesFabricIdentity(c.Operation) {
 			continue
 		}
 		args := map[string]any{"collection_id": "collection-id"}
 		switch c.Operation {
-		case "fabric.risk.evaluate", "fabric.risk.list":
+		case "fabric.collections":
+			args = map[string]any{}
+		case fabricCompliance:
+			args = map[string]any{"fabric_collection_id": "fabric-batch", "baseline_collection_id": "baseline-batch", "subject_id": "device-ref"}
+		case "fabric.baseline.evaluate", "fabric.baseline.explain", "fabric.intent.drift", "fabric.maintenance.assess":
+			args["subject_id"] = "device-ref"
+		case "fabric.retry.review":
+			args["previous_collection_id"] = "previous-batch"
+		case "fabric.region.evaluate":
+			args["region"], args["previous_collection_id"] = "west", "previous-batch"
+		case "fabric.path.trace":
+			args["source_id"], args["target_id"] = "source-endpoint-ref", "target-endpoint-ref"
+		case "fabric.risk.evaluate", "fabric.risk.list", "fabric.risk.explain":
+			if c.Operation == "fabric.risk.explain" {
+				args["subject_id"] = "peer-ref"
+			}
 			risk = true
 			args["rule_id"] = "fabric.nve_peer_down"
-		case "fabric.risk.compare":
+		case "fabric.risk.compare", "fabric.risk.recheck":
 			args = map[string]any{"before": "older-evaluation-id", "after": "newer-evaluation-id"}
+			if c.Operation == "fabric.risk.recheck" {
+				args["subject_id"], args["rule_id"] = "peer-ref", "fabric.nve_peer_down"
+			}
 		case "fabric.evidence.explain":
 			args["evidence_id"] = "evidence-id"
-		case "fabric.collect.preview":
+		case "fabric.collect.preview", "fabric.refresh.one":
 			args["subject_id"], args["dimension"] = "device-ref", []string{"vpc"}
 		case "fabric.change.preview":
 			args["change"], args["vni"] = "vlan_vni_add", 10001
@@ -77,4 +97,46 @@ func registerJSON(server *mcp.Server, uri, name, description string, value any) 
 		}
 		return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: uri, MIMEType: resource.MIMEType, Text: text}}}, nil
 	})
+}
+
+// Direct Fabric tools share the same deeply nested evidence structures. Keep
+// the typed page, envelope and every field name in tools/list. Serve the full
+// wire schema only for an operation in this authorized compact projection.
+func compactFabricSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation) {
+	if !fabricoperator.IsAtomic(op.ID) {
+		return
+	}
+	fields, _ := op.OutputSchema["properties"].(map[string]any)
+	result, _ := fields["result"].(map[string]any)
+	variants, _ := result["anyOf"].([]any)
+	if len(variants) == 0 {
+		return
+	}
+	page, _ := variants[0].(map[string]any)
+	props, _ := page["properties"].(map[string]any)
+	if props["coverage"] == nil || props["gap_count"] == nil {
+		return
+	}
+	shape := maps.Clone(page)
+	summary := make(map[string]any, len(props))
+	for key, value := range props {
+		node, _ := value.(map[string]any)
+		typ, ok := node["type"]
+		if !ok {
+			return
+		}
+		summary[key] = map[string]any{"type": typ}
+	}
+	shape["properties"] = summary
+	envelope := operator.WithResultSchema(shape)
+	projected, _ := envelope["properties"].(map[string]any)
+	for _, key := range []string{"operation", "result_version"} {
+		if fields[key] != nil {
+			projected[key] = fields[key]
+		}
+	}
+	uri := "gatework://fabric/schemas/" + op.ID
+	registerJSON(srv, uri, op.ID+" output schema", "当前授权操作的完整 JSON 输出契约。", tool.OutputSchema)
+	tool.Meta["gatework.dev/output_schema"] = uri
+	tool.OutputSchema = wireSchema(envelope)
 }

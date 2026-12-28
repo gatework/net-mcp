@@ -7,7 +7,19 @@ import (
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/gatework/netops/v2/operator"
 )
+
+func TestPersonalFabricBulkHidden(t *testing.T) {
+	_, s, _ := dialCatalog(t, "collect", "compact")
+	names := sessionNames(t, s)
+	for _, action := range []string{"plan", "submit", "status", "cancel"} {
+		if slices.Contains(names, "fabric_collection_"+action) {
+			t.Fatalf("unexpected managed collection action %s", action)
+		}
+	}
+}
 
 func TestFabricProjectionStdio(t *testing.T) {
 	for _, mode := range []string{"full", "compact"} {
@@ -16,6 +28,8 @@ func TestFabricProjectionStdio(t *testing.T) {
 			checkFrozenProjection(t, s, mode == "compact")
 		})
 	}
+	_, extra, _ := dialCatalog(t, "sensitive_read", "compact")
+	checkFabricComplianceTool(t, extra)
 	_, plan, _ := dialFixture(t, "plan,verify,"+allFabricFields)
 	names := sessionNames(t, plan)
 	if !slices.Contains(names, "fabric_network_add") {
@@ -39,6 +53,14 @@ func TestFabricProjectionHTTP(t *testing.T) {
 	}
 	checkFrozenProjection(t, testSession(t, base+"/mcp", reader.Secret), true)
 	admin := fixtureToken(t, socket, "bob")
+	unified := testSession(t, base+"/mcp", admin.Secret)
+	checkFabricComplianceTool(t, unified)
+	direct := sessionNames(t, unified)
+	for _, name := range []string{"fabric_change_preview", "fabric_refresh_one"} {
+		if !slices.Contains(direct, name) {
+			t.Errorf("granted compact tool missing: %s", name)
+		}
+	}
 	names := sessionNames(t, testSession(t, base+fabricEndpoint, admin.Secret))
 	for _, name := range []string{"fabric_model", "fabric_change_plan", "fabric_change_rollback_plan", "fabric_network_add_save"} {
 		if !slices.Contains(names, name) {
@@ -50,7 +72,7 @@ func TestFabricProjectionHTTP(t *testing.T) {
 func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) string {
 	t.Helper()
 	names := sessionNames(t, s)
-	for _, hidden := range []string{"fabric_locate", "fabric_model", "fabric_change_preview", "fabric_network_add_save", "netops_locate"} {
+	for _, hidden := range []string{"fabric_locate", "fabric_model", "fabric_change_preview", "fabric_network_add_save", "netops_locate", "netops_fabric_compliance"} {
 		if slices.Contains(names, hidden) {
 			t.Errorf("published %s", hidden)
 		}
@@ -62,6 +84,11 @@ func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) str
 			t.Fatalf("invalid JSON resource %s: %v", uri, err)
 		}
 		return r.Contents[0].Text
+	}
+	if compact {
+		if _, err := s.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "gatework://fabric/schemas/fabric.change.preview"}); err == nil {
+			t.Fatal("unauthorized plan schema")
+		}
 	}
 	dir := read("gatework://capabilities/fabric")
 	if strings.Contains(dir, "fabric.locate") || !strings.Contains(dir, "fabric.object.resolve") {
@@ -76,13 +103,34 @@ func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) str
 			Arguments       map[string]any
 		}
 	}
-	if err := json.Unmarshal([]byte(read("gatework://fabric/examples")), &guides); err != nil || len(guides.Examples) != 14 {
+	if err := json.Unmarshal([]byte(read("gatework://fabric/examples")), &guides); err != nil || len(guides.Examples) != 32 {
 		t.Fatalf("examples: %v count=%d", err, len(guides.Examples))
 	}
+	schemas := map[string]map[string]any{}
+	for tool, err := range s.Tools(t.Context(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemas[tool.Name], _ = tool.InputSchema.(map[string]any)
+		if compact && tool.Name == "fabric_object_resolve" {
+			uri, _ := tool.Meta["gatework.dev/output_schema"].(string)
+			if uri != "gatework://fabric/schemas/fabric.object.resolve" {
+				t.Fatalf("missing schema reference %s", uri)
+			}
+			full := read(uri)
+			brief, _ := json.Marshal(tool.OutputSchema)
+			if len(full) <= len(brief) || !strings.Contains(full, "coverage") || !strings.Contains(string(brief), "gap_count") || !strings.Contains(string(brief), "objects") {
+				t.Errorf("wrong schema projection, full=%d brief=%d", len(full), len(brief))
+			}
+		}
+	}
 	for _, e := range guides.Examples {
-		direct := slices.Contains([]string{"fabric.diagnose", "fabric.risk.list", "fabric.object.resolve"}, e.Operation)
-		if !slices.Contains(names, e.Tool) || compact && !direct && (e.Tool != "netops_operation_read" || e.Arguments["operation"] != e.Operation) || direct && e.Tool != strings.ReplaceAll(e.Operation, ".", "_") {
+		if !slices.Contains(names, e.Tool) || e.Tool != strings.ReplaceAll(e.Operation, ".", "_") {
 			t.Errorf("unreachable example %s via %s", e.Operation, e.Tool)
+			continue
+		}
+		if err := operator.InputValidator(schemas[e.Tool])(e.Arguments); err != nil {
+			t.Errorf("invalid projected example %s: %v", e.Tool, err)
 		}
 	}
 	workflows := 0
@@ -94,7 +142,7 @@ func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) str
 		if p.Name == "fabric_maintenance_review" {
 			maintenance = true
 		}
-		if p.Name == "fabric_frozen_preview" || p.Name == "fabric_recovery" {
+		if p.Name == "fabric_single_refresh" || p.Name == "fabric_policy_correlation" || p.Name == "fabric_frozen_preview" || p.Name == "fabric_recovery" {
 			t.Errorf("workflow without permissions: %s", p.Name)
 		}
 		if strings.HasPrefix(p.Name, "fabric_frozen_") {
@@ -103,6 +151,12 @@ func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) str
 	}
 	if !maintenance || workflows != 7 {
 		t.Errorf("%d authorized workflows", workflows)
+	}
+	for _, name := range []string{"fabric_region_evaluate", "fabric_baseline_evaluate", "fabric_risk_recheck", "fabric_path_trace", "fabric_collection_quality", "fabric_retry_review"} {
+		r, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+		if err != nil || r == nil || !r.IsError {
+			t.Errorf("%s missing argument accepted: %v", name, err)
+		}
 	}
 	tool := "fabric_object_resolve"
 	args := map[string]any{"unapproved": "PRIVATE_VALUE"}
@@ -130,6 +184,17 @@ func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) str
 		t.Fatal("unavailable batch must return the same partial JSON in both representations", res.StructuredContent)
 	}
 
+	if fallback["result_version"] != float64(2) {
+		t.Errorf("old result version: %v", fallback["result_version"])
+	}
+	res2, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "fabric_region_evaluate", Arguments: map[string]any{"region": "west", "collection_id": "absent", "previous_collection_id": "older"}})
+	if err != nil || res2 == nil || res2.IsError {
+		t.Fatalf("region pin rejected: %v %v", err, res2)
+	}
+	raw, _ := json.Marshal(res2.StructuredContent)
+	if !strings.Contains(string(raw), `"result_version":1`) || !strings.Contains(string(raw), `"status":"partial"`) {
+		t.Errorf("region coverage: %.220s", raw)
+	}
 	ref, _ := res.Meta["gatework.dev/resource"].(string)
 	if !strings.HasPrefix(ref, "gatework://fabric/objects/") || strings.Contains(ref, "missing-batch") || !strings.Contains(read(ref), "fabric.object.resolve") {
 		t.Fatalf("missing query receipt %s", ref)
@@ -145,7 +210,23 @@ func TestDefaultCatalogIsCompact(t *testing.T) {
 			t.Errorf("missing direct tool %s", name)
 		}
 	}
-	if slices.Contains(names, "fabric_fact_list") || slices.Contains(names, "fabric_locate") {
+	if !slices.Contains(names, "fabric_fact_list") || slices.Contains(names, "fabric_locate") {
 		t.Fatal("default catalog is full or exposes unprojected tools")
+	}
+}
+
+func checkFabricComplianceTool(t *testing.T, s *mcp.ClientSession) {
+	t.Helper()
+	guide, err := s.ReadResource(t.Context(), &mcp.ReadResourceParams{URI: "gatework://fabric/examples"})
+	if err != nil || len(guide.Contents) != 1 || !strings.Contains(guide.Contents[0].Text, "netops_fabric_compliance") {
+		t.Fatalf("missing authorized cross-domain example: %v", err)
+	}
+	reply, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: "netops_fabric_compliance", Arguments: map[string]any{"fabric_collection_id": "missing-fabric", "baseline_collection_id": "missing-baseline", "subject_id": "device-ref"}})
+	if err != nil || reply == nil || reply.IsError {
+		t.Fatalf("correlation call failed: %v %v", err, reply)
+	}
+	doc, _ := reply.StructuredContent.(map[string]any)
+	if doc["status"] != "partial" || doc["operation"] != "netops.fabric.compliance" {
+		t.Errorf("wrong correlation result %v", doc)
 	}
 }

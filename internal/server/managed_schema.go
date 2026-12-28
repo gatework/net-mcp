@@ -84,8 +84,26 @@ func (g argumentGrants) project(op operator.Operation) (operator.Operation, bool
 		}
 		schema[logic] = allowed
 	}
-	if node, ok := schema["not"].(map[string]any); ok && !availableInputs(node, hidden) {
-		delete(schema, "not")
+	if node, ok := schema["not"].(map[string]any); ok {
+		if !availableInputs(node, hidden) {
+			delete(schema, "not")
+		} else if op.ID == "fabric.object.resolve" {
+			// A prohibited combination that mentions a withheld lookup
+			// key is unreachable. Never leak hidden fields via schema logic.
+			if choices, ok := node["anyOf"].([]any); ok {
+				allowed := slices.DeleteFunc(slices.Clone(choices), func(v any) bool {
+					term, _ := v.(map[string]any)
+					return !availableInputs(term, hidden)
+				})
+				if len(allowed) == 0 {
+					delete(schema, "not")
+				} else {
+					logic := maps.Clone(node)
+					logic["anyOf"] = allowed
+					schema["not"] = logic
+				}
+			}
+		}
 	}
 	op.InputSchema = schema
 	op.Description = projectedDescription(op, hidden)

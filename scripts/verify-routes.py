@@ -135,12 +135,16 @@ def outcomes(name, trace):
 
 def compare(name, catalogs, by_transport):
     http, stdio = by_transport["http"], by_transport["stdio"]
-    scoped = {"netops_watch_status", "netops_watch_cancel"} if name == "netops" else set()
+    stdio_only = {"netops_watch_status", "netops_watch_cancel"} if name == "netops" else set()
+    # Only the managed HTTP fixture has the bulk collection grant. Require
+    # all four routes there and reject any of them on personal stdio.
+    http_only = ({"fabric_collection_plan", "fabric_collection_submit",
+                  "fabric_collection_status", "fabric_collection_cancel"} if name == "fabric" else set())
     for label, left, right in (("catalogs", catalogs["http"], catalogs["stdio"]),
                                ("successful operations", set(http), set(stdio))):
-        if right - left != scoped or left - right:
+        if right - left != stdio_only or left - right != http_only:
             raise RuntimeError(f"{name}: transport {label} differ: {sorted(left ^ right)}")
-    for tool in http:
+    for tool in http.keys() & stdio.keys():
         http_shapes = {(doc["schema"], doc["operation"], doc["result_version"], doc["status"]) for doc in http[tool]}
         stdio_shapes = {(doc["schema"], doc["operation"], doc["result_version"], doc["status"]) for doc in stdio[tool]}
         # HTTP watch returns the completed samples, including partial rounds.
@@ -152,7 +156,7 @@ def compare(name, catalogs, by_transport):
             raise RuntimeError(f"{tool}: response schema or status differs: {http_shapes} vs {stdio_shapes}")
     return {"schema": "gatework.route-verification.v1", "domain": name,
             "advertised": {t: len(tools) for t, tools in catalogs.items()}, "routes": [
-        {"tool": tool, "http": http.get(tool, []), "stdio": stdio[tool]} for tool in sorted(stdio)]}
+        {"tool": tool, "http": http.get(tool, []), "stdio": stdio.get(tool, [])} for tool in sorted(http.keys() | stdio.keys())]}
 
 
 def main():

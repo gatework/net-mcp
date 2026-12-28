@@ -132,7 +132,10 @@ func addCatalogActions(ctx context.Context, reply *mcp.CallToolResult, doc, orig
 		}
 	}
 	if len(actions) > 0 {
-		reply.Meta = mcp.Meta{"gatework.dev/next_actions": actions}
+		if reply.Meta == nil {
+			reply.Meta = mcp.Meta{}
+		}
+		reply.Meta["gatework.dev/next_actions"] = actions
 	}
 }
 
@@ -155,7 +158,7 @@ func (e catalogEntry) followup(row, original map[string]any) (catalogAction, boo
 		}
 	}
 	// Never advertise a broader or invalid selection after inheriting scope.
-	if operator.InputValidator(e.op.InputSchema)(args) != nil {
+	if e.validate == nil || e.validate(args) != nil {
 		return catalogAction{}, false
 	}
 	tool := e.entrypoint()

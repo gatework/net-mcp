@@ -28,9 +28,14 @@ import (
 
 func testCollectionService(t *testing.T, ops []operator.Operation) (*Managed, Identity) {
 	t.Helper()
+	return collectionServiceFor(t, "wireless", ops)
+}
+
+func collectionServiceFor(t *testing.T, module string, ops []operator.Operation) (*Managed, Identity) {
+	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "policy.yaml")
-	if err := os.WriteFile(path, []byte("environment: lab\nactors: {alice: [{role: admin, modules: [wireless], permissions: [collect, collect_bulk]}]}\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("environment: lab\nactors: {alice: [{role: admin, modules: ["+module+"], permissions: [collect, collect_bulk]}]}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	store, err := security.Open(t.Context(), filepath.Join(dir, "security.sqlite"), "lab")
@@ -46,7 +51,7 @@ func testCollectionService(t *testing.T, ops []operator.Operation) (*Managed, Id
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := NewManaged("wireless", "test", filepath.Join(dir, "inventory.yml"), path, ops, map[string]bool{"collect": true, "collect_bulk": true}, store, slog.New(slog.DiscardHandler), NewLimits())
+	m, err := NewManaged(module, "test", filepath.Join(dir, "inventory.yml"), path, ops, map[string]bool{"collect": true, "collect_bulk": true}, store, slog.New(slog.DiscardHandler), NewLimits())
 	if err != nil {
 		t.Fatal(err)
 	}

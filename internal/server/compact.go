@@ -24,6 +24,7 @@ func navigationRoutes() []operator.Operation { return operator.Operation{}.Navig
 
 type catalogEntry struct {
 	atomicTool bool
+	validate   func(map[string]any) error
 	op         operator.Operation
 	permission string
 	call       mcp.ToolHandler
@@ -46,12 +47,13 @@ func nativeName(id string) string {
 }
 
 func (e catalogEntry) direct() bool {
-	if e.atomicTool {
+	if e.atomicTool || fabricQuery(e.op.ID) || e.op.ID == fabricCompliance {
 		return true
 	}
 	switch e.op.ID {
-	case "assurance.port.observe", "assurance.endpoint.locate", "netops.port.check", "netops.diagnose", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
-		"wireless.find", "wireless.auth", "fabric.locate", "fabric.diagnose", "fabric.risk.list", "fabric.object.resolve", "swtele.ledger.list",
+	case "fabric.collection.plan", "fabric.collection.submit", "fabric.collection.status", "fabric.collection.cancel",
+		"assurance.port.observe", "assurance.endpoint.locate", "netops.port.check", "netops.diagnose", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
+		"wireless.find", "wireless.auth", "fabric.locate", "swtele.ledger.list",
 		"swtele.locate", "swtele.route", "baseline.check", "baseline.assess", "firemon.search", "bam.ip", "bam.dns.lookup":
 		return true
 	}
@@ -127,6 +129,7 @@ func compactServer(version string, entries []catalogEntry, audit catalogAudit) *
 		dir.add(e.op, e.entrypoint(), permission)
 		if e.direct() {
 			tool := toolDefinition(e.op, true)
+			compactFabricSchema(srv, tool, e.op)
 			tool.Description += index.directHint(e.op.ID)
 			tool.Meta["gatework.dev/permission"] = permission
 			srv.AddTool(tool, index.handler(e))

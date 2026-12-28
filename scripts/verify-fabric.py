@@ -13,6 +13,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 
 import lab_layout
@@ -151,9 +152,15 @@ def action_catalog(binary):
     def walk(path):
         text = lab_layout.cli_help(binary, *path).partition("操作选项：")[0]
         names = re.findall(r"^  ([a-z][a-z0-9.-]*) {2,}\S", text, re.M)
+        # Collect itself remains invocable alongside its local retry commands.
+        if path == ["collect"]:
+            names = re.findall(r"^  ([a-z][a-z0-9.-]*) +\S", text.partition("子命令：")[2], re.M)
+            require(set(names) == {"retry-preview", "retry-submit", "retry-status", "retry-cancel"},
+                    f"unexpected local collection controls: {names}")
+            return {"fabric_collect"}
         if not names:
             if path[:1] == ["evidence"]:
-                action = "evidence.explain" if path[1] == "explain" else path[1]
+                action = "evidence." + path[1] if path[1] in ("explain", "gaps") else path[1]
                 return {"fabric_" + action.replace(".", "_")}
             return {"fabric_" + "_".join(path)}
         return set().union(*(walk([*path, n]) for n in names if n not in ("completion", "help")))
@@ -168,7 +175,8 @@ def route_checks(client, binary):
     require(all(name.startswith("fabric_") for name in catalog), "non-Fabric tool in Fabric catalog")
     expected = action_catalog(binary)
     # Local import and intent migration stay in the native CLI.
-    for local in ("fabric_cache_import", "fabric_intent_migrate", "fabric_intent_repair", "fabric_risk_scan", "fabric_risk_schedule"):
+    for local in ("fabric_cache_import", "fabric_intent_migrate", "fabric_intent_repair", "fabric_risk_scan",
+                  "fabric_risk_schedule", "fabric_reference_register", "fabric_reference_activate", "fabric_reference_show"):
         expected.remove(local)
         require(local not in catalog, f"MCP advertised a CLI-only action: {local}")
     extra = {"fabric_" + op + "_save" for op in ("assign", "network_add", "network_remove",
@@ -178,7 +186,11 @@ def route_checks(client, binary):
     extra.update("fabric_" + name for name in (
         "object_resolve", "fact_list", "relation_list", "evidence_explain", "endpoint_attachments",
         "segment_inspect", "vpc_inspect", "evpn_route", "nve_peer", "risk_evaluate", "risk_list",
-        "risk_compare", "diagnose", "change_preview"))
+        "risk_compare", "diagnose", "change_preview", "reference_list", "baseline_evaluate",
+        "baseline_explain", "intent_drift", "region_evaluate", "capacity_inspect", "bgp_peer",
+        "ospf_neighbor", "interface_inspect", "portchannel_inspect", "path_trace",
+        "maintenance_assess", "risk_explain", "risk_recheck", "evidence_gaps", "refresh_one",
+        "collection_quality", "retry_review"))
     require(expected | extra == catalog, f"CLI/MCP catalogs differ: {sorted((expected | extra) ^ catalog)}")
     for name in ("fabric_assign", "fabric_assign_save"):
         fields = schemas[name]["properties"]
@@ -194,7 +206,8 @@ def route_checks(client, binary):
     prompts = {p["name"] for p in client.send("prompts/list", {})["prompts"]}
     required = {"fabric_" + suffix for suffix in ("inspect", "endpoint", "maintenance", "allocation", "change_review")}
     required.update("fabric_" + suffix for suffix in (
-        "connectivity", "evpn_health", "vpc_health", "segment_drift", "maintenance_review", "recovery"))
+        "connectivity", "evpn_health", "vpc_health", "segment_drift", "maintenance_review", "recovery",
+        "baseline_review", "region_review", "server_access", "single_refresh"))
     required.update("fabric_frozen_" + suffix for suffix in (
         "evidence", "endpoint", "segment", "vpc", "overlay", "risk", "diagnosis", "preview"))
     require(required <= prompts, f"missing prompts {sorted(required - prompts)}")
@@ -385,6 +398,14 @@ def frozen_evidence(client, binary, directory, commands):
         require(page["collection_id"] == batch, f"{action}: query lost the batch")
         return page
 
+    quality = query("collection_quality", limit=1)["quality"]
+    require(quality["total"] == 1 and len(quality["members"]) == 1 and not quality.get("interrupted"),
+            "expected one complete collection member")
+    review = client.call("fabric_retry_review", {"collection_id": batch,
+                         "previous_collection_id": previous["collection_id"], "limit": 1})
+    summary = review["result"]["quality"]
+    require(review["status"] == "partial" and summary["lineage"] == "manual" and not summary.get("recovered"),
+            "unrelated batches cannot prove recovery")
     switch, = query("object_resolve", kind="switch")["objects"]
     alias = switch["id"]
     scope = query("collect_preview", subject_id=alias, dimension=["vpc"])
@@ -397,16 +418,112 @@ def frozen_evidence(client, binary, directory, commands):
     require(any(e["id"] == ref for e in detail["evidence"]), "evidence explanation lost the original reference")
     for action in ("relation_list", "endpoint_attachments", "segment_inspect", "vpc_inspect", "evpn_route", "nve_peer"):
         query(action)
+    for action in ("reference_list", "capacity_inspect", "bgp_peer", "ospf_neighbor",
+                   "interface_inspect", "portchannel_inspect", "evidence_gaps"):
+        query(action)
+    for action in ("baseline_evaluate", "baseline_explain", "intent_drift", "maintenance_assess"):
+        query(action, subject_id=alias)
+    query("region_evaluate", region="west", previous_collection_id=previous["collection_id"])
+    query("path_trace", source_id="unobserved-a", target_id="unobserved-b")
     for action in ("risk_list", "risk_evaluate", "diagnose"):
         result = query(action, evaluation_id=newer)
         require(result["evaluation_id"] == newer, f"{action}: wrong assessment")
+    query("risk_explain", evaluation_id=newer, subject_id=alias, rule_id="fabric.switch_scale")
+    rechecked = client.call("fabric_risk_recheck", {"before": older, "after": newer, "subject_id": alias,
+                                                   "rule_id": "fabric.switch_scale"})["result"]
+    require(rechecked.get("evaluation_id") == newer, "rule recheck lost the later evaluation")
     compared = client.call("fabric_risk_compare", {"before": older, "after": newer})["result"]
     require(compared.get("evaluation_id") == newer, "risk comparison lost newer assessment")
     # The fixture has one switch. A second, unavailable device cannot yield a ready plan.
     preview = query("change_preview", source_id=alias, target_id="missing-peer", change="vlan_vni_add", vni=10100)
     require(preview["gaps"] and not preview.get("preview"), "missing switch proved a change ready")
     require(commands() == before, "frozen analysis contacted the device")
-    print("Fabric: fixed collections, projections, risk comparison, blocked preview and evidence verified", flush=True)
+    refreshed = client.call("fabric_refresh_one", {
+        "collection_id": batch, "subject_id": alias, "dimension": ["vpc"]})["result"]
+    require(refreshed["source_collection_id"] == batch and refreshed["collection_id"] != batch and
+            refreshed["subject_id"] == alias and set(refreshed["dimensions"]) == {"configuration", "vpc"},
+            "scoped refresh did not retain its immutable target and dimensions")
+    require("show running-config" in commands()[len(before):], "single refresh skipped the configuration witness")
+    # A successful scoped refresh still lacks dimensions for full diagnosis.
+    after = commands()
+    scoped = client.call("fabric_collection_quality", {"collection_id": refreshed["collection_id"], "limit": 1})
+    report = scoped["result"]["quality"]
+    require(scoped["status"] == "partial" and report["total"] == 1 and
+            report["members"][0]["dimension_gaps"] > 0 and not report.get("interrupted") and commands() == after,
+            "partial coverage was lost or mistaken for a transport interruption")
+    print("Fabric: fixed batches, scoped refresh, projections, risk comparison and blocked preview verified", flush=True)
+
+
+def retry_local_group(binary, directory, env, commands):
+    """An interrupted batch can be consumed once, from its original scope."""
+    def capture(*args, ok=True):
+        proc = subprocess.run([binary, "collect", *args, "--environment", "lab", "--no-settings", "--json"],
+                              env=env, cwd=directory, capture_output=True, text=True, timeout=30)
+        require((proc.returncode == 0) == ok, f"local collection exit {proc.returncode}: {proc.stderr[:200]}")
+        return json.loads(proc.stdout)["result"]
+
+    initial = capture("--all", "--max-age", "0s", "--dimension", "cdp", "--parallel", "1", ok=False)
+    require(initial and initial["committed"] and initial["failed"] == 1 and initial["devices"][0]["retryable"],
+            "missing interrupted receipt")
+    before = commands()
+    ticket = capture("retry-preview", "--collection-id", initial["collection_id"])
+    require(commands() == before and ticket["targets"] == 1 and ticket["parallel"] == 1 and
+            ticket["dimensions"] == ["configuration", "cdp"], "retry preview widened scope")
+    args = ["retry-submit", "--preview-id", ticket["job_id"], "--digest", ticket["digest"]]
+    receipt = capture(*args)
+    reread = capture("retry-status", "--job-id", ticket["job_id"])
+    require(receipt == reread and receipt["completed_targets"] == 1 and receipt["state"] == "completed"
+            and receipt["collection_id"] != initial["collection_id"], "retry did not commit exactly one new batch")
+    after = commands()
+    reads = [c for c in after[len(before):] if c.startswith("show ")]
+    require(reads == ["show running-config", "show cdp neighbors detail"], f"unexpected supplemental reads: {reads}")
+    capture(*args, ok=False)
+    require(commands() == after, "resubmitted ticket contacted the fixture twice")
+    print("Fabric CLI: interrupted CDP, silent preview, one verified supplemental collection, duplicate refused", flush=True)
+
+
+def managed_collection(net_mcp, directory, env, commands):
+    """Exercise the four direct tools through the authenticated compact endpoint."""
+    if os.environ.get("GATEWORK_VERIFY_TRANSPORT") == "stdio":
+        # The personal stdio catalog has no bulk grant.
+        return
+    with server(net_mcp, directory, env, "collect", module="fabric", bulk=True) as (url, token):
+        client = MCP(url.removesuffix("/firemon"), token)
+        schemas = client.tool_schemas()
+        for action in ("plan", "submit", "status", "cancel"):
+            require("fabric_collection_" + action in schemas, f"missing direct managed tool: {action}")
+        require({"fabric_collection_quality", "fabric_retry_review"} <= set(schemas),
+                "managed catalog is missing collection diagnostics")
+        require("retry_collection_id" in schemas["fabric_collection_plan"]["properties"],
+                "managed plan has no source batch option")
+        args = {"all": True, "dimension": ["vpc"]}
+        before = commands()
+        preview = client.call("fabric_collection_plan", args)["result"]
+        cancelled = client.call("fabric_collection_cancel", {"job_id": preview["job_id"]})["result"]
+        plan = client.call("fabric_collection_plan", args)["result"]
+        require(cancelled["state"] == "cancelled" and commands() == before and plan["targets"] == 1 and
+                set(plan["dimensions"]) == {"configuration", "vpc"}, "unexpected preview or cancellation")
+        submit = {"job_id": plan["job_id"], "digest": plan["digest"]}
+        client.call("fabric_collection_submit", submit)
+        for _ in range(200):
+            status = client.call("fabric_collection_status", {"job_id": plan["job_id"]})["result"]
+            if status["state"] != "running":
+                break
+            time.sleep(.1)
+        require(status["state"] == "completed" and status["completed_targets"] == 1 and
+                len(status["collection_ids"]) == 1, f"unconfirmed collection: {status}")
+        again = client.call("fabric_collection_submit", submit)["result"]
+        source = status["collection_ids"][0]
+        quality = client.call("fabric_collection_quality", {"collection_id": source, "limit": 1})["result"]
+        require(quality["collection_id"] == source and quality["quality"]["total"] == 1,
+                "managed quality lost its collection")
+        denied = client.send("tools/call", {"name": "fabric_collection_plan",
+                             "arguments": {"retry_collection_id": source}})
+        reads = commands()[len(before):]
+        require(again == status and denied.get("isError") and reads.count("show running-config") == 1 and
+                all(c.startswith(("show ", "terminal ")) or c == "exit" for c in reads),
+                "a completed collection was repeated or issued a write")
+    print("Fabric: managed compact preview, cancel, submit, status and retry eligibility verified", flush=True)
 
 
 def live_ssh(net_mcp, binary, fixture, directory, source):
@@ -421,7 +538,8 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
         (capture / f"{i}.json").write_text(json.dumps({"command": command}))
         (capture / f"{i}.txt").write_text(output)
     with (directory / "ssh-commands.log").open("w+") as trace:
-        lab = subprocess.Popen([fixture, "--nxos-wiring", capture], stdout=subprocess.PIPE, stderr=trace, text=True)
+        lab = subprocess.Popen([fixture, "--nxos-wiring", capture], stdout=subprocess.PIPE, stderr=trace, text=True,
+                               env=dict(os.environ, FIXTURE_DISCONNECT_CDP_ONCE="1"))
         try:
             require(select.select([lab.stdout], [], [], 10)[0], "SSH startup timed out")
             addr, key = lab.stdout.readline().strip().split(" ", 1)
@@ -443,19 +561,23 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
             require(not item.get("peer_mgmt") and item["summary"] == {"create port": 1},
                     "fixture plan exceeds the single-port transaction")
             env.update(NC_DEVICE_USERNAME="fixture", NC_DEVICE_PASSWORD="fixture")
+
+            def commands():
+                return [json.loads(line.removeprefix("received ")) for line in
+                        (directory / "ssh-commands.log").read_text().splitlines()]
+
+            retry_local_group(binary, directory, env, commands)
+            managed_collection(net_mcp, directory, env, commands)
+            before = commands()
             with fabric_server(net_mcp, directory, env) as (url, token):
                 client = MCP(url, token)
                 args = {"select": ["id=" + LIVE_SWITCH]}
                 targets = client.call("fabric_collect_preview", args)["result"]["targets"]
-                require(len(targets) == 1 and isinstance(targets[0], str) and host not in targets[0] and trace.tell() == 0, "preview contacted a device or exposed an address")
+                require(len(targets) == 1 and isinstance(targets[0], str) and host not in targets[0] and commands() == before, "preview contacted a device or exposed an address")
                 report = client.call("fabric_collect", args)["result"]
                 row, = report["devices"]
                 require(row["mgmt"] == host and row["succeeded"] == 14 and report["failed"] == 0, "collection incomplete")
                 require(report["receipts"][0]["source"] == "collected", "missing live evidence receipt")
-
-                def commands():
-                    return [json.loads(line.removeprefix("received ")) for line in
-                            (directory / "ssh-commands.log").read_text().splitlines()]
 
                 vni = replay_checks.verify_replay(client, "fabric", LIVE_SWITCH, "nve_vnis", commands, "show nve vni")
                 require(vni["vni"] == 10100 and vni["vlan"] == 100 and vni["up"], "unexpected VNI model")

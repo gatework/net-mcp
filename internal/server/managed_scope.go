@@ -77,6 +77,8 @@ func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.O
 	// Reserve and freeze its targets before any provider sees the request.
 	if observationModule(m.module) && (op.Effect == "collect" || op.Effect == "watch") {
 		switch {
+		case op.ID == "fabric.refresh.one" && rule.Scope == "device_filter" && rule.Permission == "collect":
+			return m.authorizeFabricRefresh(ctx, id, op, args)
 		case rule.Scope == "inventory" && rule.Permission == "online_read":
 			ctx, code := m.boundTargets(ctx, id, rule.Permission, args)
 			if code != "" {
@@ -112,9 +114,50 @@ func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.O
 		ref, _ := args["reference"].(string)
 		return m.authorizeReceipt(ctx, id, op, ref)
 	case "device_filter":
+		if op.ID == fabricCompliance {
+			return withComplianceFilter(ctx, id, op), ""
+		}
 		ctx = m.withDeviceFilter(ctx, id, op, rule.Permission)
 	}
 	return ctx, ""
+}
+
+// Freeze the current inventory target and independently authorize the
+// historical member used to recover its alias. Both checks include all
+// implicit configuration reads, including a provider-initiated retry.
+func (m *Managed) authorizeFabricRefresh(ctx context.Context, id Identity, op operator.Operation, args map[string]any) (context.Context, string) {
+	scoped, err := m.withFabricIdentity(ctx, id)
+	if err != nil {
+		return ctx, "permission_denied"
+	}
+	scoped, code := m.boundCollectionTargets(scoped, id, "collect", op.ID, args)
+	if code != "" {
+		return ctx, code
+	}
+	dims, err := selectors(args, "dimension")
+	if err != nil || len(dims) == 0 {
+		return ctx, "invalid_arguments"
+	}
+	previous := operator.DeviceAuthorization(ctx)
+	return op.WithDeviceAuthorization(scoped, func(source string, d device.Device) bool {
+		return source == "fabric" && d.ID != "" && (previous == nil || previous(source, d)) &&
+			id.Policy.PermitsCollection(id.Token, source, []device.Device{d}, dims)
+	}), ""
+}
+
+// Authorize each historical device in all three domains so a site change
+// between collection times cannot enlarge the intersection.
+func withComplianceFilter(ctx context.Context, id Identity, op operator.Operation) context.Context {
+	prior := operator.DeviceAuthorization(ctx)
+	return op.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
+		if d.ID == "" || prior != nil && !prior(module, d) || module != "baseline" && module != "fabric" {
+			return false
+		}
+		targets := []device.Device{d}
+		return id.Policy.Permits(id.Token, "netops", "sensitive_read", targets) &&
+			id.Policy.Permits(id.Token, "fabric", "read", targets) &&
+			id.Policy.Permits(id.Token, "baseline", "sensitive_read", targets)
+	})
 }
 
 func (m *Managed) authorizeReceipt(ctx context.Context, id Identity, op operator.Operation, ref string) (context.Context, string) {
