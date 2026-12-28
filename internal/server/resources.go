@@ -100,7 +100,7 @@ func annotations(op operator.Operation) *mcp.ToolAnnotations {
 
 func wirelessEvidenceRead(action string) bool {
 	switch action {
-	case "controller.list", "controller.get", "ap.list", "ap.get", "radio.list", "bss.list", "client.list",
+	case "controller.list", "controller.get", "ap.list", "ap.get", "ap.check", "radio.list", "bss.list", "config.aps", "config.services", "service.check", "radio.check", "client.list",
 		"client.associations", "auth.sessions", "client.diagnose", "assessment.list", "risk.list", "risk.compare":
 		return true
 	}

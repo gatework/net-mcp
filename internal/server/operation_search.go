@@ -131,7 +131,8 @@ var taskTerms = map[string]string{
 	"wireless.controller.get":      "无线控制器详情 指定AC状态 批次覆盖",
 	"wireless.ap.list":             "无线AP列表 接入点清单 离线AP",
 	"wireless.ap.get":              "固定批次 单台AP详情 接入点状态 AP键",
-	"wireless.radio.list":          "无线射频列表 信道利用率 AP射频状态",
+	"wireless.ap.check":            "无线 AP对账 配置和运行清单差异 已登记未上线 已配置未发现 运行表缺失 控制器分组不一致 AP型号不符 AP部署核对",
+	"wireless.radio.list":          "无线射频列表 信道利用率 AP射频状态 固定批次 实测噪声底",
 	"wireless.bss.list":            "BSS列表 BSSID 业务集 VLAN",
 	"wireless.client.list":         "无线终端列表 关联客户端 弱信号终端",
 	"wireless.client.associations": "终端关联候选 接入位置 IP对应MAC",
@@ -139,6 +140,10 @@ var taskTerms = map[string]string{
 	"wireless.client.diagnose":     "固定批次 无线终端诊断 排障 掉线",
 	"wireless.assessment.list":     "无线巡检批次 检查记录 评估历史",
 	"wireless.risk.list":           "无线风险列表 巡检发现 严重级别",
+	"wireless.config.aps":          "无线控制器 AP配置发现 已配置AP清单 分组归属 覆盖射频 离线配置 固定批次 AP配置清单 注册接入点",
+	"wireless.config.services":     "无线控制器 配置发现 SSID 服务模板配置清单 VLAN 认证链 RADIUS 配置完整性",
+	"wireless.radio.check":         "无线AP 射频配置与运行核对 信道漂移 自动调频 射频管理状态 带宽不一致 AP组继承 实际频宽 设定频宽",
+	"wireless.service.check":       "无线 BSSID 广播不一致 SSID 认证 VLAN 偏差 服务模板核对 实际广播 BSS配置",
 	"wireless.risk.compare":        "无线风险对比 新增 持续 解除 复核 相比上次",
 
 	"wireless.conflicts": "地址冲突 IP冲突 重复IP 地址争用 一址多机 终端占用 同时占用 多个MAC使用同一IP",
@@ -149,7 +154,7 @@ var taskTerms = map[string]string{
 	"swtele.route":       "路由表 下一跳 最长前缀匹配 LPM VRF",
 	"wireless.auth":      "认证失败 认证记录 准入 授权 VLAN RADIUS 802.1x",
 	"wireless.find":      "无线终端定位 上线位置 关联AP",
-	"wireless.rf":        "射频 信道 干扰 噪声 射频质量 频段质量 信道负载",
+	"wireless.rf":        "无线 AP 射频干扰 同频干扰 信道拥塞 信道负载 射频忙碌 噪声 射频质量 频段质量",
 	"wireless.summary":   "无线客户端统计 终端分布 数量汇总",
 	"wireless.roam":      "漫游 切换 漫游经历 漫游轨迹",
 }
@@ -327,6 +332,35 @@ func explicitlyOffline(q string) bool {
 	return false
 }
 
+func wirelessConfigRead(q string) bool {
+	if strings.Contains(q, "服务模板") && (strings.Contains(q, "哪些") || strings.Contains(q, "清单")) {
+		return true
+	}
+	for _, term := range []string{"射频配置", "信道漂移", "带宽不一致", "广播不一致", "服务模板核对", "配置发现", "配置完整性", "已配置ap", "对账", "部署核对", "清单差异", "未上线", "型号不符"} {
+		if strings.Contains(q, term) {
+			return true
+		}
+	}
+	return false
+}
+
+func (idx *operationIndex) scopeWirelessRF(q string, scores map[string]float64) {
+	const report, rows = "wireless.rf", "wireless.radio.list"
+	_, visible := idx.byID[report]
+	if visible && !strings.Contains(q, "固定批次") {
+		return
+	}
+	delete(scores, report)
+	for _, term := range []string{"射频干扰", "同频干扰", "信道拥塞", "信道负载", "射频忙", "噪声", "射频质量"} {
+		if strings.Contains(q, term) {
+			if score, ok := scores[rows]; ok {
+				scores[rows] = 2 * score
+			}
+			return
+		}
+	}
+}
+
 func requestedOnline(q string) bool {
 	if strings.Contains(q, "不用实时") || strings.Contains(q, "仅查") {
 		return false
@@ -355,6 +389,16 @@ func (idx *operationIndex) weightIntent(q string, scores map[string]float64) map
 	}
 	offline := explicitlyOffline(q)
 	online := !offline && requestedOnline(q)
+	// An RF or service comparison can be answered from stored observations.
+	// Do not suggest a collection as a side effect of a configuration question.
+	if domains["wireless"] && !online && wirelessConfigRead(q) {
+		offline = true
+	}
+	// The environment-wide RF report cannot accept a collection ID.
+	// Use measured radio rows for a pinned or device-scoped RF question.
+	if domains["wireless"] && !online {
+		idx.scopeWirelessRF(q, scores)
+	}
 	// "采集批次" is a noun, so boost refresh only for an explicit request.
 	refresh := online && (strings.Contains(q, "刷新") || strings.Contains(q, "补采"))
 	for id := range scores {

@@ -41,7 +41,8 @@ func TestWirelessScopedDirectory(t *testing.T) {
 	token := fixtureToken(t, socket, "bob", "--module", "wireless", "--permission", "read", "--scope", "site=west")
 	scoped := testSession(t, base+wirelessEndpoint, token.Secret)
 	names := sessionNames(t, scoped)
-	for _, id := range []string{"controller_list", "controller_get", "ap_list", "ap_get", "radio_list", "bss_list", "client_list",
+	for _, id := range []string{"controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "radio_list", "bss_list", "client_list",
+		"config_aps", "config_services", "radio_check", "service_check",
 		"client_associations", "client_diagnose", "auth_sessions", "assessment_list", "risk_list", "risk_compare"} {
 		if !slices.Contains(names, "wireless_"+id) {
 			t.Errorf("missing scoped tool %s", id)
@@ -86,6 +87,24 @@ func TestWirelessScopedDirectory(t *testing.T) {
 	doc := denied.StructuredContent.(map[string]any)
 	if doc["status"] != "partial" || doc["result"] != nil || !strings.Contains(denied.Content[0].(*mcp.TextContent).Text, "collection_unavailable") {
 		t.Fatal("out-of-scope response should look like an absent batch", doc)
+	}
+	for _, id := range []string{"config.aps", "config.services", "ap.check", "radio.check", "service.check"} {
+		args := map[string]any{"collection_id": batch.ID, "device_key": east}
+		switch id {
+		case "radio.check":
+			args["ap_key"] = "unavailable-ap"
+		case "service.check":
+			args["target"] = "02:00:5e:20:00:11"
+		}
+		for _, reply := range []*mcp.CallToolResult{
+			call(scoped, "wireless_"+strings.ReplaceAll(id, ".", "_"), args),
+			call(compact, "netops_operation_read", map[string]any{"operation": "wireless." + id, "arguments": args}),
+		} {
+			result, ok := reply.StructuredContent.(map[string]any)
+			if !ok || result["status"] != "partial" || result["result"] != nil || !strings.Contains(reply.Content[0].(*mcp.TextContent).Text, "collection_unavailable") {
+				t.Fatalf("%s must not reveal an inaccessible controller", id)
+			}
+		}
 	}
 	publishSharedIP(t, os.Getenv("GATEWORK_DATA_HOME"), "default")
 	t.Run("full", func(t *testing.T) { checkSharedIP(t, scoped, false, true) })
