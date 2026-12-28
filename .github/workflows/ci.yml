@@ -49,7 +49,17 @@ jobs:
         run: make check
       - name: Run native macOS tests
         if: runner.os == 'macOS'
-        run: make test
+        # The race-instrumented gateway starts many real stdio subprocesses.
+        # Split only that package into complementary groups so each keeps
+        # Go's default timeout. Linux still runs the complete suite in one pass.
+        run: |
+          set -o pipefail
+          flags=(-mod=readonly -race -shuffle=on -count=1)
+          gateway=$(go list -mod=readonly ./cmd/net-mcp)
+          go list -mod=readonly ./... | grep -Fxv "$gateway" | xargs go test "${flags[@]}"
+          first='^Test[A-N]'
+          go test "${flags[@]}" -run "$first" ./cmd/net-mcp
+          go test "${flags[@]}" -skip "$first" ./cmd/net-mcp
       - name: Verify native and MCP routes including Baseline AI on loopback fixtures
         if: runner.os == 'Linux'
         run: make verify-routes
