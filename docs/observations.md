@@ -64,6 +64,7 @@ scope: ["site=west"]
 ```yaml
 version: 1
 environment: lab
+max_join_skew: 5m
 bindings:
   - device_id: sw1
     port: Ethernet1/1
@@ -76,6 +77,8 @@ bindings:
         inbound_bps: "42002"
         outbound_bps: "42003"
 ```
+
+`max_join_skew` 是此环境的端口联合判断时间窗。在绑定文件顶层配置，省略时为 `5m`，允许 `1s` 至 `1h` 的 Go 时长，重启会话生效。修改前请确认两套系统的轮询周期和时钟同步情况。此值只限制 Netdisco 发现与 Zabbix `oper_status` 采样的绝对时差，不改变单源的一小时时效、流量时间窗或其他模块的策略。
 
 先核对清单、主机和 ifIndex。若还没有流量项 ID，可先省略相应方向，使用 `binding candidates` 查收发速率候选项，再人工填写。搜索结果不会自动生效。一个主机只对应一个清单设备，每个主机内的 ifIndex 和每个监控项 ID 只能绑定一次。当前识别 `net.if.status[ifOperStatus.N]`、`net.if.in[ifInOctets.N]`、`net.if.out[ifOutOctets.N]` 以及收发的 `ifHCInOctets`、`ifHCOutOctets` 形式。N 必须与绑定一致。自定义模板须先适配并测试，不能凭名称猜测方向。
 
@@ -160,6 +163,10 @@ net-mcp evidence show --collection-id "$FIRST" --json
 net-mcp evidence compare --collection-id "$FIRST" --other-id "$SECOND" --json
 ```
 
+刷新成功落库后，`next_actions` 提供按新批次读取的 `model` 操作。比较返回两个批次的回读操作，列表有下一页时返回携带 `before` 的 `collections`。继续操作仍需授权，且只读本地证据。历史不可见或不存在时不会披露成员。数据库读取故障应当处理，不能将其解释成空目录。
+
+比较时按先旧后新传入。若取证时间倒序、相同或缺失，保留传入顺序并标记 `partial` 和 `comparison_out_of_order`。`assessment_changed` 仅表示两次状态标签不同。任一端判定不足或冲突时需要复核，采集存在缺口时先看 `issues`。`problems_before` 和 `problems_after` 为 `null` 表示无法确认总数，例如主机未监控、无有效触发器或告警范围不完整。只有确认覆盖且未发现问题时才返回 0。
+
 使用两次刷新返回的 `result.collection_id` 作为 `FIRST` 和 `SECOND`。`collections` 每页最多 20 条，`--before` 使用上一页末条可见 ID。保存内容是投影后的状态、窗口、问题、采样和完整度标记，不含请求凭据或原始报文。读取校验持久化摘要、环境、模块、来源、绑定、设备身份、保存时的设备标签和当前授权。绑定或来源变化后旧批次可能无法读取。没有自动清理任务，按环境备份并规划磁盘容量。
 
 | 字段 | 解释 |
@@ -170,8 +177,12 @@ net-mcp evidence compare --collection-id "$FIRST" --other-id "$SECOND" --json
 | `last_discover`、`observed_at` | 上次发现与各监控项的独立采样时间。缺少时区、未来时间和超过一小时的记录不能证明当前状态。 |
 | `current_bps`、`peak_bps` | 速率单位为 bit/s。`null` 表示未知，0 为观测到的零。峰值只涵盖已获取数据。检查每项 `status`、`error_code`、`missing`、`stale`、`future` 和截断标记。 |
 
+即使两端记录都在一小时内，若时差大于 `max_join_skew`，网关也会返回 `partial`、`insufficient_evidence` 和 `source_time_skew`，保留双方数据和各自的时间。恰好达到上限仍可比较。监控速率和告警时间不能替代状态采样时间。
+
+历史读取和比较按原采样时间检查已保存的联合判断。收紧时间窗时，旧判断可能降级。放宽时间窗不会把原本证据不足的结果升级为有效结论。读取不会写回旧批次、用当前时间判定历史过期或重新连接上游。回滚到不支持此配置的版本前，先从绑定文件中移除 `max_join_skew`，并注意旧版本不会执行联合时差检查。
+
 默认事件和流量窗口为最近一小时。可传 `--since 30m` 或同时给出 `--from`、`--till` 的 Unix 秒，最长 31 天。开放问题包含更早发生的未恢复告警。主机告警一次最多覆盖 64 项，超出时用 `--port` 缩小范围。流量批量查询一次可查询同一主机最多 64 个已绑定速率项，图表投影最多保留合计 240 点。`points_truncated` 与上游截断分别报告。缺少触发器、跨选择范围的告警、部分来源失败都会留下缺口。端口一致也不能单独证明业务可用。
 
 终端定位要求精确 IP 或 MAC 二选一。地址绑定和交换机位置需分别满足活跃与时效要求。多位置、上联、过期和未显式绑定的结果只供复核，不会据此发起监控项关联。
 
-`--json` 或 `--format=json` 将单个 JSON 文档写入 stdout，诊断日志写 stderr。查询退出码为 0 成功、1 操作失败、2 参数或配置错误、3 存在发现、4 证据不完整或需复核、130 已中断。`GATEWORK_LOG_LEVEL` 控制本地操作日志。自动化消费 `result`、`issues`、`next_actions`，避免解析文本输出。管理命令新增 JSON 模式，令牌签发和轮换要求 `--out` 指向私有目录中的全新绝对路径。审批仍要求人工终端。`audit export` 默认继续输出 JSON Lines，显式 JSON 汇总上限为 64 MiB。
+`--json` 或 `--format=json` 将单个 JSON 文档写入 stdout，诊断日志写 stderr。默认使用 `gatework.operation.v2`，通过 `operation`、`result_version` 确认载荷，通过 `request_id` 关联日志。JSON 退出码为 0 成功、1 部分结果或失败或拒绝、2 参数或配置错误、3 存在发现、4 需复核或人工处理、130 已中断。迁移期旧脚本可加 `--json-contract=v1`，详见[升级示例](migration.md)。`GATEWORK_LOG_LEVEL` 控制本地操作日志。自动化消费 `result`、`issues`、`next_actions`，避免解析文本输出。管理命令新增 JSON 模式，令牌签发和轮换要求 `--out` 指向私有目录中的全新绝对路径。审批仍要求人工终端。`audit export` 默认继续输出 JSON Lines，显式 JSON 汇总上限为 64 MiB。

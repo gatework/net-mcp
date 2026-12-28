@@ -259,6 +259,9 @@ func (o serveOptions) catalogs(version, environment, artifacts string, profile *
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m, err)
 		}
+		if err := endpoint.BindCollectionStore(processLayout().DatabaseTarget(environment)); err != nil {
+			return nil, fmt.Errorf("%s: %w", m, err)
+		}
 		modules[mod.path] = endpoint
 		changes = changes || endpoint.SupportsChanges()
 	}

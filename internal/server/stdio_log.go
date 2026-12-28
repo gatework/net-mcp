@@ -86,7 +86,7 @@ func stdioOutcome(reply mcp.Result, err error) (string, slog.Level) {
 		return "invalid_result", slog.LevelError
 	case failed || r.IsError:
 		return doc.Status, slog.LevelError
-	case doc.Status == "unknown" || doc.Status == "partial" || doc.Status == "incomplete" || doc.Status == "unconfirmed":
+	case doc.Status == "needs_review" || doc.Status == "partial" || doc.Status == "requires_operator" || doc.Status == "findings":
 		return doc.Status, slog.LevelWarn
 	default:
 		return doc.Status, slog.LevelInfo

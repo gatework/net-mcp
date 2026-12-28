@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/gatework/netops/v2/cache"
@@ -15,7 +16,7 @@ import (
 	env "github.com/gatework/netops/v2/store/environment"
 )
 
-var errStorage = errors.New("observe: cannot publish collection")
+var errStorage = errors.New("observe: cannot access collection")
 
 type saved struct {
 	Version  int      `json:"version"`
@@ -64,8 +65,14 @@ func (r *Runtime) save(ctx context.Context, module string, t target, s *Snapshot
 func (r *Runtime) replay(ctx context.Context, path, module, id string, rows []target) (Snapshot, error) {
 	ref := env.CollectionRef{Environment: r.environment, Module: module, ID: id}
 	keys, err := env.HandoffKeys(ctx, path, ref)
-	if err != nil || len(keys) != 1 {
+	if errors.Is(err, env.ErrReplayUnavailable) || errors.Is(err, fs.ErrNotExist) {
 		return Snapshot{}, operator.ErrDenied
+	}
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("%w: %w", errStorage, err)
+	}
+	if len(keys) != 1 {
+		return Snapshot{}, operator.ErrResult
 	}
 	m, err := env.LoadHandoff(ctx, path, ref, keys[0])
 	if err != nil {
@@ -81,6 +88,12 @@ func (r *Runtime) replay(ctx context.Context, path, module, id string, rows []ta
 	}
 	for _, t := range rows {
 		if t.DeviceID == s.Device && t.Port == s.Port && t.device.Mgmt == m.Device.Mgmt && t.device.Platform == m.Device.Platform && record.Identity == r.identity(t.binding) {
+			// A legacy positive or conflicting verdict may predate the join
+			// window. Recheck its original timestamps without polling, applying
+			// today's wall clock, or upgrading an inconclusive assessment.
+			if module == "assurance" && s.Assessment != "insufficient_evidence" {
+				s.assess(module, r.maxJoinSkew)
+			}
 			return s, nil
 		}
 	}
@@ -109,14 +122,73 @@ func (r *Runtime) history(ctx context.Context, module string, q request, rows []
 	if a.Device != b.Device || a.Port != b.Port || a.Collection == b.Collection {
 		return response{}, operator.ErrArguments
 	}
-	diff := comparison{Before: a.Collection, After: b.Collection, Previous: a.Assessment, Current: b.Assessment, AssessmentChanged: a.Assessment != b.Assessment}
-	if a.Zabbix != nil {
-		diff.ProblemsBefore = new(len(a.Zabbix.Problems))
+	return compareSnapshots(a, b), nil
+}
+
+// Compare the two requested batches in the caller's order. An apparent
+// recovery is not meaningful when the second observation predates the first.
+func compareSnapshots(a, b Snapshot) response {
+	diff := comparison{
+		Before: a.Collection, After: b.Collection, Previous: a.Assessment, Current: b.Assessment,
+		AssessmentChanged: a.Assessment != b.Assessment,
+		ProblemsBefore:    a.problemCount(), ProblemsAfter: b.problemCount(),
 	}
-	if b.Zabbix != nil {
-		diff.ProblemsAfter = new(len(b.Zabbix.Problems))
+	codes := slices.Concat(a.Issues, b.Issues)
+	if a.QueriedAt.IsZero() || b.QueriedAt.IsZero() || !a.QueriedAt.Before(b.QueriedAt) {
+		codes = append(codes, "comparison_out_of_order")
 	}
-	return answer(diff, append(a.Issues, b.Issues...)...), nil
+	// Issues are codes without source metadata here. Keep both source
+	// snapshots available through the exact read-only model actions.
+	slices.Sort(codes)
+	if len(codes) > 0 {
+		return answer(diff, slices.Compact(codes)...)
+	}
+	after := b.response()
+	if a.response().status == "needs_review" || after.status == "needs_review" {
+		after.status = "needs_review"
+	}
+	after.value = diff
+	return after
+}
+
+// A zero count is evidence only when the bound triggers were covered.
+// Missing rate samples, for example, do not invalidate problem coverage.
+func (s *Snapshot) problemCount() *int {
+	if s.Zabbix == nil || !s.Zabbix.Host.Collecting || s.Zabbix.Triggers == 0 {
+		return nil
+	}
+	for _, issue := range s.Issues {
+		switch issue {
+		case "incomplete_alert_scope", "triggers_truncated", "problems_truncated", "trigger_outside_selection", "trigger_inactive", "no_trigger_coverage":
+			return nil
+		}
+	}
+	return new(len(s.Zabbix.Problems))
+}
+
+// continuations are generated from confirmed results, never from unvalidated
+// input. They only read already saved evidence; they never initiate a refresh.
+func (out response) continuations(module, name string) []object {
+	next := []object{}
+	model := func(id string) {
+		if id != "" {
+			next = append(next, object{"operation": module + ".model", "arguments": object{"collection_id": id}})
+		}
+	}
+	switch v := out.value.(type) {
+	case Snapshot:
+		if name == "refresh" {
+			model(v.Collection)
+		}
+	case comparison:
+		model(v.Before)
+		model(v.After)
+	case batchPage:
+		if n := len(v.Results); v.Truncated && n > 0 {
+			next = append(next, object{"operation": module + ".collections", "arguments": object{"before": v.Results[n-1].ID}})
+		}
+	}
+	return next
 }
 
 func (r *Runtime) batches(ctx context.Context, path, module, before string, rows []target) (response, error) {

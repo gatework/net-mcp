@@ -23,10 +23,16 @@ func runCommand(ctx context.Context, args []string, out, diag io.Writer) int {
 			if querycli.JSONRequested(args) {
 				return querycli.Run(ctx, "net-mcp", args, out, diag)
 			}
+		case "suite":
+			return suiteStatus(ctx, args, out, diag)
 		case "query", "diagnose", "evidence", "config":
 			return querycli.Run(ctx, "net-mcp", args, out, diag)
 		case "change", "token", "audit":
 			args = controlArgs(args, i)
+		default:
+			if args[i] != "serve" && !strings.HasPrefix(args[i], "-") && querycli.JSONRequested(args) {
+				return querycli.Run(ctx, "net-mcp", args, out, diag)
+			}
 		}
 	}
 	err := run(ctx, args, out)
@@ -52,6 +58,9 @@ func controlArgs(args []string, i int) []string {
 // that service's private Gatework installation or provision a personal one.
 func standaloneCommand(args []string) bool {
 	i := commandIndex(args)
+	if i < len(args) && args[i] == "suite" {
+		return true
+	}
 	if i+1 < len(args) {
 		help := args[i+1] == "--help" || args[i+1] == "-h"
 		switch args[i] {
@@ -77,7 +86,7 @@ func commandIndex(args []string) int {
 		switch key {
 		case "--json", "-json":
 			i++
-		case "--format", "-format", "--config", "--profile":
+		case "--format", "-format", "--config", "--profile", "--json-contract":
 			i++
 			if !inline && i < len(args) {
 				i++

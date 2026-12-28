@@ -1,6 +1,6 @@
 # Netdisco 接入与验收
 
-网关使用 [go-netdisco v0.4.0](https://github.com/gatework/go-netdisco/releases/tag/v0.4.0)，见[版本与迁移说明](migration.md)。网关只连接配置指定的 Netdisco 安装和租户。网关最低 Go 版本为 1.27。未在清单或 `--netdisco-config` 指定提供方配置时，默认目录和个人会话不会连接 Netdisco。
+网关使用 [go-netdisco v0.5.1](https://github.com/gatework/go-netdisco/releases/tag/v0.5.1)，见[版本与迁移说明](migration.md)。网关只连接配置指定的 Netdisco 安装和租户。网关最低 Go 版本为 1.27。未在清单或 `--netdisco-config` 指定提供方配置时，默认目录和个人会话不会连接 Netdisco。
 
 ## 先接通只读查询
 

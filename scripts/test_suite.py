@@ -1,0 +1,104 @@
+"""Offline drift and platform tests for the shared release gate."""
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import verify_suite as gate
+
+
+class SuiteChecks(unittest.TestCase):
+    def setUp(self):
+        self.lock = gate.load((gate.ROOT / "suite.lock.json").read_text())
+        self.name = "tftp-archive"
+        netops = self.lock["baseline"]["netops"]
+        main = self.lock["baseline"]["netops-cli"]["path"]
+        self.info = {
+            "GoVersion": "go1.27.3", "Path": main + "/cmd/" + self.name, "Main": {"Path": main},
+            "Settings": [{"Key": "GOOS", "Value": "darwin"}, {"Key": "GOARCH", "Value": "arm64"}],
+            "Deps": [{"Path": netops["path"], "Version": netops["version"], "Sum": netops["sum"]}],
+        }
+
+    def test_required_modules(self):
+        gate.validate(self.lock)
+        for name in gate.REPOS:
+            lock = copy.deepcopy(self.lock)
+            del lock["baseline"][name]
+            with self.assertRaises(ValueError):
+                gate.validate(lock)
+        with self.assertRaises(ValueError):
+            gate.load('{"go":"1.27.0","go":"1.26.0"}')
+
+    def test_catalog_lock(self):
+        for name in set(gate.PROFILES.values()):
+            lock = copy.deepcopy(self.lock)
+            del lock["contracts"][name]
+            with self.assertRaisesRegex(ValueError, "incomplete projection"):
+                gate.validate(lock)
+        lock = copy.deepcopy(self.lock)
+        lock["contracts"]["stdio-baseline-ai"]["wireless.current"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "non-Baseline"):
+            gate.validate(lock)
+
+    def test_release_lock(self):
+        lock = dict(self.lock, state="candidate")
+        gate.validate(lock)
+        with self.assertRaisesRegex(ValueError, "candidate lock"):
+            gate.validate(lock, release=True)
+        lock["state"] = "release"
+        lock.pop("candidate_bases", None)
+        gate.validate(lock, release=True)
+
+    def test_unreviewed_binary(self):
+        graph = gate.binary_graph(self.info, self.name, self.lock, "release", {})
+        self.assertEqual(graph["target"], "darwin/arm64")
+        for field, value in (("Path", gate.PREFIX + "netops"), ("Path", gate.PREFIX + "other"),
+                             ("Version", "v2.1.0"), ("Sum", "h1:fake"), ("Replace", {"Path": "../lib"})):
+            info = copy.deepcopy(self.info)
+            info["Deps"][0][field] = value
+            with self.assertRaises(ValueError):
+                gate.binary_graph(info, self.name, self.lock, "release", {})
+        for field, value in (("GoVersion", "go1.26.9"), ("Deps", []), ("Path", "wrong")):
+            with self.assertRaises(ValueError):
+                gate.binary_graph(dict(self.info, **{field: value}), self.name, self.lock, "release", {})
+        self.info["Settings"][1]["Value"] = "amd64"
+        with self.assertRaises(ValueError):
+            gate.binary_graph(self.info, self.name, self.lock, "release", {})
+
+    def test_unverified_main(self):
+        source = self.lock["baseline"]["netops-cli"]
+        item = dict(source, sha256="0" * 64)
+        target = "linux/amd64"
+        receipt = {"artifacts": {target: {self.name: item}}}
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder) / self.name
+            binary.write_bytes(b"unexpected artifact")
+            with self.assertRaisesRegex(ValueError, "receipt"):
+                gate.release_identity(self.name, binary, {"target": target}, self.lock, receipt)
+
+    def test_scoped_dispatch(self):
+        read = {"operation": "fabric.current", "effect": "read", "tool": "netops_operation_read"}
+        tool = {"_meta": {"gatework.dev/allowed": True, "gatework.dev/operation": "netops.operation.read"}}
+        gate.verify_route(read, tool)
+        for row in (dict(read, effect="collect"), dict(read, effect="deploy"), dict(read, tool="other")):
+            with self.assertRaises(ValueError):
+                gate.verify_route(row, tool)
+        tool["_meta"]["gatework.dev/allowed"] = False
+        with self.assertRaises(ValueError):
+            gate.verify_route(read, tool)
+        self.lock["state"] = "release"
+        self.lock["candidate_bases"] = {"net-mcp": "a" * 40}
+        with self.assertRaises(ValueError):
+            gate.validate(self.lock)
+
+    def test_contract_drift(self):
+        for other in ({}, {"op": "2"}, {"op": "1", "new": "1"}):
+            with self.assertRaises(ValueError):
+                gate.compare({"op": "1"}, other, "cli")
+        with self.assertRaises(ValueError):
+            gate.catalog(json.loads('{"schema":"gatework.operation.v1"}'), "cli")
+
+
+if __name__ == "__main__":
+    unittest.main()

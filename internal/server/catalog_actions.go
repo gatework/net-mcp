@@ -149,10 +149,14 @@ func (e catalogEntry) followup(row, original map[string]any) (catalogAction, boo
 		}
 		args[k] = v
 	}
-	for _, k := range []string{"environment", "snapshot", "batch", "collection", "reference", "select", "exclude"} {
+	for _, k := range []string{"environment", "snapshot", "batch", "collection", "reference", "select", "exclude", "dimension"} {
 		if value, ok := original[k]; ok && props[k] != nil && args[k] == nil {
 			args[k] = value
 		}
+	}
+	// Never advertise a broader or invalid selection after inheriting scope.
+	if operator.InputValidator(e.op.InputSchema)(args) != nil {
+		return catalogAction{}, false
 	}
 	tool := e.entrypoint()
 	if tool == runTool || tool == readTool {

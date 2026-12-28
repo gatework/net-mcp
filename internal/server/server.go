@@ -179,18 +179,17 @@ func decodeArguments(raw json.RawMessage, args *map[string]any) bool {
 	return len(raw) == 0 || raw.IsValid() && json.Unmarshal(raw, args) == nil && *args != nil
 }
 
-// resultStatus accepts only public operation outcomes and durable change states.
-// Unknown provider text must never reach the audit journal as a status code.
+// The registry normalizes legacy states before transport. Only the shared
+// outcome vocabulary is safe to send to clients and the audit journal.
 func resultStatus(value string) (failed, known bool) {
-	switch value {
-	case "denied", "error", "invalid", "failed", "interrupted":
-		return true, true
-	case "ok", "findings", "unknown", "partial", "incomplete", "needs_review", "requires_operator",
-		"pending", "approved", "running", "completed", "verified", "accepted", "unconfirmed":
-		return false, true
-	default:
+	if !slices.Contains(term.Statuses(), value) {
 		return false, false
 	}
+	switch value {
+	case "denied", "invalid", "failed", "interrupted":
+		return true, true
+	}
+	return false, true
 }
 
 // The device domains permit observations, scoped collection, planning and
@@ -231,6 +230,34 @@ func deviceCatalog(ops []operator.Operation) []operator.Operation {
 
 // Project discovery onto the same allowed descriptors as compact dispatch.
 func personalCatalog(ops []operator.Operation, allowed operator.Grants) ([]operator.Operation, error) {
+	visible, err := personalDescriptors(ops, allowed)
+	if err != nil {
+		return nil, err
+	}
+	if err := personalIdentity(visible, allowed); err != nil {
+		return nil, err
+	}
+	for i, op := range visible {
+		if op.ID == "netops.describe" {
+			visible[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
+				if scoped, ok := op.ProjectCatalog(ctx, visible); ok {
+					return op.Invoke(scoped, args)
+				}
+				return describeVisible(visible, args)
+			}
+		}
+	}
+	return visible, nil
+}
+
+// DefaultOperations reports the same authorized projection used by personal stdio.
+func DefaultOperations(ops []operator.Operation) ([]operator.Operation, error) {
+	return personalDescriptors(ops, operator.Grants{})
+}
+
+// Inspecting a build must not load a private key or open a user profile.
+// Bind per-session callers only when starting an actual server.
+func personalDescriptors(ops []operator.Operation, allowed operator.Grants) ([]operator.Operation, error) {
 	ops = deviceCatalog(ops)
 	var visible []operator.Operation
 	allFields := !slices.ContainsFunc(operator.IdentityFields(), func(f string) bool { return !allowed[f] })
@@ -248,19 +275,6 @@ func personalCatalog(ops []operator.Operation, allowed operator.Grants) ([]opera
 				op, _ = argumentGrants{identityFields: fabricFields(func(f string) bool { return allowed[f] })}.project(op)
 			}
 			visible = append(visible, op)
-		}
-	}
-	if err := personalIdentity(visible, allowed); err != nil {
-		return nil, err
-	}
-	for i, op := range visible {
-		if op.ID == "netops.describe" {
-			visible[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
-				if scoped, ok := op.ProjectCatalog(ctx, visible); ok {
-					return op.Invoke(scoped, args)
-				}
-				return describeVisible(visible, args)
-			}
 		}
 	}
 	return visible, nil

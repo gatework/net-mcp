@@ -39,6 +39,9 @@ jobs:
             darwin/arm64|linux/amd64) ;;
             *) exit 1 ;;
           esac
+      - name: Check suite module pins and reviewed access declarations
+        if: runner.os == 'Linux'
+        run: make verify-suite
       - name: Build gateway and query clients
         run: make build
       - name: Check the shared standard and project gates

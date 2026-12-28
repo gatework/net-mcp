@@ -130,3 +130,35 @@ func TestBudgetOverflowKeepsPublication(t *testing.T) {
 		t.Errorf("unexpected response: %s", got)
 	}
 }
+
+func TestTransportContractBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"pending", "error", "unknown", "incomplete", "verified", "unconfirmed"} {
+		if _, known := resultStatus(status); known {
+			t.Errorf("legacy state accepted as operation outcome: %s", status)
+		}
+	}
+	op := resultFixture("wireless.current", operator.ResultSchema(), nil)
+	op.InputSchema = map[string]any{"type": "object", "properties": map[string]any{"revision": map[string]any{"type": "string"}}}
+	reply, _ := managedResult(t.Context(), op, map[string]any{"revision": "fixture-private"}, nil, operator.RevisionChanged(), nil, nil)
+	data := string(reply.StructuredContent.(json.RawMessage))
+	if !reply.IsError || !strings.Contains(data, "revision_changed") || !strings.Contains(data, "invalid") || strings.Contains(data, "fixture-private") {
+		t.Error(data)
+	}
+	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}}
+	for _, http := range []bool{true, false} {
+		for _, effect := range []string{"collect", "watch", "verify", "read"} {
+			for _, limit := range []int{0, 3, 64} {
+				op.Effect = effect
+				ctx, _ := observeWork(operator.WithParallelLimit(t.Context(), limit), req, op, http)
+				want := maxParallel
+				if limit > 0 {
+					want = min(limit, want)
+				}
+				if got := operator.LimitParallel(ctx, 64, 64); got != want {
+					t.Errorf("http=%t %s %d: got %d, want %d", http, effect, limit, got, want)
+				}
+			}
+		}
+	}
+}

@@ -376,7 +376,8 @@ func allowedSuggestion(v any, allow func(map[string]any) bool) bool {
 func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[string]any, visible []operator.Operation) (map[string]any, error) {
 	if fabricQuery(op.ID) || op.ID == "fabric.collections" || op.ID == "fabric.collect.preview" {
 		id, ok := caller(ctx)
-		if !ok {
+		_, scope := op.ManagedAccess()
+		if !ok || m.store == nil || (scope == "device_filter" && operator.DeviceAuthorization(ctx) == nil) {
 			return nil, operator.ErrDenied
 		}
 		scoped, err := m.withFabricIdentity(ctx, id)
@@ -398,7 +399,11 @@ func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[st
 			return doc, m.registry.ValidateResult(op.ID, doc)
 		}
 	}
-	return m.registry.Call(ctx, op.ID, args, operator.Grants{"collect": true, "plan": true, "save": true, "verify": true, "deploy": !localDeviceWrites(op.ID)})
+	grants := operator.Grants{"collect": true, "plan": true, "verify": true, "deploy": !localDeviceWrites(op.ID)}
+	if id, ok := caller(ctx); ok {
+		grants["save"] = m.argumentGrants(id).export
+	}
+	return m.registry.Call(ctx, op.ID, args, grants)
 }
 
 func describeVisible(visible []operator.Operation, args map[string]any) (map[string]any, error) {

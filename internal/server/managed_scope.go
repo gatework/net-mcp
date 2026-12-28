@@ -198,7 +198,7 @@ func sameReceiptScope(a, b device.Device) bool {
 func (m *Managed) withDeviceFilter(ctx context.Context, id Identity, op operator.Operation, permission string) context.Context {
 	prior := operator.DeviceAuthorization(ctx)
 	return op.WithDeviceAuthorization(ctx, func(module string, d device.Device) bool {
-		if m.module == "wireless" && (module != m.module || prior != nil && !prior(module, d)) {
+		if (m.module == "wireless" || m.module == "fabric") && (module != m.module || prior != nil && !prior(module, d)) {
 			return false
 		}
 		var ds []device.Device

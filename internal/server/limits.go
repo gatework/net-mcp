@@ -12,14 +12,15 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/gatework/netops/v2/collection"
 	"github.com/gatework/netops/v2/device"
 	"github.com/gatework/netops/v2/operator"
 )
 
 const (
-	maxTargets  = 64
+	maxTargets  = collection.MaxSyncTargets
 	maxRounds   = 10
-	maxParallel = 8
+	maxParallel = collection.MaxSyncParallel
 )
 
 var errRateLimited = errors.New("managed: rate limited")

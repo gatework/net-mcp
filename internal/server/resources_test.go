@@ -113,6 +113,10 @@ func TestDirectoryFollowsProjectedCatalog(t *testing.T) {
 	}
 	id.Token.Limits.Permissions = []string{"read"}
 	restricted := resourceClient(t, view())
+	current := readDirectory(t, restricted, "suite")
+	if len(current) != 1 || current[0].Operation != read.ID || len(current[0].Fingerprint) != 64 {
+		t.Fatal("suite exposed another authorization view", current)
+	}
 	got := readDirectory(t, restricted, "baseline")
 	if len(got) != 1 || got[0].Operation != read.ID || got[0].Permission != "read" {
 		t.Fatal(got)
