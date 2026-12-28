@@ -47,9 +47,9 @@ func (a *CatalogAccess) add(g grant) {
 	for i, m := range modules {
 		for j, p := range permissions {
 			if g.permits(m, p) {
-				// Baseline can collect only configuration. A grant for a
-				// different dimension offers no Baseline collection route.
-				if m == "baseline" && p == "collect" && !g.allowsDimensions(p, []string{"configuration"}) {
+				// Fabric requires configuration even for runtime refreshes.
+				// Baseline only supports that dimension.
+				if (m == "baseline" || m == "fabric") && p == "collect" && !g.allowsDimensions(p, []string{"configuration"}) {
 					continue
 				}
 				bit := uint32(1) << j

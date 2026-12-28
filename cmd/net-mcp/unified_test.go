@@ -33,6 +33,7 @@ func TestUnifiedUsesProjectedCatalogAndNativeAuthorization(t *testing.T) {
 	if err != nil || len(wire) > 256<<10 || directory.NextCursor != "" {
 		t.Fatalf("compact directory: bytes=%d cursor=%q err=%v", len(wire), directory.NextCursor, err)
 	}
+	t.Logf("authorized compact directory, %d tools in %d bytes", len(directory.Tools), len(wire))
 	restricted := session(reader.Secret)
 	for _, tc := range []struct {
 		session *mcp.ClientSession

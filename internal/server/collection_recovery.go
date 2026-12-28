@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	fabric "github.com/gatework/fabric/operator"
 	"github.com/gatework/netops/v2/cache"
 	"github.com/gatework/netops/v2/evidence"
 	"github.com/gatework/netops/v2/operator"
@@ -28,9 +29,13 @@ func (m *Managed) BindCollectionStore(target string) error {
 
 // The opaque snapshot commits to provider options and inventory attributes.
 // Only stable device keys are needed to verify a publication after a restart.
-func (r collectionRecord) planDigest() evidence.Digest {
+func (r *collectionRecord) planDigest() evidence.Digest {
 	t := r.Ticket
-	body, _ := json.Marshal([]any{t.ID, r.Actor, r.Token, r.Environment, r.Module, t.Expires, t.Targets, t.GroupSize, t.Dimensions, r.Groups, r.Snapshot})
+	fields := []any{t.ID, r.Actor, r.Token, r.Environment, r.Module, t.Expires, t.Targets, t.GroupSize, t.Dimensions, r.Groups, r.Snapshot}
+	if r.Retry != (retryBinding{}) {
+		fields = append(fields, r.Retry)
+	}
+	body, _ := json.Marshal(fields)
 	return evidence.DigestString(string(body))
 }
 
@@ -38,7 +43,7 @@ func (r collectionRecord) planDigest() evidence.Digest {
 // dispatch and durable acknowledgement. Never re-resolve a stale selector.
 func (q *collectionQueue) recoverTicket(ctx context.Context, r collectionRecord) (collectionTicket, error) {
 	t := &r.Ticket
-	if r.Groups == nil && r.Snapshot == "" {
+	if r.Groups == nil && r.Snapshot == "" && r.Retry == (retryBinding{}) {
 		// Old receipts counted every member of a published group as successful.
 		// Preserve their identifiers but no longer assert a per-device outcome.
 		t.Committed, t.Completed, t.Unconfirmed = t.Completed, 0, t.Targets
@@ -57,7 +62,8 @@ func (q *collectionQueue) recoverTicket(ctx context.Context, r collectionRecord)
 
 // confirmGroup accepts only a single outstanding publication owned by this
 // job. A missing hold, duplicate publication or identity mismatch leaves the
-// whole group unconfirmed. No command bodies or live inventory are needed.
+// whole group unconfirmed. Only Fabric needs the pinned configuration to
+// distinguish an omitted conditional probe from missing evidence.
 func (q *collectionQueue) confirmGroup(ctx context.Context, r *collectionRecord, reported string) bool {
 	t := &r.Ticket
 	filter := environment.Hold{Kind: "job", Owner: t.ID}
@@ -90,11 +96,11 @@ func (q *collectionQueue) confirmGroup(ctx context.Context, r *collectionRecord,
 			if !slices.Contains(keys, row.Key) {
 				return operator.ErrResult
 			}
-			receipt, err := environment.ReadReceipt(ctx, db, id, row.Key)
+			ok, err := pinnedCollectionComplete(ctx, db, ref, row, t.Dimensions)
 			if err != nil {
 				return err
 			}
-			if completedMember(receipt, t.Dimensions) {
+			if ok {
 				completed++
 			}
 		}
@@ -109,6 +115,26 @@ func (q *collectionQueue) confirmGroup(ctx context.Context, r *collectionRecord,
 	t.Failed += len(keys) - completed
 	t.Unconfirmed -= len(keys)
 	return true
+}
+
+func pinnedCollectionComplete(ctx context.Context, db *sql.DB, ref environment.CollectionRef, row environment.MemberSummary, dimensions []string) (bool, error) {
+	if ref.Module == "fabric" {
+		// ListMembers verified the pinned receipt header. A known
+		// failure needs no replay of potentially large command bodies.
+		if row.Failure != "" {
+			return false, nil
+		}
+		member, err := environment.PinnedMemberInView(ctx, db, ref, row.Key)
+		if err != nil {
+			return false, err
+		}
+		return fabric.CollectionComplete(ctx, member, dimensions), nil
+	}
+	receipt, err := environment.ReadReceipt(ctx, db, ref.ID, row.Key)
+	if err != nil {
+		return false, err
+	}
+	return completedMember(receipt, dimensions), nil
 }
 
 func completedMember(r cache.Receipt, dimensions []string) bool {

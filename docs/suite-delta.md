@@ -1,5 +1,49 @@
 # 托管访问契约逐项审查
 
+## Fabric 固定证据与原子操作
+
+常规托管目录从 465 项增加到 484 项。新增的 17 项 Fabric 读取要求 `read/device_filter`，单机补采要求 `collect/device_filter`。跨域操作 `netops.fabric.compliance` 要求 `sensitive_read/device_filter` 及两侧历史设备授权。原有 14 个 Fabric 原子操作升级结果版本。托管批量补采须同时具备 `collect` 和 `collect_bulk`。个人 stdio 不开放批量采集。
+
+CLI 目录共 492 项。无附加授权时，默认紧凑目录覆盖 266 项操作，包含 32 个可直接调用的 Fabric 工具。完整目录有 271 项，独立 baseline-ai 仍为 4 项。升级后请重新读取工具和输出契约，按[采集与复核说明](fabric-coverage.md)区分命令恢复与业务风险销项。
+
+| 操作 | 权限 / 作用域 | 原指纹前 12 位 | 新指纹前 12 位 |
+|---|---|---|---|
+| `fabric.baseline.evaluate` | read / device_filter | 新增 | `ab1f067c8a4a` |
+| `fabric.baseline.explain` | read / device_filter | 新增 | `c63704bca209` |
+| `fabric.bgp.peer` | read / device_filter | 新增 | `1cdf438212cf` |
+| `fabric.capacity.inspect` | read / device_filter | 新增 | `78ab2e2c2b4e` |
+| `fabric.change.preview` | plan / device_filter | `6d5ebc1b4523` | `aa6e5fff1e7d` |
+| `fabric.collection.quality` | read / device_filter | 新增 | `e5c7fb3f6e07` |
+| `fabric.diagnose` | read / device_filter | `6c87fd38d67c` | `0a684dfae4ea` |
+| `fabric.endpoint.attachments` | read / device_filter | `1cee66b89dcd` | `2e8d38538fb5` |
+| `fabric.evidence.explain` | read / device_filter | `ebe733d6519c` | `896a0f5fb3fc` |
+| `fabric.evidence.gaps` | read / device_filter | 新增 | `13e43ba7cfe5` |
+| `fabric.evpn.route` | read / device_filter | `a2dc6b3e0e2e` | `79518de6bf88` |
+| `fabric.fact.list` | read / device_filter | `0299f23ce43e` | `eb8782420dc4` |
+| `fabric.intent.drift` | read / device_filter | 新增 | `2bada0d46800` |
+| `fabric.interface.inspect` | read / device_filter | 新增 | `eb52d99c03b7` |
+| `fabric.maintenance.assess` | read / device_filter | 新增 | `622743722739` |
+| `fabric.model` | read / environment | `04c1bf7b7c82` | `bc40783ffdaf` |
+| `fabric.nve.peer` | read / device_filter | `4ef12fb1760e` | `9c177fa42fd4` |
+| `fabric.object.resolve` | read / device_filter | `f944ac721e91` | `b7c029b1f59a` |
+| `fabric.ospf.neighbor` | read / device_filter | 新增 | `bd1dd90f7366` |
+| `fabric.path.trace` | read / device_filter | 新增 | `4bb9d528d460` |
+| `fabric.portchannel.inspect` | read / device_filter | 新增 | `7ef83fb41826` |
+| `fabric.reference.list` | read / device_filter | 新增 | `59d60033e630` |
+| `fabric.refresh.one` | collect / device_filter | 新增 | `64d26ce2ec45` |
+| `fabric.region.evaluate` | read / device_filter | 新增 | `0b49ca9fdbfa` |
+| `fabric.relation.list` | read / device_filter | `30e7dacf4d5c` | `cb06b234a405` |
+| `fabric.retry.review` | read / device_filter | 新增 | `9aeff5f48e4e` |
+| `fabric.risk.compare` | read / device_filter | `1fc25c99772c` | `c2c359bc7ed3` |
+| `fabric.risk.evaluate` | read / device_filter | `8de051496276` | `5371aac70f1e` |
+| `fabric.risk.explain` | read / device_filter | 新增 | `7d4565ae140b` |
+| `fabric.risk.list` | read / device_filter | `071a348b58da` | `37489f89c6dc` |
+| `fabric.risk.recheck` | read / device_filter | 新增 | `b866780c5e80` |
+| `fabric.segment.inspect` | read / device_filter | `f1f1a8bb5b0e` | `589caab09dc6` |
+| `fabric.vpc.inspect` | read / device_filter | `d7d384f8f217` | `a15a4882f0f6` |
+| `netops.compare` | sensitive_read / cross_module | `71560ff671ce` | `b9f30ade2bb2` |
+| `netops.fabric.compliance` | sensitive_read / device_filter | 新增 | `2645fa19f8c4` |
+
 ## 从 v0.20.0 升级到 v0.21.0
 
 常规目录的托管访问声明从 461 项增至 465 项，保留全部已有操作的权限和作用域。四项新检查只读取本地证据，均需 NetOps 完整范围的 `sensitive_read` 和 SWTele 完整范围的 `read`。除上联检查外，另需 Baseline 完整范围的 `sensitive_read`。Baseline 原子目录仍有 12 项操作。两种目录的 `baseline.model` 指纹分别更新，切换后请重新获取工具声明。

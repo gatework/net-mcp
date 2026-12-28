@@ -281,7 +281,7 @@ func personalDescriptors(ops []operator.Operation, allowed operator.Grants) ([]o
 			return nil, err
 		}
 		permission, _ := op.ManagedAccess()
-		if permission == "sensitive_read" && !allowed["sensitive_read"] {
+		if (permission == "sensitive_read" || op.ID == fabricCompliance) && !allowed["sensitive_read"] {
 			continue
 		}
 		if permitted && (allFields || !requiresFabricFields(op.ID)) {

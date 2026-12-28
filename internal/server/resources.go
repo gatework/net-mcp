@@ -62,7 +62,16 @@ func (d directory) register(server *mcp.Server, audit catalogAudit) {
 			Operations []capability `json:"operations"`
 		}{"gatework.capabilities.v1", module, items})
 		if module == "fabric" {
-			registerFabricGuides(server, items)
+			// Include the optional Baseline correlation only in a directory
+			// that already advertises both domains in this authorized view.
+			examples := items
+			for _, candidate := range d["netops"] {
+				if candidate.Operation == fabricCompliance {
+					examples = append(slices.Clip(items), candidate)
+					break
+				}
+			}
+			registerFabricGuides(server, examples)
 			registerFabricReceipts(server, items, audit)
 		}
 	}
@@ -97,7 +106,14 @@ func annotations(op operator.Operation) *mcp.ToolAnnotations {
 		a.OpenWorldHint = new(false)
 		a.IdempotentHint = true
 	}
-	if op.Effect == "operator_cli" || fabricQuery(op.ID) {
+	if usesFabricIdentity(op.ID) {
+		live := op.Effect == "collect"
+		a.OpenWorldHint = new(live)
+		a.ReadOnlyHint = !live
+		a.IdempotentHint = !live
+		a.DestructiveHint = new(false)
+	}
+	if op.Effect == "operator_cli" {
 		a.OpenWorldHint = new(false)
 	}
 	return a

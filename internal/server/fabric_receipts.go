@@ -27,14 +27,15 @@ func receiptKind(operation string) string {
 		return "objects"
 	case "fabric.collections":
 		return "batches"
-	case "fabric.evidence.explain":
+	case "fabric.collection.quality", "fabric.retry.review", "fabric.evidence.explain", "fabric.evidence.gaps", "fabric.baseline.explain", "fabric.risk.explain":
 		return "evidence"
-	case "fabric.diagnose", "fabric.risk.list", "fabric.risk.compare":
-		return "reports"
 	case "fabric.change.preview", "fabric.change.show":
 		return "changes"
 	case "fabric.change.verify":
 		return "verification"
+	}
+	if usesFabricIdentity(operation) {
+		return "reports"
 	}
 	return ""
 }

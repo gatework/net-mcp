@@ -13,9 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/crypto/ssh"
 )
+
+// The Fabric acceptance lab can disconnect exactly one synthetic CDP read.
+var disconnectCDP atomic.Bool
 
 func main() {
 	responses, err := loadOutputs(os.Args[1:])
@@ -52,6 +56,7 @@ func main() {
 	device := &fixtureDevice{outputs: responses, wiring: len(os.Args) == 3 && os.Args[1] == "--nxos-wiring",
 		wireless: len(os.Args) == 3 && os.Args[1] == "--wireless"}
 	device.hostname = "LAB"
+	disconnectCDP.Store(device.wiring && os.Getenv("FIXTURE_DISCONNECT_CDP_ONCE") == "1")
 	if len(os.Args) == 3 && os.Args[1] == "--nxos" {
 		device.hostname = "LAB-EDGE"
 	}
@@ -151,6 +156,9 @@ func dialog(terminal io.ReadWriter, device *fixtureDevice) {
 	for scanner.Scan() {
 		command := strings.TrimSpace(scanner.Text())
 		fmt.Fprintf(os.Stderr, "received %q\n", command)
+		if command == "show cdp neighbors detail" && disconnectCDP.CompareAndSwap(true, false) {
+			return
+		}
 		fmt.Fprintf(terminal, "%s\r\n", command)
 		switch command {
 		case "", "terminal length 0", "terminal width 511":

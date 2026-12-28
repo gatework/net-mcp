@@ -10,19 +10,19 @@ import (
 	"slices"
 	"strings"
 
+	fabric "github.com/gatework/fabric/operator"
 	"github.com/gatework/netops/v2/bootstrap"
 	"github.com/gatework/netops/v2/operator"
 )
 
+const fabricCompliance = "netops.fabric.compliance"
+
 func fabricQuery(id string) bool {
-	switch id {
-	case "fabric.object.resolve", "fabric.fact.list", "fabric.relation.list",
-		"fabric.evidence.explain", "fabric.endpoint.attachments", "fabric.segment.inspect",
-		"fabric.vpc.inspect", "fabric.evpn.route", "fabric.nve.peer", "fabric.risk.evaluate",
-		"fabric.risk.list", "fabric.risk.compare", "fabric.diagnose", "fabric.change.preview":
-		return true
-	}
-	return false
+	return strings.HasPrefix(id, "fabric.") && (fabric.IsAtomic(id) || id == "fabric.collect.preview" || id == "fabric.collections")
+}
+
+func usesFabricIdentity(id string) bool {
+	return fabricQuery(id) || id == fabricCompliance
 }
 
 // Unprojected legacy reports may contain identifiers inside opaque vendor text.
@@ -49,7 +49,7 @@ func fabricFields(allowed func(string) bool) map[string]bool {
 }
 
 func personalIdentity(ops []operator.Operation, grants operator.Grants) error {
-	if !slices.ContainsFunc(ops, func(op operator.Operation) bool { return fabricQuery(op.ID) || op.ID == "fabric.collect.preview" }) {
+	if !slices.ContainsFunc(ops, func(op operator.Operation) bool { return usesFabricIdentity(op.ID) }) {
 		return nil
 	}
 	var root []byte
@@ -74,7 +74,7 @@ func personalIdentity(ops []operator.Operation, grants operator.Grants) error {
 		SensitiveRead: grants["sensitive_read"],
 	}
 	for i, item := range ops {
-		if !fabricQuery(item.ID) && item.ID != "fabric.collect.preview" {
+		if !usesFabricIdentity(item.ID) {
 			continue
 		}
 		ops[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {

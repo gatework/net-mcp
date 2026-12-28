@@ -251,7 +251,7 @@ func managedResult(ctx context.Context, op operator.Operation, args, doc map[str
 		switch {
 		case invalidArguments(err):
 			code = "invalid_arguments"
-		case failurecode.Primary(err) == failurecode.CodeLimit:
+		case errors.Is(err, term.ErrResultLimit), failurecode.Primary(err) == failurecode.CodeLimit:
 			code = string(failurecode.CodeLimit)
 		case errors.Is(err, operator.ErrResult):
 			code = "invalid_result"
@@ -374,7 +374,7 @@ func allowedSuggestion(v any, allow func(map[string]any) bool) bool {
 }
 
 func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[string]any, visible []operator.Operation) (map[string]any, error) {
-	if fabricQuery(op.ID) || op.ID == "fabric.collections" || op.ID == "fabric.collect.preview" {
+	if usesFabricIdentity(op.ID) {
 		id, ok := caller(ctx)
 		_, scope := op.ManagedAccess()
 		if !ok || m.store == nil || (scope == "device_filter" && operator.DeviceAuthorization(ctx) == nil) {

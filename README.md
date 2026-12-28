@@ -34,9 +34,13 @@
 
 `GATEWORK_ENVIRONMENT=lab net-mcp --catalog baseline-ai` 只加载基线。默认离线。个人 stdio 默认可读规则、批次、成员和当前证据。检查与诊断须显式指定 `--allow sensitive_read`。显式授权后方可补采单台。HTTP 缺省也用原子目录，旧客户端使用 `net-mcp serve --baseline-catalog full`。默认 stdio、紧凑 stdio 和 HTTP 统一入口 `/mcp` 可以通过 `netops_operation_search` 按权限检索基线能力、整改设计、工件导出和人工交接。同名复验工具的参数随目录变化，切换后重新获取 `tools/list`。见[原子工作流](docs/atomic-evidence.md)。
 
+## Fabric 的固定批次与补采
+
+紧凑目录直接列出已授权的 Fabric 原子工具。先用 `fabric_collection_quality` 检查固定批次。托管身份同时获授 `collect` 和 `collect_bulk` 时，可以仅传 `retry_collection_id` 调用 `fabric_collection_plan` 预览。明确选定预览后才提交，随后用 `fabric_retry_review` 核对命令恢复，单独复核业务风险。详见[批次与权限说明](docs/fabric-coverage.md)。
+
 ## Firemon 的 AI 入口
 
-本版集成 firemon v0.34.1 和 netops-cli v0.19.0。实际集成组合以[套件锁](suite.lock.json)及联验回执为准。升级步骤见[迁移说明](docs/migration.md)。
+Firemon、Fabric 与 netops-cli 的集成版本以[套件锁](suite.lock.json)及联验回执为准。升级步骤见[迁移说明](docs/migration.md)。
 
 本地独立开发环境使用 `GATEWORK_ENVIRONMENT=lab net-mcp --catalog firemon-ai`。常驻身份只提供固定环境的离线查询和规划。MCP 默认严格核查。HTTP 的角色划分、工件目录范围、按需采集和配套版本见 [Firemon 接入与验收](docs/firemon-ai.md)。
 
@@ -249,12 +253,13 @@ python3 scripts/verify-bam.py
 
 ## stdio 客户端
 
-从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，用同页的 `SHA256SUMS` 校验文件。自 v0.10.0 起，每个包包含 `net-mcp`、`netdisco` 和 `zabbix`，`SOURCE_COMMIT` 记录构建提交。也可按需运行以下命令安装本版命令。在支持 stdio 的 MCP 客户端中填写 `net-mcp` 的绝对路径。
+从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，用同页的 `SHA256SUMS` 校验文件。自 v0.10.0 起，每个包包含 `net-mcp`、`netdisco` 和 `zabbix`，`SOURCE_COMMIT` 记录构建提交。也可将 `VERSION` 设为已核验的网关发布标签，按需安装对应命令。在支持 stdio 的 MCP 客户端中填写 `net-mcp` 的绝对路径。
 
 ```sh
-go install github.com/gatework/net-mcp/cmd/net-mcp@v0.19.0
-go install github.com/gatework/net-mcp/cmd/netdisco@v0.19.0
-go install github.com/gatework/net-mcp/cmd/zabbix@v0.19.0
+: "${VERSION:?请指定已核验的网关发布标签}"
+go install "github.com/gatework/net-mcp/cmd/net-mcp@$VERSION"
+go install "github.com/gatework/net-mcp/cmd/netdisco@$VERSION"
+go install "github.com/gatework/net-mcp/cmd/zabbix@$VERSION"
 net-mcp --version
 ```
 

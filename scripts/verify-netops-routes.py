@@ -304,6 +304,19 @@ def exercise(args, directory):
                                                        "after": "swtele-fixture"})["result"]
             require(comparison["before"] == "swtele-before" and comparison["after"] == "swtele-fixture",
                     "comparison changed pinned scope")
+            # Only SWTele evidence exists in this lab. Neither source may fall
+            # back to the current snapshot or report a clean compliance result.
+            correlation = client.call("netops_fabric_compliance", {
+                "fabric_collection_id": "missing-fabric", "baseline_collection_id": "missing-baseline",
+                "subject_id": "device-ref",
+            })
+            report = correlation["result"]
+            require(correlation["status"] == "partial" and correlation["operation"] == "netops.fabric.compliance"
+                    and any(issue["code"] == "source_unavailable" for issue in correlation["issues"])
+                    and report["fabric"] == {"module": "fabric", "collection_id": "missing-fabric"}
+                    and report["baseline"] == {"module": "baseline", "collection_id": "missing-baseline"}
+                    and report["subject_id"] == "device-ref" and report["same_configuration"] is False
+                    and report["baseline_counts"] == {}, "unavailable sources must leave a pinned compliance gap")
             check_port(client, args, directory, env, data, token)
             if client.stdio:
                 watch_controls(client, directory, args)

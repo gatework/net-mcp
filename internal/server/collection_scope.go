@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	fabric "github.com/gatework/fabric/operator"
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/net-mcp/internal/targets"
 	"github.com/gatework/netops/v2/bootstrap"
@@ -100,6 +101,9 @@ func (r targetRequest) selection(ctx context.Context, cache *targets.Cache, path
 	if err != nil {
 		return nil, nil, "permission_denied"
 	}
+	if r.operation == "fabric.refresh.one" {
+		return r.fabricSelection(ctx, inv)
+	}
 	if key == "" {
 		return inv, r.args, ""
 	}
@@ -107,6 +111,41 @@ func (r targetRequest) selection(ctx context.Context, cache *targets.Cache, path
 		if targetKey(d) == key {
 			return inv, map[string]any{"select": []any{"ip=" + d.Mgmt.String()}, "dimension": []any{"configuration"}}, ""
 		}
+	}
+	return nil, nil, "permission_denied"
+}
+
+// The caller sees only the historical alias. Reserve the exact current
+// identity independently of the provider's pinned-batch check. Configuration
+// is a compulsory probe even when the caller only requested a runtime table.
+func (r targetRequest) fabricSelection(ctx context.Context, inv *device.Inventory) (*device.Inventory, map[string]any, string) {
+	for name := range r.args {
+		if name != "collection_id" && name != "subject_id" && name != "dimension" && !(r.personal && name == "environment") {
+			return nil, nil, "invalid_arguments"
+		}
+	}
+	subject, _ := r.args["subject_id"].(string)
+	batch, _ := r.args["collection_id"].(string)
+	dims, err := selectors(r.args, "dimension")
+	if err != nil || len(dims) == 0 || subject == "" || batch == "" {
+		return nil, nil, "invalid_arguments"
+	}
+	if !slices.Contains(dims, "configuration") {
+		dims = append(dims, "configuration")
+	}
+	caller, ok := operator.CallerFrom(ctx)
+	if !ok || len(caller.Key) != 32 {
+		return nil, nil, "permission_denied"
+	}
+	for _, d := range inv.All() {
+		if !fabric.MatchesDeviceReference(caller, d, subject) {
+			continue
+		}
+		requested := make([]any, len(dims))
+		for i, dim := range dims {
+			requested[i] = dim
+		}
+		return inv, map[string]any{"select": []any{"ip=" + d.Mgmt.String()}, "dimension": requested}, ""
 	}
 	return nil, nil, "permission_denied"
 }
