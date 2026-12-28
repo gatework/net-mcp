@@ -505,6 +505,67 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
     print("Wireless: 13 scoped evidence operations verified", flush=True)
 
 
+def verify_pinned_model(client, row):
+    latest, = client.call("wireless_collections", {"limit": 1})["result"]["collections"]
+    batch = {"collection_id": latest["collection_id"]}
+    member, = client.call("wireless_members", batch)["result"]["members"]
+    pin = {**batch, "device_key": member["device_key"]}
+    current = client.call("wireless_current", {"device_key": pin["device_key"], "dimension": ["clients"]})
+    require(current["status"] == "ok", "missing current wireless evidence")
+    def model(table, **fields):
+        doc = client.call("wireless_model", {**pin, "table": table, **fields})
+        private_projection(doc)
+        require(doc["status"] == "ok" and doc["result"]["collection_id"] == pin["collection_id"] and
+                doc["result"]["device_key"] == pin["device_key"], "wireless model changed scope")
+        return doc
+    ac, = model("controller")["result"]["rows"]
+    require(ac["controller"]["running_aps"] == 1 and ac["controller"]["idle_aps"] == 1, "incorrect AP census")
+    station, = model("clients", mac=MAC, ip=IP)["result"]["rows"]
+    require(station == row, "exact station query changed evidence")
+    ap, = model("aps", ap_key=station["ap_key"])["result"]["rows"]
+    require(ap["ap_state"] == "Run", "incorrect AP join")
+    radio, = model("radios", ap_key=ap["ap_key"], radio_id=1, min_usage_percent=80)["result"]["rows"]
+    require(radio["usage_percent"] == 82, "incorrect measured usage")
+    weak, = model("clients", rssi_below=20)["result"]["rows"]
+    require(weak["rssi"] == 12, "incorrect weak signal filter")
+    page = model("radios", ap_key=ap["ap_key"], limit=1, min_usage_percent=0)
+    follow, = page["next_actions"]
+    require(follow["arguments"]["ap_key"] == ap["ap_key"] and follow["arguments"]["min_usage_percent"] == 0 and
+            follow["arguments"]["offset"] == 1, "next page dropped wireless selectors")
+    second = client.call("wireless_model", follow["arguments"])
+    require(second["status"] == "ok" and second["result"]["device_key"] == pin["device_key"] and
+            second["result"]["collection_id"] == pin["collection_id"] and
+            second["result"]["rows"][0]["radio_id"] != page["result"]["rows"][0]["radio_id"],
+            "wireless continuation changed pinned evidence or repeated a radio")
+    private_projection(second)
+    for table, key, value in (("controller", "mac", MAC), ("clients", "min_usage_percent", 70), ("aps", "radio_id", 1)):
+        bad = call(client, "model", {**pin, "table": table, key: value})
+        require(bad["status"] == "invalid" and bad["result"] is None and bad["issues"]
+                and bad["issues"][0].get("field") == key,
+                f"invalid selector {key} needs a field diagnostic")
+
+
+def verify_live_scope(client, directory):
+    # Supply valid query fields so the missing scope is the only invalid input.
+    cases = {}
+    for name, _, target, options in read_cases():
+        cases.setdefault(name + "_live", {**options, **({"target": target} if target else {})})
+    for name, query in cases.items():
+        for selector in (None, [], [""], [" "]):
+            args = query if selector is None else {**query, "select": selector}
+            refused = call(client, name, args)
+            require(refused["status"] == "invalid" and refused["result"] is None and refused["issues"],
+                    f"{name} needs an explicit, nonempty select")
+    for args in ({"exclude": ["id=ac2"]}, {"select": ["site=hq"]}):
+        refused = call(client, "summary_live", args)
+        require(refused["result"] is None and refused["issues"], "unbounded online read accepted")
+    for name in ("refresh", "collect", "health_collect", "cache_refresh", "watch"):
+        refused = call(client, name, {"all": True})
+        require(refused["status"] == "invalid" and refused["result"] is None and refused["issues"],
+                f"{name} accepted all in an interactive request")
+    require(not commands(directory), "a rejected request contacted the controller")
+
+
 def verify_live(net_mcp, binary, fixture, directory, source, netops):
     setup(directory, source, live=True)
     snapshot = pinned(binary, directory, "captures")
@@ -514,10 +575,7 @@ def verify_live(net_mcp, binary, fixture, directory, source, netops):
             refused = call(client, "collect", args)
             require(refused["result"] is None and refused["issues"] and not commands(directory),
                     "missing or ambiguous scope reached the controller")
-        for args in ({}, {"exclude": ["id=ac2"]}, {"select": ["site=hq"]}):
-            refused = call(client, "summary_live", args)
-            require(refused["result"] is None and refused["issues"] and not commands(directory),
-                    "implicit or fleet-wide online reads reached the controller")
+        verify_live_scope(client, directory)
         preview = call(client, "collect_preview", SCOPE)
         require(preview["status"] == "ok" and preview["result_version"] == 3 and not commands(directory),
                 "preview contacted the controller or returned an outdated plan")
@@ -544,6 +602,8 @@ def verify_live(net_mcp, binary, fixture, directory, source, netops):
         require(row["ipv4"] == IP and row["ap_id"] == 3 and "username" not in row,
                 "unexpected client model or exposed username")
         before = commands(directory)
+        verify_pinned_model(client, row)
+        require(commands(directory) == before, "pinned reads contacted the controller")
         events = client.call("wireless_timeline", {"target": MAC, "since": "1h"})["result"]["events"]
         latest, = [e for e in events if e["kind"] == "association" and e["observed_at"] == row["observed_at"]]
         require(latest["controller"] == "ac1" and latest["address"] == IP, "timeline lost the refreshed station")

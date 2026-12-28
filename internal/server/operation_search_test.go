@@ -1,6 +1,10 @@
 package server
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/gatework/netops-cli/suite"
+)
 
 func TestEvidenceSearchIntent(t *testing.T) {
 	t.Parallel()
@@ -58,6 +62,44 @@ func TestWirelessEvidenceSearchIntent(t *testing.T) {
 		hits := idx.search(query, 1).Matches
 		if len(hits) != 1 || hits[0].Operation != "wireless."+action {
 			t.Errorf("%q expected %s, got %v", query, action, hits)
+		}
+	}
+}
+
+// Test the real catalog. A table filter, an object read and a refresh can
+// share most of their vocabulary while accepting different arguments.
+func TestWirelessEvidenceRoutesInSuite(t *testing.T) {
+	t.Parallel()
+	ops := suite.Operations()
+	entries := make([]catalogEntry, len(ops))
+	for i, op := range ops {
+		entries[i] = catalogEntry{op: op}
+	}
+	idx := newOperationIndex(entries)
+	for _, tc := range []struct{ query, want string }{
+		{"无线固定批次按 MAC IP 精确筛选终端", "wireless.model"},
+		{"固定批次离线查询无线射频最小实测利用率", "wireless.model"},
+		{"不要联网，用固定批次看无线 AP 详情", "wireless.ap.get"},
+		{"不要采集，查看无线最新观测维度来源与缺测", "wireless.current"},
+		{"固定批次查看无线认证会话", "wireless.auth.sessions"},
+		{"固定批次查无线风险对比", "wireless.risk.compare"},
+		{"在线补采无线客户端维度", "wireless.refresh"},
+	} {
+		got := idx.search(tc.query, 10)
+		if len(got.Matches) == 0 || got.Matches[0].Operation != tc.want || got.Clarification != "" {
+			var top string
+			if len(got.Matches) > 0 {
+				top = got.Matches[0].Operation
+			}
+			t.Errorf("%q: top %q, clarification %q, want %q", tc.query, top, got.Clarification, tc.want)
+		}
+		if tc.want == "wireless.refresh" {
+			continue
+		}
+		for _, hit := range got.Matches {
+			if hit.Effect != "read" {
+				t.Errorf("%q: unexpected %s for %s", tc.query, hit.Effect, hit.Operation)
+			}
 		}
 	}
 }

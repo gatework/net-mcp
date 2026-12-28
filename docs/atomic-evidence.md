@@ -24,10 +24,12 @@
 |---|---|---|
 | swtele | interfaces、aggregates、mac、arp、system、resources、optics、neighbors、routes、routing_peers | 仅本域采集。刷新绕开外部生产者 |
 | fabric | nve_vnis、nve_peers、bgp、port_channels、mac | 只投影支持的交换平台与命令 |
-| wireless | clients、aps、radios、dot1x_sessions、mac_sessions、bss、ip_conflicts、blocked_macs、configuration、coverage | 当前支持 H3C 控制器全表，终端关联与认证分开取证 |
+| wireless | clients、controller、aps、radios、dot1x_sessions、mac_sessions、bss、ip_conflicts、blocked_macs、configuration、coverage | 当前支持 H3C 控制器全表，终端关联与认证分开取证 |
 | baseline | nac、interfaces、bindings、services、coverage、compliance | 只读原备份与同批次已保存的评估。未评估时保留缺口 |
 
 四域的完整证据视图要求各自的环境权限。限站点的 Fabric 身份可以使用 `fabric.collections`，列表仅统计历史批次中已授权的成员。固定批次匿名查询、补采预览及各字段授权见 [Fabric 操作指南](fabric-coverage.md)。查询使用 `read`，基线模型另要求 `sensitive_read`，刷新使用 `collect`。带站点或设备限制的身份不开放完整环境视图。模型无命令正文、配置原文和凭据。IP、MAC 等标识符仍需按运维数据处理。
+
+无线设备范围受限时，从 `wireless.controller.list` 选择可见的批次与设备，通过按设备授权的 [无线对象查询](wireless-coverage.md) 继续定位。完整表查询 `wireless.model`、`wireless.current` 与 `wireless.reproject` 仍要求完整环境读取权限。
 
 ## 按原始回执重新解析
 
