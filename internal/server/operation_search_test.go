@@ -84,6 +84,29 @@ func TestWirelessEvidenceRoutesInSuite(t *testing.T) {
 		{"固定批次查看无线认证会话", "wireless.auth.sessions"},
 		{"固定批次查无线风险对比", "wireless.risk.compare"},
 		{"在线补采无线客户端维度", "wireless.refresh"},
+		{"在线补采无线射频", "wireless.refresh"},
+		{"固定批次无线 AP 射频忙不忙", "wireless.radio.list"},
+		{"固定批次无线 AP 射频噪声", "wireless.radio.list"},
+		{"固定批次查无线 AP 信道拥塞", "wireless.radio.list"},
+		{"固定批次无线 AP 射频干扰排查", "wireless.radio.list"},
+		{"无线 AP 射频干扰排查", "wireless.rf"},
+		{"无线信道拥塞", "wireless.rf"},
+		{"无线 AP 射频忙不忙", "wireless.rf"},
+		{"不要联网，无线 AP 有没有同频干扰", "wireless.rf"},
+		{"无线 AP 对账，哪些已登记未上线", "wireless.ap.check"},
+		{"固定批次核对无线 AP 配置和运行清单差异", "wireless.ap.check"},
+		{"无线 AP 部署核对，分组不一致或型号不符", "wireless.ap.check"},
+		{"固定批次查无线已配置AP清单", "wireless.config.aps"},
+		{"无线AP配置发现 分组归属", "wireless.config.aps"},
+		{"固定批次找无线AP配置清单", "wireless.config.aps"},
+		{"固定批次看 AP 射频的实际频宽和设定是否相同", "wireless.radio.check"},
+		{"无线服务模板配置清单", "wireless.config.services"},
+		{"这台无线控制器有哪些服务模板", "wireless.config.services"},
+		{"离线看无线认证链 RADIUS 配置完整性", "wireless.config.services"},
+		{"无线 AP 射频配置与运行核对", "wireless.radio.check"},
+		{"无线信道漂移 带宽不一致", "wireless.radio.check"},
+		{"核对无线 BSSID 广播不一致", "wireless.service.check"},
+		{"无线服务模板核对 实际广播 VLAN 偏差", "wireless.service.check"},
 	} {
 		got := idx.search(tc.query, 10)
 		if len(got.Matches) == 0 || got.Matches[0].Operation != tc.want || got.Clarification != "" {
@@ -99,6 +122,28 @@ func TestWirelessEvidenceRoutesInSuite(t *testing.T) {
 		for _, hit := range got.Matches {
 			if hit.Effect != "read" {
 				t.Errorf("%q: unexpected %s for %s", tc.query, hit.Effect, hit.Operation)
+			}
+		}
+	}
+}
+
+func TestWirelessRFSearchRespectsProjectedCatalog(t *testing.T) {
+	t.Parallel()
+	var entries []catalogEntry
+	for _, name := range []string{"config.aps", "radio.check", "ap.check", "radio.list"} {
+		entries = append(entries, catalogEntry{op: sampleOperation("wireless."+name, "read")})
+	}
+	for _, n := range []int{len(entries), len(entries) - 1} {
+		idx := newOperationIndex(entries[:n])
+		for _, q := range []string{"无线 AP 射频忙不忙", "固定批次查无线 AP 射频干扰", "无线信道拥塞"} {
+			hits := idx.search(q, 10).Matches
+			if n == len(entries) && (len(hits) == 0 || hits[0].Operation != "wireless.radio.list") {
+				t.Errorf("%q did not select available radio measurements", q)
+			}
+			for _, hit := range hits {
+				if _, ok := idx.byID[hit.Operation]; !ok {
+					t.Errorf("%q suggested an unavailable operation %q", q, hit.Operation)
+				}
 			}
 		}
 	}

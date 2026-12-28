@@ -1,6 +1,6 @@
 # Wireless CLI 与 MCP 覆盖
 
-`/mcp/wireless` 绑定当前环境的 H3C Comware 无线控制器（平台 `h3c_wireless`）。完整目录包含 62 个工具和 8 个工作流提示，覆盖 42 个原生 CLI 动作及批次证据查询。实际可用项由服务、角色和调用范围决定。设备变更均止于人工交接。
+`/mcp/wireless` 绑定当前环境的 H3C Comware 无线控制器（平台 `h3c_wireless`）。完整目录包含 67 个工具和 8 个工作流提示，覆盖 47 个原生 CLI 动作及批次证据查询。实际可用项由服务、角色和调用范围决定。设备变更均止于人工交接。
 
 普通查询默认只提供定位、诊断需要的设备键、MAC、IP、AP 编号、射频、VLAN、观测和缺口等字段。名称与账户仅在 HTTP 服务及调用者都有 Wireless 全环境 `sensitive_read` 权限、且本次明确传入 `include_sensitive: true` 时开放。该要求也适用于名称筛选与从工件读取变更目标。stdio 使用默认字段。固定批次模型与重投影不接受此开关。普通查询不提供设备原始命令、自由文本、账号扩展属性或本机路径。
 
@@ -27,25 +27,31 @@
 | 目标 | 工具 | 操作 |
 |---|---|---|
 | 确认数据范围 | `wireless_controller_list`、`wireless_controller_get` | 在所需维度读取有效 `collection_id`，用同一批次和 `device_key` 核对控制器。最近尝试失败时说明回退及实际采样时间 |
+| 查配置 | `wireless_config_aps`、`wireless_config_services` | 固定批次和设备，区分 AP 声明、组成员、模板与静态认证链 |
+| 对账 AP | `wireless_ap_check` | 同批次、同一控制器，可选 `ap_key`。核对配置与运行清单、分组和型号。仅在配置中出现不能判定离线，时间不可比时保留独立事实并报告缺口 |
+| 核对有效值 | `wireless_radio_check`、`wireless_service_check` | 前者按 AP 键和可选射频编号，后者使用 `wireless_bss_list` 返回的完整 BSSID 作为 `target`。逐项报告差异与缺口 |
 | 查 AP | `wireless_ap_list`、`wireless_ap_get`、`wireless_radio_list`、`wireless_bss_list` | 从 AP 行的 `object.ap_key` 下钻，射频与 BSS 可进一步指定 `radio_id` |
 | 查终端 | `wireless_client_list`、`wireless_client_associations`、`wireless_client_diagnose`、`wireless_auth_sessions` | 按 IP 或 MAC 核对候选。会话查询使用完整 MAC，逐项注明接入和授权 VLAN 的证据。名单可传 `weak=true` |
 | 查风险 | `wireless_assessment_list`、`wireless_risk_list`、`wireless_risk_compare` | 指定两次巡检的批次 ID 为 `before` 和 `after`。缺证、策略变化或对象不再出现均不能证明风险解除 |
 
-统一入口可通过 `netops_operation_search` 查询原生操作 ID，再经 `netops_operation_read` 执行。将示例中的批次换成目标终端维度的实际值。
+射频排障先确认观测范围。指定固定批次时使用 `wireless_radio_list` 读取该批次的利用率、信道和噪声。只有站点权限的用户也从这里开始。环境级 `wireless_rf` 汇总体检不接受批次标识，不能用它替代历史证据。高利用率或高噪声本身无法证明干扰来源。核对配置需要 `wireless_radio_check`。只有明确要求补采且获得授权后才进入采集流程。
+
+统一入口可通过 `netops_operation_search` 查询原生操作 ID，再经 `netops_operation_read` 执行。将示例中的批次和设备键换成授权范围内相应维度的实际值。
 
 ```jsonl
 {"name":"netops_operation_read","arguments":{"operation":"wireless.controller.list","arguments":{"limit":10}}}
+{"name":"netops_operation_read","arguments":{"operation":"wireless.ap.check","arguments":{"collection_id":"BATCH","device_key":"AC"}}}
 {"name":"netops_operation_read","arguments":{"operation":"wireless.client.associations","arguments":{"collection_id":"BATCH","target":"192.0.2.10"}}}
 {"name":"netops_operation_read","arguments":{"operation":"wireless.client.diagnose","arguments":{"collection_id":"BATCH","target":"192.0.2.10"}}}
 ```
 
 `wireless_current` 仍要求完整环境读取权限。显式补采 `wireless_refresh` 需要覆盖所选设备与维度的采集权限和正向选择器，服务校验清单身份和设备数量。交互采集或监听必须明确指定目标，全量采集走托管任务。升级时先核对 `result_version`，采集和预览为 3，缓存刷新和监听为 2。stdio 监听仍先返回作业票据。
 
-站点用户可在授权范围内使用新增的 13 项对象查询。原有完整批次查询按原权限执行。定向补采的目标、能力、授权与回执见[采集契约](atomic-evidence.md)。下钻和续页使用返回的 `next_actions`，紧凑入口读取 `_meta["gatework.dev/next_actions"]`。同 IP 多候选须保留原始目标。两次巡检间的 `incomparable` 不能关闭风险。
+站点用户可在授权范围内使用 18 项对象查询。原有完整批次查询按原权限执行。定向补采的目标、能力、授权与回执见[采集契约](atomic-evidence.md)。下钻和续页使用返回的 `next_actions`，紧凑入口读取 `_meta["gatework.dev/next_actions"]`。同 IP 多候选须保留原始目标。两次巡检间的 `incomparable` 不能关闭风险。
 
 ## 固定版本验收
 
-net-mcp v0.17.0 依赖 Wireless v0.26.0 和 netops-cli v0.17.0。[字段、JSON Schema 与可运行样例](https://github.com/gatework/wireless/blob/v0.26.0/docs/inspect.md) 和同版本的原生 CLI 使用一致的数据契约。在本仓库根目录执行。
+先对齐包含 18 项查询的 Wireless、netops-cli 和 net-mcp 依赖版本，复核 `suite.lock.json` 与授权目录。使用对应 Wireless 源码的 `docs/inspect.md`、`docs/inspect-schema.json` 和 `docs/inspect-mcp.json` 核对字段与样例。独立构建在本仓库根目录执行。
 
 ```sh
 export GOWORK=off

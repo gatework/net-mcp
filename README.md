@@ -173,7 +173,7 @@ net-mcp audit export --change CHANGE_ID
 
 保存 Fabric 资源或接线时，传入对应预览返回的 `result.revision`，服务会核对正式意图的 SHA-256。收到 `intent_changed` 时先核对当前意图和上次保存结果，由操作者决定如何处理，以免重复分配资源。
 
-Wireless 支持[按设备授权的 13 项固定证据查询](docs/wireless-coverage.md)。保留原有五组提示词，另有按固定批次排查终端、AP 和风险的三组提示词。个人 stdio 的 Fabric 字段许可不改变无线敏感字段的授权范围。HTTP 的 `wireless_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；需要多轮时指定正整数 `rounds`，自定义 `interval` 至少为 30 秒。取消请求会停止采样。
+Wireless 支持[按设备授权的 18 项固定证据查询](docs/wireless-coverage.md)。保留原有五组提示词，另有按固定批次排查终端、AP 和风险的三组提示词。个人 stdio 的 Fabric 字段许可不改变无线敏感字段的授权范围。HTTP 的 `wireless_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；需要多轮时指定正整数 `rounds`，自定义 `interval` 至少为 30 秒。取消请求会停止采样。
 
 SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、清单维护五组中文提示词。默认固定批次读取，只有显式授予 `collect` 并提供非空 `select` 才能调用 `swtele_refresh`。最多补采 50 台，多设备清单禁止全选。返回的 `collection_id` 用于查询成员和模型。常规整网采集、长期巡检及历史建账由运维人员使用 CLI 执行。管理员也可以只为 HTTP 单独启用带预览和摘要校验的 `collect_bulk` 任务。需要更新 Netdisco 来源时，`swtele_inventory_sync` 返回人工同步命令。
 

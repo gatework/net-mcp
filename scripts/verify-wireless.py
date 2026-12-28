@@ -30,9 +30,9 @@ FILES = ("clients", "dot1x", "mac", "aps", "bss", "conflicts", "blocked", "confi
 AC1, AC2 = "198.51.100.1", "198.51.100.2"
 SCOPE = {"select": ["id=ac1"]}
 ATOMIC = {
-    "controller_list", "controller_get", "ap_list", "ap_get", "radio_list", "bss_list",
+    "controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "radio_list", "bss_list",
     "client_list", "client_associations", "auth_sessions", "client_diagnose",
-    "assessment_list", "risk_list", "risk_compare",
+    "assessment_list", "risk_list", "risk_compare", "config_aps", "config_services", "radio_check", "service_check",
 }
 MAC = "0200-5e10-0001"
 IP = "192.0.2.10"
@@ -63,6 +63,12 @@ def setup(directory, source, live=False):
     rows, changed = [], []
     for name in FILES:
         body = (source / "vendors/h3c/testdata" / (name + ".txt")).read_bytes()
+        if name == "config":
+            # A fixed AP channel and an AP-specific VLAN deliberately disagree
+            # with the observed BSS. No real endpoint or secret is needed.
+            extra = (b"wlan ap AP-1F-01 model WA6330\n radio 1\n"
+                     b"  channel 36\n  service-template corp vlan 123\n#\n")
+            body = body.replace(b"\nreturn\n", b"\n" + extra + b"return\n")
         command = body.decode().splitlines()[0].strip()
         rows.append(runtime_fixture.sample(command, body, STAMP, "<AC-1>"))
         if name == "config":
@@ -493,7 +499,26 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
     ap = {**scope, "ap_key": obj["ap_key"]}
     require(read("ap.get", **ap)["total"] == 1, "station AP not found")
     radio = {**ap, "radio_id": obj["radio_id"]}
-    require(read("radio.list", **radio)["total"] == 1 and read("bss.list", **radio)["rows"], "lost station radio")
+    bss = read("bss.list", **radio)["rows"]
+    require(read("radio.list", **radio)["total"] == 1 and bss, "lost station radio")
+    audit = read("ap.check", **scope, limit=1)
+    audit2 = read("ap.check", **scope, limit=1, offset=audit["next_offset"])
+    require(audit["total"] == 2 and audit2["rows"][0]["presence"] == "runtime_only"
+            and audit2["rows"][0]["capwap"] == "Idle", "unmatched AP missing or mislabeled")
+    deployed, = read("ap.check", **ap)["rows"]
+    require(deployed["presence"] == "both" and deployed["capwap"] == "Run"
+            and deployed["object"]["ap_key"] == obj["ap_key"], "AP reconciliation lost the association")
+    configured = read("config.aps", **scope)["rows"]
+    require(any(row["object"]["ap_key"] == obj["ap_key"] for row in configured), "configured AP not joinable")
+    services = read("config.services", **scope)["rows"]
+    rf, = read("radio.check", **radio)["rows"]
+    require(any(item["rule"] == "radio.channel" and item["verdict"] == "mismatch" for item in rf["checks"]),
+            "fixed RF channel discrepancy missing")
+    service, = read("service.check", **scope, target=bss[0]["bssid"])["rows"]
+    require(any(row["object"]["object_key"] == service["service_key"] for row in services),
+            "service key not joinable")
+    require(any(c["rule"] == "service.vlan" and c["source"] == "ap_radio" and c["verdict"] == "mismatch"
+                for c in service["checks"]), "per-radio VLAN override lost")
     read("client.list", **radio, weak=True)
     for action in ("client.associations", "auth.sessions", "client.diagnose"):
         require(read(action, **scope, target=obj["mac"])["rows"], f"{action}: missing evidence for associated station")
@@ -502,7 +527,7 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
     require(read("risk.list", **scope)["rows"], "health findings not returned")
     require(read("risk.compare", device_key=key, before=earlier, after=later)["rows"], "risk comparison unavailable")
     require(capture == commands(directory), "offline evidence query contacted the controller")
-    print("Wireless: 13 scoped evidence operations verified", flush=True)
+    print(f"Wireless: {len(ATOMIC)} scoped evidence operations verified", flush=True)
 
 
 def verify_pinned_model(client, row):
@@ -630,6 +655,21 @@ def verify_live(net_mcp, binary, fixture, directory, source, netops):
                 set(refreshed["result"]["dimensions"]) == {"ac1"} and
                 list(refreshed["result"]["dimensions"]["ac1"]) == ["clients"],
                 "scoped cache refresh lost its receipt or collected unrequested dimensions")
+        # Pin one controller and only the three required dimensions. The
+        # preview is offline. Replaying these checks cannot expand the plan.
+        minimal = {**SCOPE, "dimension": ["access_points", "bss", "configuration"]}
+        before = commands(directory)
+        planned = call(client, "collect_preview", minimal)
+        require(planned["status"] == "ok" and commands(directory) == before, "preview did IO")
+        sampled = call(client, "collect", minimal)["result"]
+        requested = {"display wlan ap all verbose", "display wlan bss all verbose", "display current-configuration"}
+        executed = commands(directory)[len(before):]
+        require(sampled["plan"] == planned["result"]["plan"] and sampled["collection_id"]
+                and set(sampled["dimensions"]) == {"ac1"}
+                and set(sampled["dimensions"]["ac1"]) == set(minimal["dimension"])
+                and set(c for c in executed if c.startswith("display ")) == requested
+                and sum(c.startswith("display ") for c in executed) == len(requested),
+                "configuration check collected extra data or silently reused a different batch")
         health = call(client, "health_collect", SCOPE)
         require(refreshed.get("result") is not None and health["result"].get("collection_id"), "missing collection ID")
         later = call(client, "health_collect", SCOPE)["result"]["collection_id"]
