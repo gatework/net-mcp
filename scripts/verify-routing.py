@@ -134,6 +134,10 @@ def compact_stdio(binary, root):
             invalid = call("netops_operation_read", operation="baseline.rules", arguments={"unexpected": True})
             require(invalid.get("isError") and invalid["structuredContent"]["issues"][0]["code"] == "invalid_arguments",
                     "compact stdio accepted invalid arguments")
+            for kind in ("clock", "access", "uplink"):
+                op = f"netops.{kind}.check"
+                hidden = call("netops_operation_search", query=op)["structuredContent"]
+                require(not hidden["matches"], "sensitive inspection visible to default stdio")
             digest = "a" * 64
             handoff = call("netops_operation_run", operation="fabric.change.apply", arguments={"environment": "lab", "reference": digest})
             document = handoff["structuredContent"]
@@ -204,10 +208,42 @@ def routing_regressions(client, audit, batches):
     return {"pinned_batches": len(batches), "specialized_queries": 4, "evidence_queries": 12, "valid_and_invalid_selectors": True}
 
 
+def check_inspections(args, seed, tmp):
+    # Isolate this device from the historical routing corpus and its audit.
+    home = tmp / "inspection-seed"
+    shutil.copytree(seed, home)
+    key = subprocess.check_output([args.fixture, "port", lab_layout.lab(home) / "data/environment.sqlite"],
+                                  cwd=home, text=True).strip()
+    port = {"device_key": key, "port": "Gi1/0/1"}
+    probes = [
+        ("clock", {"device_key": key, "current": True}, "source_comparison", "matched"),
+        ("access", {**port, "current": True}, "method_comparison", "matched"),
+        ("uplink", {**port, "previous_id": "uplink-before", "runtime_id": "uplink-after"},
+         "counter_assessment", "growth"),
+    ]
+    with service(args.net_mcp, home, tmp / "inspection-http", []) as (base, issue, audit):
+        client = MCP(base, issue("catalog"))
+        for kind, fields, field, value in probes:
+            operation = f"netops.{kind}.check"
+            entries = client.call("netops_operation_search", {"query": operation})["matches"]
+            require(len(entries) == 1 and entries[0]["tool"] == "netops_operation_read",
+                    f"{kind} compact entrypoint drift")
+            doc = client.call("netops_operation_read", {"operation": operation, "arguments": fields})
+            require(doc["operation"] == operation and doc["result"][field] == value
+                    and doc["result"]["service_recovery"] == "not_verified", f"compact {kind} join failed")
+        calls = [e["operation"] for e in audit("catalog") if e["decision"] == "started"
+                 and e["operation"] != "netops.operation.search"]
+        require(sorted(calls) == sorted(f"netops.{row[0]}.check" for row in probes),
+                "compact join admitted unexpected operations")
+        require(domain_state(tmp / "inspection-http") == domain_state(home), "join changed evidence")
+    return len(probes)
+
+
 def offline(args, seed, tmp, cases):
     stdio = tmp / "stdio"
     shutil.copytree(seed, stdio)
     result = {"stdio": compact_stdio(args.net_mcp, stdio), "cases": []}
+    result["compact_inspections"] = check_inspections(args, seed, tmp)
     batches = json.loads(subprocess.check_output([args.fixture, "routing-ledger", lab_layout.root(seed)]))
     with service(args.net_mcp, seed, tmp / "http", [{"id": "regression"}]) as (base, issue, audit):
         token = issue("catalog")
@@ -233,6 +269,20 @@ def offline(args, seed, tmp, cases):
                 require(operation in available and search(operation)[0] == [operation], "unreachable gold operation " + operation)
             result["cases"].append({"id": case["id"], "split": case["split"], "class": case["class"],
                                     "rank": min(ranks, default=None), "clarification": clarified})
+        # Keep the original comparison corpus fixed. Check this cross-provider
+        # route independently and require a usable exact lookup as well.
+        port_ids, _ = search("核对交换机单端口的配置和实测管理状态，为什么链路断开")
+        require("netops.port.check" in port_ids[:3] and search("netops.port.check")[0] == ["netops.port.check"],
+                "single-port offline correlation missing from discovery")
+        result["port_check_rank"] = port_ids.index("netops.port.check") + 1
+        for name, query in (("clock", "NTP 时钟同步 时间源"),
+                            ("access", "接入认证 授权会话 dot1x MAB"),
+                            ("uplink", "上联口质量 CRC 输入错误增量")):
+            operation = f"netops.{name}.check"
+            ids, _ = search(query)
+            require(operation in ids[:3] and search(operation)[0] == [operation],
+                    f"{operation} missing from offline discovery: {ids[:3]}")
+            result[name + "_check_rank"] = ids.index(operation) + 1
         for hidden in ("fabric.change.execute", "netops.missing.operation"):
             require(not search(hidden)[0], "search disclosed forbidden/unknown operation")
         result["retrieval"] = {}

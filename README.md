@@ -12,6 +12,24 @@
 
 [跨仓工程审查](docs/runtime-review.md) 记录三个模块的职责、风险、回归点和复验流程。
 
+组合目录的 `netops_port_check` 按 `device_key` 和 `port` 对照一个物理端口的 Baseline 与 SWTele 证据。个人目录需 `sensitive_read`，受管服务需 NetOps 与 Baseline 完整范围的 `sensitive_read` 及 SWTele 完整范围的 `read`。提供 `configuration_id` 和 `runtime_id` 可固定两批证据，或仅指定 `current=true` 在本地选择并返回两批 ID。两种方式互斥，都不会采集。最新尝试失败、回退或跨批次更新时按 `issues` 和 `next_step` 停止推断。独立 `baseline-ai` 目录不提供跨域工具。
+
+### 在精简目录里检查单台设备
+
+用 `netops_operation_search` 检索下列操作，读取返回的 `tool` 和 `input_schema`。三项新操作共享 `netops_operation_read`，不增加默认直连工具数量。以下为示意参数，将设备键换成从授权批次得到的 64 位小写十六进制键。
+
+```json
+{"operation":"netops.clock.check","arguments":{"device_key":"<device_key>","current":true}}
+```
+
+| 操作 | 证据 | 完整目录工具 |
+| --- | --- | --- |
+| `netops.clock.check` | Baseline 配置与 SWTele NTP | `netops_clock_check` |
+| `netops.access.check` | 加 `port`，只看有线会话摘要 | `netops_access_check` |
+| `netops.uplink.check` | 同设备同端口，显式 `previous_id` 和 `runtime_id` 两批 SWTele | `netops_uplink_check` |
+
+前两项与端口联查权限相同，可显式固定两个批次。上联只需 NetOps 完整 `sensitive_read` 和 SWTele 完整 `read`。个人目录均须允许 `sensitive_read`。收到缺证后说明 `issues`、可用的观测引用和 `next_step`，不自动采集，不据此销项。接入检查不显示终端标识，时钟检查不显示源地址，上联检查不显示邻居名和对端端口。
+
 ## Baseline 的 AI 入口
 
 `GATEWORK_ENVIRONMENT=lab net-mcp --catalog baseline-ai` 只加载基线。默认离线。个人 stdio 默认可读规则、批次、成员和当前证据。检查与诊断须显式指定 `--allow sensitive_read`。显式授权后方可补采单台。HTTP 缺省也用原子目录，旧客户端使用 `net-mcp serve --baseline-catalog full`。默认 stdio、紧凑 stdio 和 HTTP 统一入口 `/mcp` 可以通过 `netops_operation_search` 按权限检索基线能力、整改设计、工件导出和人工交接。同名复验工具的参数随目录变化，切换后重新获取 `tools/list`。见[原子工作流](docs/atomic-evidence.md)。
@@ -186,6 +204,10 @@ BAM 查询工具读取所选环境的登记和公开快照。HTTP 刷新使用 `
 运行 `make GOWORK=off check` 和 `make GOWORK=off verify-routing` 检查锁定版本的代码、授权目录和 stdio 协议。旧版套件的受管 HTTP 操作按已审阅的操作 ID、效果、CLI 路由、输入和输出 Schema 匹配指纹。升级依赖时应核对契约差异；新指纹通过审阅后才能沿用原权限。提供原生授权声明的套件直接使用各操作的声明。
 
 运行 `make GOWORK=off verify-routes` 按 `go.mod` 构建七个模块的 CLI 和 MCP 服务。验收用例在独立环境中分别通过真实 stdio 与 HTTP 执行，返回文档按各自公布的 JSON Schema 校验。需要保留逐操作的参数、状态和证据时运行 `python3 scripts/verify-routes.py --output DIR`。目录中每个模块的 `*.routes.json` 列出双传输对照，`*.jsonl` 保存完整回包。stdio 监听返回任务 ID，可查询和取消；HTTP 监听在原请求中返回指定轮数的结果。
+
+PR 的 `verify-routes` 同时验证 Baseline 的 `full` 兼容目录和 `baseline-ai` 原子目录。单跑原子验收用 `make verify-baseline-ai`。它从固定版本的 Baseline 模块读取合成备份，核对原生 CLI、stdio 和本机 HTTP 的巡检、缺证、脱敏、复验与授权边界。指定 `--output DIR` 时，原子验收摘要保存在 `DIR/baseline-ai.json`。
+
+每天 UTC 05:23 的 `Baseline AI load` 工作流可手动触发，本机用 `make verify-baseline-ai-load` 复跑。它在原子验收后用 8 个独立 HTTP 会话并发完成 40 次单设备离线查询，逐次校验结论并记录 p95。结果错误会阻止通过。共享运行器的耗时只用于观察趋势，千台批量巡检容量需单独测量。
 
 运行 `make GOWORK=off verify-netdisco`，在 Docker Compose 双租户环境中逐一验证 74 个查询工具、审批变更、令牌本机交付和合成邻居的后台队列对照。
 

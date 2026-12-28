@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Exercise every bound NetOps task with an isolated store and a loopback switch."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
+import math
+import os
 from pathlib import Path
 import runpy
 import subprocess
 import tempfile
+import threading
+import time
 
 import lab_layout
 import stdio_client
@@ -68,6 +73,149 @@ def watch_controls(client, directory, args):
         stopped = controller.call("netops_watch_cancel", key)["result"]
         observed = controller.call("netops_watch_status", key)["result"]
         require(stopped["id"] == observed["id"] == ticket["id"], "job control crossed sessions")
+
+
+def check_inspection_privacy(directory, *documents):
+    # Include MCP text content and secondary fields as well as structuredContent.
+    forbidden = ("PRIVATE_SENTINEL", "192.0.2.1", "192.0.2.2", "hostname sw", "switchport mode access",
+                 " no shutdown", "line protocol is", "packets input", "packets output", "show interfaces",
+                 "ntp server ", "show ntp status", "Clock is synchronized", "clock offset is", "root delay is",
+                 "authentication port-control", "dot1x pae", "show authentication sessions", "0200.0000.0001",
+                 "000000000000000000000001", "Authz Success", "Cisco IOS", "uptime is", "input errors",
+                 "Gi1/0/2", "Po81", "show cdp neighbors", "show etherchannel", str(directory))
+    wire = json.dumps(documents, ensure_ascii=False)
+    require(not any(marker in wire for marker in forbidden), "raw inspection data in reply")
+
+
+def port_load(url, token, directory, cases):
+    """Alternate pinned and current reads on eight independent HTTP sessions."""
+    workers, rounds = 8, 5
+    barrier = threading.Barrier(workers, timeout=60)
+
+    def worker(index):
+        session = MCP(url, token)
+        barrier.wait()
+        samples = []
+        for step in range(rounds):
+            fields, expected = cases[(index + step) % 2]
+            start = time.perf_counter()
+            reply = session.send("tools/call", {"name": "netops_port_check", "arguments": fields})
+            elapsed = (time.perf_counter() - start) * 1000
+            check_inspection_privacy(directory, reply)
+            doc = reply["structuredContent"]
+            require(not reply.get("isError") and doc["operation"] == "netops.port.check"
+                    and all(doc.get(f) == expected.get(f) for f in ("status", "result", "evidence", "issues")),
+                    "concurrent port result or evidence differs from the matching CLI query")
+            samples.append((elapsed, doc["request_id"], doc["result"]["selection"]))
+        return samples
+
+    # The normal route assertions already trace both modes. Keep the timed
+    # HTTP clients off the shared JSONL writer, as in the Baseline load check.
+    trace = os.environ.pop("GATEWORK_VERIFY_TRACE", None)
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            samples = [item for batch in pool.map(worker, range(workers)) for item in batch]
+    finally:
+        if trace is not None:
+            os.environ["GATEWORK_VERIFY_TRACE"] = trace
+    times = sorted(ms for ms, _, _ in samples)
+    require(len({rid for _, rid, _ in samples if rid}) == workers * rounds, "missing or reused port request ID")
+    counts = {mode: sum(s == mode for _, _, s in samples) for mode in ("pinned", "current")}
+    return {"status": "ok", "operation": "netops.port.check", "http": {
+        "workers": workers, "queries": len(times), **counts, "p95_ms": round(times[math.ceil(.95 * len(times)) - 1], 2)}}
+
+
+def check_port(client, args, directory, env, data, token):
+    key = subprocess.check_output([args.fixture, "port", data / "environment.sqlite"], text=True).strip()
+    port = {"device_key": key, "port": "Gi1/0/1"}
+
+    def compare(name, fields):
+        flags = []
+        for k, v in fields.items():
+            flags.append("--" + k.replace("_", "-"))
+            if v is not True:
+                flags.append(v)
+        expected = cli(args.cli, directory, env, name + "-check", *flags)
+        reply = client.send("tools/call", {"name": f"netops_{name}_check", "arguments": fields})
+        check_inspection_privacy(directory, expected, reply)
+        require(not reply.get("isError"), f"{name}-check: MCP failed")
+        doc = reply["structuredContent"]
+        require(doc["operation"] == f"netops.{name}.check", f"{name}-check: wrong operation")
+        for k in ("schema", "operation", "result_version", "result", "evidence", "issues", "status"):
+            require(doc.get(k) == expected.get(k), f"{name}-check: CLI and MCP differ on {k}")
+        r = doc["result"]
+        require(r["environment"] == "lab" and r["device_key"] == key and r["service_recovery"] == "not_verified",
+                f"{name}-check: wrong scope or unsupported recovery claim")
+        return expected
+
+    def pair(name, scope, runtime_id):
+        fields = {**scope, "configuration_id": "port-config", "runtime_id": runtime_id}
+        fixed = compare(name, fields)
+        r = fixed["result"]
+        require(fixed["status"] == "ok" and r["selection"] == "pinned" and len(set(fixed["evidence"])) == 2
+                and r["configuration_id"] == "port-config" and r["runtime_id"] == runtime_id
+                and fixed["evidence"] == [r["configuration"]["observation_id"], *r["runtime"]["observation_ids"]],
+                f"{name}-check: wrong pinned evidence")
+        latest = {**scope, "current": True}
+        current = compare(name, latest)
+        require(current["result"] == {**r, "selection": "current"} and current["evidence"] == fixed["evidence"]
+                and current["status"] == fixed["status"], f"{name}-check: current selection changed evidence")
+        return (fields, fixed), (latest, current)
+
+    pinned, current = pair("port", port, "port-state")
+    fields, expected = pinned
+    r = expected["result"]
+    require(r["admin_comparison"] == "consistent" and r["link_observation"] == "link_down"
+            and r["configuration"]["shutdown_line"] == 6 and r["configuration"]["object_key"], "invalid port correlation")
+    missing = compare("port", {**fields, "runtime_id": "absent"})
+    require(missing["status"] == "partial" and missing["result"]["admin_comparison"] == "unknown"
+            and missing["issues"][0]["code"] == "swtele.member_unavailable", "missing evidence accepted")
+
+    (_, clock), _ = pair("clock", {"device_key": key}, "port-clock")
+    c = clock["result"]
+    require(c["sync_observation"] == "synchronized" and c["source_comparison"] == "matched"
+            and c["runtime"]["offset_ms"] == -0.125 and c["configuration"]["servers"] == 1,
+            "incorrect clock or NTP source comparison")
+
+    (_, access), _ = pair("access", port, "port-access")
+    a = access["result"]
+    require(a["authorization_observation"] == "authorized" and a["method_comparison"] == "matched"
+            and a["runtime"]["dot1x_authorized"] == 1
+            and a["configuration"]["object_key"] == r["configuration"]["object_key"],
+            "incorrect authorization or port identity")
+
+    # A different dimension on the right device is not a substitute for missing evidence.
+    for name, scope, wrong, gap, verdict in (
+        ("clock", {"device_key": key}, "port-access", "swtele.ntp_unavailable", "sync_observation"),
+        ("access", port, "port-clock", "swtele.access_sessions_unavailable", "authorization_observation"),
+    ):
+        missing = compare(name, {**scope, "configuration_id": "port-config", "runtime_id": wrong})
+        require(missing["status"] == "partial" and missing["result"][verdict] == "unknown"
+                and missing["issues"][0]["code"] == gap and len(missing["evidence"]) == 1,
+                f"{name}-check: crossed runtime dimensions")
+
+    samples = {**port, "previous_id": "uplink-before", "runtime_id": "uplink-after"}
+    uplink = compare("uplink", samples)
+    u = uplink["result"]
+    require(uplink["status"] == "findings" and u["previous_id"] == samples["previous_id"]
+            and u["runtime_id"] == samples["runtime_id"] and u["counter_assessment"] == "growth"
+            and u["crc_delta"] == "2" and u["input_errors_delta"] == "3"
+            and u["neighbor_comparison"] == u["aggregate_comparison"] == "same"
+            and len(set(uplink["evidence"])) == 8
+            and uplink["evidence"] == u["previous"]["observation_ids"] + u["runtime"]["observation_ids"],
+            "incorrect uplink deltas, continuity, or evidence")
+    duplicate = compare("uplink", {**samples, "previous_id": samples["runtime_id"]})
+    require(duplicate["status"] == "partial" and duplicate["issues"][0]["code"] == "swtele.session_reused"
+            and duplicate["result"]["counter_assessment"] == "unknown"
+            and not {"crc_delta", "input_errors_delta"}.intersection(duplicate["result"]),
+            "reused uplink sample became a measured delta")
+
+    if args.load:
+        require(not client.stdio, "port load requires managed HTTP")
+        report = port_load(client.url, token, directory, (pinned, current))
+        output = json.dumps(report, separators=(",", ":"))
+        args.load.write_text(output + "\n")
+        print(output, flush=True)
 
 
 def exercise(args, directory):
@@ -156,6 +304,7 @@ def exercise(args, directory):
                                                        "after": "swtele-fixture"})["result"]
             require(comparison["before"] == "swtele-before" and comparison["after"] == "swtele-fixture",
                     "comparison changed pinned scope")
+            check_port(client, args, directory, env, data, token)
             if client.stdio:
                 watch_controls(client, directory, args)
             handoffs(client, tools)
@@ -206,6 +355,8 @@ def exercise(args, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--load", nargs="?", type=Path, const=Path("port-load.json"), metavar="REPORT",
+                        help="measure concurrent managed HTTP port checks and save a JSON summary")
     for name in ("net-mcp", "cli", "fixture", "ssh"):
         parser.add_argument("--" + name, required=True, type=lambda path: Path(path).resolve(strict=True))
     args = parser.parse_args()

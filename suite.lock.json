@@ -15,11 +15,11 @@
       "version": "v0.9.1"
     },
     "baseline": {
-      "commit": "b974ff5823e376d56f449d3ed878bc2a213f84ef",
+      "commit": "f018e3894f317ba148be8248fdea7fa89f7febd8",
       "go_mod_sum": "h1:aicdVmfgiUss/ZLk9e54ye/KjNHsW12erg9Ka3IAPTY=",
       "path": "github.com/gatework/baseline",
-      "sum": "h1:X3Mj+AmD5KF1cX1kffHliLDdLbNf1METz0x1JVp/3qM=",
-      "version": "v0.24.0"
+      "sum": "h1:Hp5nTr4OTHz9J/DVe2kL03ELfv+3d4m4UBh+Y+h/WWo=",
+      "version": "v0.25.0"
     },
     "expect": {
       "commit": "8ce8ae414a0dc0a7b9ad81f6e3f4403131ac4e99",
@@ -71,9 +71,9 @@
       "version": "v0.31.1"
     },
     "net-mcp": {
-      "commit": "ffd5fe1b4946448267f75e6189ab8a0844852f98",
+      "commit": "f5b7f4e3b4d9961329510d502b6c5e6b66c8a5d6",
       "path": "github.com/gatework/net-mcp",
-      "version": "v0.19.0"
+      "version": "v0.20.0"
     },
     "netops": {
       "commit": "07ad09300b4184a5431d9116819be5cdda5e2fcf",
@@ -83,11 +83,11 @@
       "version": "v2.9.0"
     },
     "netops-cli": {
-      "commit": "078384a62743efbd6e8226ee682a39a0da39ad37",
-      "go_mod_sum": "h1:9OCkEet9nQEZ8iDcMWTXQO55l3ehcx7YW79c0Hep7Ag=",
+      "commit": "c1021b702f41dd9b3471bb6abf3988ceda815c38",
+      "go_mod_sum": "h1:HAV3ONt8Tu3ScrYFYKjM2eMdk7ho8jcElf/AOtUEvcw=",
       "path": "github.com/gatework/netops-cli",
-      "sum": "h1:BgVS9WbImoE1xof7MF8T9sGmDmUv3ZhIV1bUp23Kfkg=",
-      "version": "v0.20.0"
+      "sum": "h1:kPmKPlRr/rihru6BkZ1ZVecjmx9ZvIXr9I3haSRwJ80=",
+      "version": "v0.21.0"
     },
     "netparse": {
       "commit": "33a0479b889d89825ff7601721b68030153a5044",
@@ -97,11 +97,11 @@
       "version": "v0.5.1"
     },
     "swtele": {
-      "commit": "a85a38d48156b37cb0475a831544bd0f3d0cc2e9",
+      "commit": "87a27e8a403664d294b3b54d915214fb2a988e0b",
       "go_mod_sum": "h1:EOVq78oiY09s93cSFSkaudhh3AW0liZwy9bz7JnUfT0=",
       "path": "github.com/gatework/swtele",
-      "sum": "h1:YLPLiCUs7HvpscROqRdsWxBSD+ujf7BhVDAtfoCsLTM=",
-      "version": "v0.26.1"
+      "sum": "h1:AfA0lMe7U/+18Nl2Gi7MO0tOef+gYOKS82BK+noZl2w=",
+      "version": "v0.27.0"
     },
     "wireless": {
       "commit": "abecd972955b5f19dfce9fc7f67af0a665ba7c9e",
@@ -111,7 +111,7 @@
       "version": "v0.28.0"
     }
   },
-  "baseline_ai_sha256": "7c85a821827c0c50620030e34c2d1bede342807ad287bb5f42472608a77be890",
+  "baseline_ai_sha256": "e0c49f5feb5a9e4febdfc6951064d2a4192d8c6dd55126fc4c21a8d359aad12c",
   "binaries": {
     "bam": [
       "github.com/gatework/bam",
@@ -307,7 +307,7 @@
       "baseline.findings": "e4f85c3f5731e1a141d267b0c1089118773fe496ef32640140f5aa161d1866c5",
       "baseline.gaps": "4f01cf41cf5eca9bd5b118fa5fb8bce5ccdf314b630906df7c7b7c91445511ab",
       "baseline.members": "48aa353ab6567cbcd3ecd5e8bc2f255bdbee2f43a72262c991d0e0942ae8ebdf",
-      "baseline.model": "85fc121876904fa7c2d1afd352e3146aafb11b5fd4a1a084181bb4eadcf7626d",
+      "baseline.model": "721e4097611f8e1f77f2aa75c64690d3df82c053ac03c0d00841213c5928d42c",
       "baseline.recheck": "75f7532d3f71f17c42ff5785ee29929883d2f063817dc2aeb7b71c2c8ce6993c",
       "baseline.recheck.collect": "ae69aac7690f5347e82c0487a84c8a0e0959abf692e9a4b25e72c4f5dda8c27d",
       "baseline.recheck.live": "aea22a38e934820bcb4b0872c520926e126716a74b7ac68adacbb604b44373f7",
@@ -432,6 +432,7 @@
       "firemon.snapshot.show": "b5bc091bad4010a6d441d9a427e7237da85b1759e28f58f65eee4cbeb0a8f7dd",
       "firemon.usage": "4582243bafe9ccefc400835ff4b46e1a4217cf15d5fc8e3dc2ea8349adef28c0",
       "firemon.zones.suggest": "a2f77e69955e2bfcc61c1d4659fd46cd4817dd14649d2b02e0f843168f79a63f",
+      "netops.access.check": "cfd28484c1e4dc401e0ed160bf725ad00a6aa2491e9cf9f3ecae763b898e2a78",
       "netops.backup.diff": "deed2ccb5d9bf6848d93828f65796f77e6b1cc5639086657a30d70ebf089413b",
       "netops.backup.export": "0686a8a8bccc731de6cf20e9831d800216d07bbcc9aafe3baebd2182c5bfd57d",
       "netops.backup.plan": "b6fcf485dda64ba172cd60b373f1b1c516f99b3e2a0780ce570c97d9d3dea571",
@@ -448,6 +449,7 @@
       "netops.change.show": "27155373590d216d2a3106803b85c631fb3f5bd301c3282da19a5d8ba3bcd4c2",
       "netops.change.verify": "a5a470134371b684f3b99fce440180c2db6d4326616516af6d1c38358be0f992",
       "netops.check": "360bff93a50d021070a2065158bea5c47b0594aa490236eff4f3c571b2c41540",
+      "netops.clock.check": "0fdd4f481eedb90fafb8c6228477825c17b418ff5d19e46dfede2279784809cd",
       "netops.collect": "79d34d7f2abe94740a9ac449cb268a6804c5a11b5b8f3d4a1aaf8c53897cb331",
       "netops.collect.commands": "2f5df1ecf16a03af9029bcc32feb5bb67b65dcda9fdc37b076f6834a461257f6",
       "netops.compare": "bdcca1d02122af911bebf0c73b13dc5682c16387b2d03f115b59c3464b1633a6",
@@ -460,6 +462,7 @@
       "netops.inventory.list.live": "ddc1baa824365effc04a80a6d1105493aa502076000ca7c215db2c91edf4bbf7",
       "netops.locate": "fc34b3c46f4733d940e7aa584f7d2c3a6fb1913930b1ea89e75236658e427816",
       "netops.path": "e7eea0921bfc40eaaa6b9a5eee63b18e774eee3fc6600d188a5781235ff0eeaf",
+      "netops.port.check": "aa4acf8883f2f1a558ea84e6869dbec88492a2de161b488348dae7f54191c9cb",
       "netops.settings.defaults": "382c70320128b4f38ee840aece2482ddd03a5927674197f38cf443e2c033bcd5",
       "netops.settings.import": "f39eceb78f5ed1d73dea6b062e9387e6ab13db28a02dc21875c6401a4fc182df",
       "netops.settings.init": "c1f13e0830823de88f55e24076669fcb95afa72ff31ff39c13a94f9aaf0ec61f",
@@ -471,6 +474,7 @@
       "netops.topology.discover": "bd7f2855b9115d9fd013d20800d1b6e8b04d417d54767a9ccebd27a801658193",
       "netops.topology.discover.collect": "33988f36029ef3a95edace4cbb0c8f34a6fd67f36e52eacdbef7ce2fd186f282",
       "netops.topology.discover.live": "4abcef1e0331402611fb792385171965b1176bf524309276862cd73a97754f51",
+      "netops.uplink.check": "751cdc15ef79d9c5b4feda6a594fde82c96d43ae45c59a1dcd3d8cb1366937a1",
       "swtele.assets.hardware": "a2c5478728e5c015f4e2db2b5810a023ee96eb18a2d80ff3f1800e0664b2e530",
       "swtele.assets.hardware.collect": "2c1bae8a7d6af90d10c1d81b0f84a867b142f0840e1e5fbed60a1a86f6274bd0",
       "swtele.assets.hardware.live": "a8eb8e3d3d5ef4a16ea553cb7ad67342a0257c6429dfb36a390b04593e0bd1f0",
@@ -727,8 +731,8 @@
       "bam.ipam.network.get": "74db9be36451ecabe746d8e55d15f3eb39c07aba59a501fecb5621f3968b2e94",
       "bam.ipam.network.list": "c269f23cbdb0f8cfe9d904f5dc38f80b3ac9e3684b7ad1f180f2ee1fbcd37612",
       "bam.ipam.network.update": "bd413a6dcfa115d2b3041ec436323efc108fe6fa9a4783e5ad7e0628100622d5",
-      "baseline.capabilities": "57d425bd94f103ad658d35ef1feffd229f2048204927e4c98312b880b19b95d4",
-      "baseline.change.apply": "ae61acc6d975d5e7b1a89676ae9853cff2bf6788886d37ee67eaa294efaa9c40",
+      "baseline.capabilities": "1f848be9acc927d4e84e1208c8ce81ead82ae5878d387cad85118df0c602131c",
+      "baseline.change.apply": "1c4d096d502da3952346e6914f0bb0617dabfbada86ef277fc9afa592fab0085",
       "baseline.collections": "d29b8b3b7a74da3c7957974c5f167e785c81bbbac0a23ec2dc5b5a56316520c3",
       "baseline.current": "503bc06dbf8a208f2fdaf1987057c7883c63b6dd8eef0a97e90a8bfd4ed6f2de",
       "baseline.members": "48aa353ab6567cbcd3ecd5e8bc2f255bdbee2f43a72262c991d0e0942ae8ebdf",
@@ -978,17 +982,17 @@
       "bam.ipam.network.get": "74db9be36451ecabe746d8e55d15f3eb39c07aba59a501fecb5621f3968b2e94",
       "bam.ipam.network.list": "c269f23cbdb0f8cfe9d904f5dc38f80b3ac9e3684b7ad1f180f2ee1fbcd37612",
       "bam.ipam.network.update": "bd413a6dcfa115d2b3041ec436323efc108fe6fa9a4783e5ad7e0628100622d5",
-      "baseline.cache.status": "dac0b918f3619ac0fbef6ab5138f567e098b127848b5fd96c912d3a9121d4434",
-      "baseline.capabilities": "57d425bd94f103ad658d35ef1feffd229f2048204927e4c98312b880b19b95d4",
-      "baseline.change.apply": "ae61acc6d975d5e7b1a89676ae9853cff2bf6788886d37ee67eaa294efaa9c40",
-      "baseline.checks": "e3b7194d3230675902b97f94d1c219309bc38c7c0d624f9d8d530178624ea771",
-      "baseline.collect.preview": "63a8c7e6aaf3d65437151af89ef9435be5fe02f680eccce976f5188f72c7242e",
-      "baseline.collections": "944024a2d6cff5d2222de8ea930bcbc03a1bae6c4b581fa740eaff27a7ed7992",
-      "baseline.coverage": "ea7226f6f126439572139850d3d710867d11f27eda5ee0e6b00ba86cb82fb4c0",
-      "baseline.current": "878341dff0effb5193f83fc3e5b7d646912892bb466718dba9c8fa0fcb92898a",
-      "baseline.members": "4f1bc08f84ffcc9f5cd6ee47368fd1d1de3f473cc20a1ddc123beb120f0c39f5",
-      "baseline.settings.import": "0771924e03f805f5d0ea3007a73dcca902dacfd588cb829699aa92b7000c4377",
-      "baseline.snapshot.list": "e5dad523cba393fa26865beca212c0b630682f58c341b64ad46afc11ba50353e",
+      "baseline.cache.status": "1e8ffc21d1a48db55dd4a15c1941625a82b27c313cfa7634eafe24c05db50c07",
+      "baseline.capabilities": "1f848be9acc927d4e84e1208c8ce81ead82ae5878d387cad85118df0c602131c",
+      "baseline.change.apply": "1c4d096d502da3952346e6914f0bb0617dabfbada86ef277fc9afa592fab0085",
+      "baseline.checks": "be6bc07a2b3a49e34e0f15c19ec258355d53339e78683961c921e43099a2f25c",
+      "baseline.collect.preview": "366f6727963f319b20008fdcaa2db0712d23bfb516dc8d46f05110eba4f70c88",
+      "baseline.collections": "ba6bb63b68338acc5c4dfaffce1a50732528eb7d79b8e68d1a07f311845ce0c0",
+      "baseline.coverage": "c55f4e7267a99a59016360f44c06b24730ae55ebd3bd2c271bb26209ec45da02",
+      "baseline.current": "cd5395600ee731fe2723486932f0076ddb7aefc5d16536372ebc25a0b94be087",
+      "baseline.members": "8ceaacdff12e09a69a8c6e25ad09896337fbd422df1c2e5e9db1a463581fd1ed",
+      "baseline.settings.import": "d1506ce9dea6fb08b82bdc627fa4837b985a7692632046a4f1c94f331a46ed28",
+      "baseline.snapshot.list": "38ea76e3b5c763bb624b49a11dca218af8ea9980b71acee1ac081ee981220c40",
       "fabric.change.apply": "fc71d1907fdded6e550e921303b402e90cbb387b642d407dfe2a88994bb7704f",
       "fabric.collect.preview": "31ad0c404932c6124f6330efe339b45495b9444d75cd1ef0eea4255ef81ab8a5",
       "fabric.collections": "61437978eb222ca5894ff43516c4a94ae1a00ecb598b32846cf135964fa507ad",
@@ -1182,7 +1186,7 @@
     }
   },
   "go": "1.27.0",
-  "managed_sha256": "65fb00cbd9a78994185258048b0939af0d26027627a2eac4aaa668bc5c8c255d",
+  "managed_sha256": "e708573992efd1e9049c65dbe537241b86ab43eaf2ea446ea23edd33782d720c",
   "operation": "gatework.operation.v2",
   "platforms": [
     "darwin/arm64",

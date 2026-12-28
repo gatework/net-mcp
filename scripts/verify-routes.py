@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-DOMAINS = ("netops", "fabric", "wireless", "swtele", "baseline", "firemon", "bam")
+DOMAINS = ("netops", "fabric", "wireless", "swtele", "baseline", "baseline-ai", "firemon", "bam")
 # These provider fixtures validate representative end-to-end workflows; their
 # uncovered routes are enumerated in the report. Other domains cover every tool.
 SCENARIOS = {
@@ -27,13 +27,37 @@ def go(*args):
     return subprocess.check_output(["go", *args], cwd=ROOT, text=True).strip()
 
 
+def fixture_env(binary):
+    env = {**os.environ, "EXPECT_RECORD": "off", "PYTHONDONTWRITEBYTECODE": "1",
+           "GATEWORK_VERIFY_FIXTURE": str(binary / "routefixture")}
+    env.pop("EXPECT_RECORD_DIR", None)
+    return env
+
+
+def verify_baseline_ai(binary, source, load):
+    # The atomic suite compares both transports in one isolated lab. Reuse
+    # the pinned CLI, gateway and exporter from the compatibility checks.
+    cmd = [sys.executable, "scripts/verify-baseline-ai.py", "--baseline", binary / "baseline",
+           "--net-mcp", binary / "net-mcp", "--baseline-source", source]
+    if load:
+        cmd.append("--load")
+    result = subprocess.check_output(cmd, cwd=ROOT, env=fixture_env(binary), text=True)
+    report = json.loads(result)
+    if report["status"] != "ok" or not report["passed"] or (load and not report.get("http")):
+        raise RuntimeError("incomplete Baseline AI acceptance report")
+    (binary.parent / "baseline-ai.json").write_text(result)
+    print(result, end="", flush=True)
+
+
 def verify(args, work):
     work.mkdir(parents=True, exist_ok=True)
     binary = work / "bin"
     binary.mkdir(exist_ok=True)
-    packages = ["./cmd/net-mcp", "./testdata/routecheck", "./testdata/routefixture", "./testdata/stoneos"]
+    packages = ["./cmd/net-mcp", "./testdata/routefixture"]
+    if any(name != "baseline-ai" for name in args.domains):
+        packages += ["./testdata/routecheck", "./testdata/stoneos"]
     modules = {}
-    for name in args.domains:
+    for name in dict.fromkeys("baseline" if d == "baseline-ai" else d for d in args.domains):
         module = "github.com/gatework/" + ({"netops": "netops-cli", "bam": "bam-cli"}.get(name, name))
         packages.append(module + "/cmd/" + name)
         modules[name] = module
@@ -42,6 +66,9 @@ def verify(args, work):
     go("build", "-trimpath", "-o", str(binary) + os.sep, *packages)
     sources = {name: go("list", "-m", "-f", "{{.Dir}}", module) for name, module in modules.items()}
     for name in args.domains:
+        if name == "baseline-ai":
+            verify_baseline_ai(binary, sources["baseline"], args.load)
+            continue
         if name == "netops":
             command = ["scripts/verify-netops-routes.py", "--cli", binary / name, "--fixture",
                        binary / "routefixture", "--ssh", binary / "stoneos"]
@@ -60,12 +87,13 @@ def verify(args, work):
             trace = work / f"{name}.{transport}.jsonl"
             trace.write_text("")  # A previous invocation cannot satisfy this run.
             trace.chmod(0o600)
-            env = {**os.environ, "GATEWORK_VERIFY_TRACE": str(trace), "GATEWORK_VERIFY_TRANSPORT": transport,
-                   "EXPECT_RECORD": "off", "PYTHONDONTWRITEBYTECODE": "1",
-                   "GATEWORK_VERIFY_FIXTURE": str(binary / "routefixture")}
-            env.pop("EXPECT_RECORD_DIR", None)
+            env = fixture_env(binary)
+            env.update(GATEWORK_VERIFY_TRACE=str(trace), GATEWORK_VERIFY_TRANSPORT=transport)
             print(f"Verifying {name} over {transport}", flush=True)
-            subprocess.run([sys.executable, *command, "--net-mcp", binary / "net-mcp"], check=True, cwd=ROOT, env=env)
+            argv = [sys.executable, *command, "--net-mcp", binary / "net-mcp"]
+            if name == "netops" and transport == "http" and args.load:
+                argv += ["--load", work / "port-load.json"]
+            subprocess.run(argv, check=True, cwd=ROOT, env=env)
             required = [name + "_" + suffix for suffix in SCENARIOS.get(name, [])]
             checked = subprocess.check_output([binary / "routecheck", name, trace, *required], text=True)
             print(f"{transport} {checked.strip()}", flush=True)
@@ -130,9 +158,12 @@ def compare(name, catalogs, by_transport):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--domains", nargs="+", choices=DOMAINS, default=DOMAINS)
+    parser.add_argument("--load", action="store_true", help="measure concurrent baseline-ai or netops port queries")
     parser.add_argument("--parallel-transports", action="store_true", help="run isolated stdio and HTTP fixtures concurrently")
     parser.add_argument("--output", type=Path, help="retain the per-domain JSONL fixture evidence and binaries")
     args = parser.parse_args()
+    if args.load and not {"baseline-ai", "netops"}.intersection(args.domains):
+        parser.error("--load requires the baseline-ai or netops suite")
     if args.output:
         verify(args, args.output.resolve())
     else:

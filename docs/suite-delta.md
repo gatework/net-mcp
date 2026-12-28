@@ -1,5 +1,22 @@
 # 托管访问契约逐项审查
 
+## 从 v0.20.0 升级到 v0.21.0
+
+常规目录的托管访问声明从 461 项增至 465 项，保留全部已有操作的权限和作用域。四项新检查只读取本地证据，均需 NetOps 完整范围的 `sensitive_read` 和 SWTele 完整范围的 `read`。除上联检查外，另需 Baseline 完整范围的 `sensitive_read`。Baseline 原子目录仍有 12 项操作。两种目录的 `baseline.model` 指纹分别更新，切换后请重新获取工具声明。
+
+| 目录 | 操作 | 权限 / 作用域 | v0.20.0 指纹前 12 位 | v0.21.0 指纹前 12 位 |
+|---|---|---|---|---|
+| 常规 | `netops.access.check` | sensitive_read / port_sources | 新增 | `21957e4a9e78` |
+| 常规 | `netops.clock.check` | sensitive_read / port_sources | 新增 | `9b1e237b9642` |
+| 常规 | `netops.port.check` | sensitive_read / port_sources | 新增 | `604a07741577` |
+| 常规 | `netops.uplink.check` | sensitive_read / uplink_sources | 新增 | `b8f282b06ebb` |
+| 常规 | `baseline.model` | sensitive_read / environment | `6f94c3f9acd8` | `c81c4feed53f` |
+| Baseline 原子 | `baseline.model` | sensitive_read / environment | `34f45ad7bedb` | `bae7f5cca7dc` |
+
+CLI 目录从 469 项增至 473 项。个人 stdio 需显式授权 `sensitive_read` 才能发现四项新检查。无附加授权时，默认与 compact 仍通过 19 个工具访问 249 个操作，full 仍提供 254 个操作，baseline-ai 仍提供 4 个操作。
+
+旧版 Baseline 操作现显式标注权限和范围。默认与 compact 的 `baseline.capabilities` 和 `baseline.change.apply` 指纹同步更新。full 的 11 个可见 Baseline 操作也更新了指纹。
+
 ## 从 v0.19.0 升级到 v0.20.0
 
 托管访问声明由 456 项增至 461 项。新增 5 项固定批次读取，原有 10 项更新了契约指纹。既有操作的权限和作用域保持不变，没有撤销操作。工具在实际会话中是否可见仍由当前授权决定。

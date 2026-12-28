@@ -93,3 +93,41 @@ actors:
 		}
 	}
 }
+
+func TestPortSourcePermissions(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "policy.yml")
+	const data = `environment: lab
+actors:
+  allowed: [{role: admin, modules: [netops, baseline]}, {role: viewer, modules: [swtele]}]
+  no_runtime: [{role: admin, modules: [netops, baseline]}]
+  no_config: [{role: admin, modules: [netops, swtele]}, {role: viewer, modules: [baseline]}]
+  no_suite: [{role: admin, modules: [baseline, swtele]}]
+  scoped: [{role: admin, modules: [netops, baseline]}, {role: viewer, modules: [swtele], scope: [site=hq]}]
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := security.LoadPolicy(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"port", "access", "clock", "uplink"} {
+		scope := "port_sources"
+		if name == "uplink" {
+			scope = "uplink_sources"
+		}
+		op := operator.Operation{ID: "netops." + name + ".check", Effect: "read"}
+		m := Managed{module: "netops", access: map[string]access{op.ID: {Permission: "sensitive_read", Scope: scope}}, ceiling: map[string]bool{"read": true, "sensitive_read": true}}
+		for _, actor := range []string{"allowed", "no_runtime", "no_config", "no_suite", "scoped"} {
+			who := Identity{Policy: p, Token: security.Token{Actor: actor, Environment: "lab", ExpiresAt: time.Now().Add(time.Hour)}}
+			if m.visible(who, op) != (actor == "allowed" || name == "uplink" && actor == "no_config") {
+				t.Errorf("wrong port access for %s", actor)
+			}
+			who.Token.Limits.Scope = []string{"id=sw"}
+			if m.visible(who, op) {
+				t.Errorf("scoped token allowed for %s", actor)
+			}
+		}
+	}
+}

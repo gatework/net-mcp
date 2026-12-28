@@ -42,7 +42,7 @@ func New(version string, operations []operator.Operation, grants string) (*mcp.S
 	})
 	dir := directory{}
 	for _, op := range registry.Operations() {
-		dir.add(op, nativeName(op.ID), op.Effect)
+		dir.add(op, nativeName(op.ID), personalPermission(op))
 		register(server, registry, op, allowed)
 	}
 	dir.register(server, nil)
@@ -50,9 +50,23 @@ func New(version string, operations []operator.Operation, grants string) (*mcp.S
 	return server, nil
 }
 
+// Personal sessions use native grants, including collect for watches.
+// Catalog assembly also checks sensitive reads and Baseline permissions.
+func personalPermission(op operator.Operation) string {
+	permission, _ := op.ManagedAccess()
+	if permission == "sensitive_read" || permission != "" && strings.HasPrefix(op.ID, "baseline.") {
+		return permission
+	}
+	if op.Effect == "watch" {
+		return "collect"
+	}
+	return op.Effect
+}
+
 func register(server *mcp.Server, registry *catalogRegistry, op operator.Operation, grants operator.Grants) {
 	allowed, _ := grants.Permits(op.Effect)
 	tool := toolDefinition(op, allowed)
+	tool.Meta["gatework.dev/permission"] = personalPermission(op)
 	server.AddTool(tool, stdioHandler(registry, op, grants))
 }
 
