@@ -33,6 +33,9 @@ type workProgress struct {
 
 // Keep observers local to a foreground call. A personal watch ticket belongs to its session.
 func observeWork(ctx context.Context, req *mcp.CallToolRequest, op operator.Operation, foregroundWatch bool) (context.Context, *workProgress) {
+	// Limit configured defaults as well as explicit flags, including nested
+	// provider calls and long-lived watches without progress observers.
+	ctx = operator.WithParallelLimit(ctx, maxParallel)
 	if op.Effect == "watch" && !foregroundWatch {
 		return ctx, nil
 	}

@@ -39,3 +39,7 @@ rules:
     packages: [./internal/netdiscochange]
     only_local: []
     deny: [./cmd/net-mcp, ./internal/server, ./internal/security, ./internal/netdisco]
+
+  - name: query clients stay outside server and credential storage
+    packages: [./internal/querycli]
+    deny: [./internal/server, ./internal/security, ./cmd/..., github.com/gatework/net-connector/...]

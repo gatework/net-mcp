@@ -215,9 +215,9 @@ func TestManagedInputSchemaKeepsStricterConstraints(t *testing.T) {
 }
 
 func TestUnobservedStatus(t *testing.T) {
-	// Wireless health reports an explicit unknown when no evidence is available.
-	reply := &mcp.CallToolResult{StructuredContent: json.RawMessage("{\"status\":\"unknown\"}")}
-	if status, level := stdioOutcome(reply, nil); status != "unknown" || level != slog.LevelWarn {
+	// Wireless health normalizes missing evidence to partial at the registry.
+	reply := &mcp.CallToolResult{StructuredContent: json.RawMessage("{\"status\":\"partial\"}")}
+	if status, level := stdioOutcome(reply, nil); status != "partial" || level != slog.LevelWarn {
 		t.Fatal(status, level)
 	}
 }

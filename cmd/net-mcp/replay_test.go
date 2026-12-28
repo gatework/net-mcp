@@ -153,6 +153,8 @@ func TestReviewedReplayAccess(t *testing.T) {
 			}
 			if want == "collect" {
 				resource = "observation"
+			} else if op.ID == "fabric.collections" {
+				resource = "device_filter"
 			}
 			if permission != want || scope != resource || !slices.Equal(rules[op.ID], []string{server.AccessFingerprint(op), permission, scope}) {
 				t.Errorf("%s differs from its reviewed contract", op.ID)

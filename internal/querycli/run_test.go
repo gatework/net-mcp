@@ -36,13 +36,36 @@ func runJSON(t *testing.T, name string, want int, argv ...string) object {
 	var out, diag bytes.Buffer
 	got := Run(t.Context(), name, argv, &out, &diag)
 	var doc object
-	if got != want || json.Unmarshal(out.Bytes(), &doc) != nil || len(doc) != 6 || doc["schema"] == nil {
+	if got != want || json.Unmarshal(out.Bytes(), &doc) != nil || doc["schema"] != term.OperationSchema || doc["result_version"] != float64(1) || doc["request_id"] == nil || doc["request_id"] == "" || doc["operation"] == nil {
 		t.Fatalf("%s %v: exit %d, stdout %s, stderr %s", name, argv, got, out.String(), diag.String())
 	}
 	if strings.Contains(diag.String()+out.String(), "fixture-secret") {
 		t.Fatal("sensitive value in CLI output")
 	}
 	return doc
+}
+
+func TestQueryJSONContract(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"netdisco", "zabbix", "net-mcp"} {
+		for _, tc := range []struct {
+			args           string
+			code           int
+			status, schema string
+		}{
+			{"--version --json-contract=v1 --json", term.ExitOK, "ok", "cli.version.v1"},
+			{"--json-contract v1 --format=json --help", term.ExitOK, "ok", "cli.help.v1"},
+			{"--json-contract=v1 bad-command --json", term.ExitUsage, "error", "cli.query.error.v1"},
+		} {
+			var out bytes.Buffer
+			code := Run(t.Context(), name, strings.Fields(tc.args), &out, io.Discard)
+			var doc object
+			if code != tc.code || json.Unmarshal(out.Bytes(), &doc) != nil || len(doc) != 6 || doc["status"] != tc.status || doc["schema"] != tc.schema {
+				t.Errorf("%s %s: code %d, output %s", name, tc.args, code, &out)
+			}
+		}
+		runJSON(t, name, term.ExitUsage, "--json-contract=v3", "--json", "--help")
+	}
 }
 
 func TestJSONUsage(t *testing.T) {
@@ -53,16 +76,16 @@ func TestJSONUsage(t *testing.T) {
 		"host bad-command --format json", "host get --profile= --host-id 9 --json", "host get --host-id 9 --json --format=text",
 	} {
 		doc := runJSON(t, "zabbix", term.ExitUsage, strings.Fields(argv)...)
-		if issueCode(doc) != "invalid_arguments" {
+		if doc["status"] != "invalid" || issueCode(doc) != "invalid_arguments" {
 			t.Error(argv, doc)
 		}
 	}
 	doc := runJSON(t, "zabbix", term.ExitOK, "host", "get", "--help", "--json")
-	if doc["schema"] != "cli.help.v1" {
+	if doc["operation"] != "cli.help" {
 		t.Error(doc)
 	}
 	version := runJSON(t, "zabbix", term.ExitOK, "--version", "--json")
-	if version["schema"] != "cli.version.v1" {
+	if version["operation"] != "cli.version" {
 		t.Error(version)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -146,7 +169,7 @@ func TestDirectAndConfig(t *testing.T) {
 		}
 	}
 	doc := runJSON(t, "netdisco", term.ExitOK, "device", "get", "--device", "192.0.2.10", "--json")
-	if doc["schema"] != "netdisco.device.get.v1" || !strings.Contains(fmt.Sprint(doc), "leaf") {
+	if doc["operation"] != "netdisco.device.get" || !strings.Contains(fmt.Sprint(doc), "leaf") {
 		t.Fatal(doc)
 	}
 	var out, diag bytes.Buffer
@@ -171,6 +194,9 @@ func TestProfileStreamableHTTP(t *testing.T) {
 			t.Error("wrong arguments", args)
 		}
 		doc := success("zabbix.host.get", object{"host_id": "101", "host": "leaf", "name": "leaf", "collecting": true, "maintenance": "0"})
+		if called.Load() > 1 {
+			doc = term.OperationDocument("zabbix.host.get", "service-request", doc)
+		}
 		return &mcp.CallToolResult{StructuredContent: doc, Content: []mcp.Content{&mcp.TextContent{Text: "fixture-secret"}}}, nil
 	})
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
@@ -186,12 +212,24 @@ func TestProfileStreamableHTTP(t *testing.T) {
 	t.Setenv("GATEWORK_LOG_LEVEL", "debug")
 	argv := []string{"host", "get", "--host-id", "101", "--format", "json", "--profile", "lab"}
 	doc := runJSON(t, "zabbix", term.ExitOK, argv...)
-	if doc["schema"] != "zabbix.host.get.v1" || !strings.Contains(fmt.Sprint(doc), "leaf") {
+	if doc["operation"] != "zabbix.host.get" || !strings.Contains(fmt.Sprint(doc), "leaf") {
 		t.Fatal(doc)
+	}
+	doc = runJSON(t, "zabbix", term.ExitOK, append(argv, "--json-contract=v2")...)
+	if doc["request_id"] != "service-request" {
+		t.Fatal("lost server request identity", doc)
+	}
+	var out bytes.Buffer
+	if Run(t.Context(), "zabbix", append(argv, "--json-contract=v1"), &out, io.Discard) != term.ExitOK {
+		t.Fatal(&out)
+	}
+	var legacy object
+	if json.Unmarshal(out.Bytes(), &legacy) != nil || len(legacy) != 6 || legacy["schema"] != "zabbix.host.get.v1" || legacy["status"] != "ok" {
+		t.Fatal(&out)
 	}
 	t.Setenv("NET_MCP_BEARER_TOKEN", "")
 	runJSON(t, "zabbix", term.ExitUsage, argv...)
-	if called.Load() != 1 {
+	if called.Load() != 3 {
 		t.Error(called.Load())
 	}
 }
@@ -293,5 +331,29 @@ func TestManagedDiagnosticMetadata(t *testing.T) {
 		if err != nil || !bytes.Equal(body, diag.Bytes()) {
 			t.Fatal("stderr and file disagree", err)
 		}
+	}
+}
+
+func TestQueryOutcomeCompatibility(t *testing.T) {
+	t.Parallel()
+	for _, status := range term.Statuses() {
+		doc := term.OperationDocument("fixture.query", "request", success("fixture.query", nil))
+		doc["status"] = status
+		var out bytes.Buffer
+		if code := emit(&out, io.Discard, true, false, doc); code != term.ExitStatus(status) {
+			t.Fatal(status, code)
+		}
+		var got object
+		if json.Unmarshal(out.Bytes(), &got) != nil || got["status"] != status || got["request_id"] != "request" {
+			t.Fatal(&out)
+		}
+		if status == "partial" && emit(io.Discard, io.Discard, true, true, doc) != term.ExitUndecided {
+			t.Fatal("legacy partial exit changed")
+		}
+	}
+	bad := term.OperationDocument("fixture.query", "request", success("fixture.query", make(chan int)))
+	var out bytes.Buffer
+	if emit(&out, io.Discard, true, false, bad) != term.ExitError || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "invalid_result") {
+		t.Fatal(&out)
 	}
 }

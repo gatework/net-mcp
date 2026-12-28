@@ -13,6 +13,7 @@ import (
 // A resource is a directory, never a second execution path. Only use the
 // operations and argument names already projected for this particular view.
 type capability struct {
+	Fingerprint string   `json:"sha256"`
 	Operation   string   `json:"operation"`
 	Tool        string   `json:"tool"`
 	Description string   `json:"description"`
@@ -28,7 +29,11 @@ type directory map[string][]capability
 func (d directory) add(op operator.Operation, tool, permission string) {
 	module, action, _ := strings.Cut(op.ID, ".")
 	props, _ := op.InputSchema["properties"].(map[string]any)
-	item := capability{Operation: op.ID, Tool: tool, Description: op.Description, Effect: op.Effect, Permission: permission,
+	contract, err := operator.DescribeContract(op)
+	if err != nil {
+		panic("invalid projected operation")
+	}
+	item := capability{Fingerprint: contract.Fingerprint, Operation: op.ID, Tool: tool, Description: op.Description, Effect: op.Effect, Permission: permission,
 		Inputs: append([]string{}, slices.Sorted(maps.Keys(props))...), Required: op.InputSchema["required"]}
 	if action == "model" || action == "reproject" {
 		table, _ := props["table"].(map[string]any)
@@ -38,7 +43,18 @@ func (d directory) add(op operator.Operation, tool, permission string) {
 }
 
 func (d directory) register(server *mcp.Server, audit catalogAudit) {
-	for module, items := range d {
+	// Build the suite strictly from this already authorized view, including
+	// compact dispatch entry points. Do not consult the global registry.
+	if len(d) == 0 {
+		return
+	}
+	views := maps.Clone(d)
+	var suite []capability
+	for _, items := range d {
+		suite = append(suite, items...)
+	}
+	views["suite"] = suite
+	for module, items := range views {
 		slices.SortFunc(items, func(a, b capability) int { return strings.Compare(a.Operation, b.Operation) })
 		registerJSON(server, "gatework://capabilities/"+module, module+" capabilities", "当前授权范围内的操作、调用入口、参数与模型表。", struct {
 			Schema     string       `json:"schema"`

@@ -38,6 +38,10 @@ type collectionTicket struct {
 	Targets     int             `json:"targets"`
 	GroupSize   int             `json:"group_size"`
 	Completed   int             `json:"completed_targets"`
+	Committed   int             `json:"committed_targets"`
+	Failed      int             `json:"failed_targets"`
+	Unconfirmed int             `json:"unconfirmed_targets"`
+	Unstarted   int             `json:"unstarted_targets"`
 	Collections []string        `json:"collection_ids"`
 }
 
@@ -47,6 +51,9 @@ type collectionRecord struct {
 	Token       string           `json:"token_id"`
 	Environment string           `json:"environment"`
 	Module      string           `json:"module"`
+	Groups      [][]string       `json:"groups,omitempty"`
+	Snapshot    evidence.Digest  `json:"snapshot,omitempty"`
+	Dispatched  int              `json:"dispatched,omitempty"`
 }
 
 type pendingCollection struct {
@@ -61,6 +68,7 @@ type collectionQueue struct {
 	m          *Managed
 	native     *operator.Registry
 	dir        string
+	database   string
 	mu         sync.Mutex
 	wg         sync.WaitGroup
 	pending    map[string]pendingCollection
@@ -121,7 +129,7 @@ func (q *collectionQueue) operations() []operator.Operation {
 			schema["required"] = []string{"job_id", "digest"}
 		}
 		id := m.module + ".collection." + a.action
-		op := operator.Operation{ID: id, Effect: a.effect, Description: a.desc, InputSchema: schema, OutputSchema: operator.ResultSchemaFor[collectionTicket]()}
+		op := operator.Operation{ID: id, Effect: a.effect, Description: a.desc, InputSchema: schema, OutputSchema: operator.ResultSchemaFor[collectionTicket]()}.WithResultVersions(2)
 		op.Invoke = func(ctx context.Context, args obj) (obj, error) {
 			who, ok := caller(ctx)
 			if !ok || !q.allowed(ctx, who) {
@@ -144,7 +152,11 @@ func (q *collectionQueue) operations() []operator.Operation {
 				status = "partial"
 				issues = append(issues, obj{"code": "collection_" + t.State})
 			}
-			return obj{"schema": id + ".v1", "status": status, "result": t, "evidence": t.Collections, "issues": issues, "next_actions": []obj{}}, nil
+			if t.Unconfirmed > 0 && t.State != "running" && t.State != "cancelling" {
+				status = "partial"
+				issues = append(issues, obj{"code": "collection_unconfirmed"})
+			}
+			return obj{"schema": id + ".v2", "status": status, "result": t, "evidence": t.Collections, "issues": issues, "next_actions": []obj{}}, nil
 		}
 		result = append(result, operator.DeclareAccess([]operator.Operation{op}, []operator.AccessGroup{{Effect: a.effect, Scope: "environment", Permission: "collect+collect_bulk", Names: "collection." + a.action}})[0])
 	}
@@ -170,51 +182,17 @@ func (q *collectionQueue) arguments(action string, in map[string]any) map[string
 }
 
 func (q *collectionQueue) preview(ctx context.Context, in map[string]any) ([]device.Device, []string, error) {
-	doc, err := q.native.Call(ctx, q.m.module+".collect.preview", q.arguments("collect.preview", in), nil)
+	doc, err := q.native.Call(operator.WithParallelLimit(ctx, maxParallel), q.m.module+".collect.preview", q.arguments("collect.preview", in), nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	if doc["status"] != "ok" {
-		return nil, nil, operator.ErrArguments
-	}
-	raw, err := json.Marshal(doc["result"])
-	if err != nil {
-		return nil, nil, err
-	}
-	var result struct {
-		Targets []device.Device `json:"targets"`
-		Devices []struct {
-			Device device.Device `json:"device"`
-		} `json:"devices"`
-		Dimensions []string `json:"dimensions"`
-		Pending    bool     `json:"dynamic_pending"`
-		Plan       struct {
-			Dimensions []string `json:"dimensions"`
-			Requested  []string `json:"requested_dimensions"`
-		} `json:"plan"`
-	}
-	if err = json.Unmarshal(raw, &result); err != nil || result.Pending {
-		return nil, nil, operator.ErrArguments
-	}
-	targets := result.Targets
-	for _, row := range result.Devices {
-		targets = append(targets, row.Device)
-	}
-	if len(targets) == 0 || len(targets) > maxBulkTargets {
+	preview, err := collection.DecodePreview(doc)
+	targets, dims := preview.Targets, preview.Dimensions
+	if err != nil || len(targets) > maxBulkTargets {
 		return nil, nil, operator.ErrArguments
 	}
 	if err := q.bindPreview(ctx, targets); err != nil {
 		return nil, nil, err
-	}
-	dims := result.Dimensions
-	if len(dims) == 0 {
-		dims = result.Plan.Dimensions
-	}
-	if len(dims) == 0 {
-		dims = result.Plan.Requested
-	}
-	if len(dims) == 0 {
-		dims = []string{"all"}
 	}
 	return targets, dims, nil
 }
@@ -258,13 +236,21 @@ func (q *collectionQueue) plan(ctx context.Context, who Identity, in map[string]
 	}
 	var nonce [16]byte
 	rand.Read(nonce[:])
-	t := collectionTicket{ID: hex.EncodeToString(nonce[:]), State: "preview", Targets: len(targets), GroupSize: groupSize, Dimensions: dims, Expires: time.Now().UTC().Add(previewLifetime), Collections: []string{}}
+	t := collectionTicket{ID: hex.EncodeToString(nonce[:]), State: "preview", Targets: len(targets), Unstarted: len(targets), GroupSize: groupSize, Dimensions: dims, Expires: time.Now().UTC().Add(previewLifetime), Collections: []string{}}
 	rec := collectionRecord{Ticket: t, Actor: who.Token.Actor, Token: who.Token.ID, Environment: who.Token.Environment, Module: q.m.module}
-	body, err := json.Marshal([]any{rec, in, targets})
+	for group := range slices.Chunk(targets, groupSize) {
+		keys := make([]string, len(group))
+		for i, d := range group {
+			keys[i] = targetKey(d)
+		}
+		rec.Groups = append(rec.Groups, keys)
+	}
+	body, err := json.Marshal([]any{in, targets})
 	if err != nil {
 		return collectionTicket{}, err
 	}
-	t.Digest = evidence.DigestString(string(body))
+	rec.Snapshot = evidence.DigestString(string(body))
+	t.Digest = rec.planDigest()
 	rec.Ticket = t
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -303,14 +289,15 @@ func (q *collectionQueue) control(ctx context.Context, who Identity, action stri
 		return zero, operator.ErrArguments
 	}
 	q.mu.Lock()
-	defer q.mu.Unlock()
 	if q.closed {
+		q.mu.Unlock()
 		return zero, operator.ErrDenied
 	}
 	raw, _, err := disk.ReadFile(ctx, filepath.Join(q.dir, id+".json"), 1<<20)
 	if err == nil {
 		var r collectionRecord
 		if json.Unmarshal(raw, &r) != nil || r.Ticket.ID != id || !q.owns(who, r) || action == "submit" && string(r.Ticket.Digest) != digest {
+			q.mu.Unlock()
 			return zero, operator.ErrDenied
 		}
 		if r.Ticket.State == "running" {
@@ -322,8 +309,10 @@ func (q *collectionQueue) control(ctx context.Context, who Identity, action stri
 				r.Ticket.State = "cancelling"
 			}
 		}
-		return r.Ticket, nil
+		q.mu.Unlock()
+		return q.recoverTicket(ctx, r)
 	}
+	defer q.mu.Unlock()
 	if !errors.Is(err, fs.ErrNotExist) {
 		return zero, err
 	}
@@ -390,7 +379,7 @@ func (q *collectionQueue) finish(ctx context.Context, rec *collectionRecord, rel
 		q.m.logger.ErrorContext(ctx, "persist collection receipt", "job_id", t.ID)
 		return
 	}
-	if t.State != "interrupted" {
+	if t.State != "interrupted" && t.Unconfirmed == 0 {
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer stop()
 		if err := release(cleanup); err != nil {
@@ -416,24 +405,19 @@ func (q *collectionQueue) run(ctx context.Context, who Identity, p pendingCollec
 	}
 	state := "completed"
 	for group := range slices.Chunk(p.devices, groupSize) {
-		if !q.allowed(ctx, who) {
+		batch, ok, collectErr := q.collect(ctx, who, p.input, group, &rec)
+		if t.Unconfirmed == 0 { // The provider was never invoked.
 			t.State = "interrupted"
 			return
 		}
-		batch, ok, auditErr := q.collect(ctx, who, p.input, group)
-		if batch != "" {
-			t.Collections = append(t.Collections, batch)
-			t.Completed += len(group)
-		}
-		if auditErr != nil {
+		verify, stop := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		verified := q.confirmGroup(verify, &rec, batch)
+		stop()
+		if !verified || collectErr != nil {
 			t.State = "interrupted"
 			return
 		}
-		if batch == "" {
-			t.State = "failed"
-			return
-		}
-		if !ok {
+		if !ok || t.Failed > 0 {
 			state = "partial"
 		}
 		if err = q.save(ctx, rec); err != nil {
@@ -444,12 +428,36 @@ func (q *collectionQueue) run(ctx context.Context, who Identity, p pendingCollec
 	t.State = state
 }
 
-func (q *collectionQueue) collect(ctx context.Context, who Identity, in map[string]any, group []device.Device) (string, bool, error) {
+// Publish the dispatch boundary after admission and start audit, before the
+// provider can dial. Only advance the worker's counters on a durable save:
+// finish may retry the receipt write after a local failure.
+func (q *collectionQueue) dispatch(ctx context.Context, rec *collectionRecord, n int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	next := *rec
+	next.Dispatched++
+	next.Ticket.Unstarted -= n
+	next.Ticket.Unconfirmed += n
+	if err := q.save(ctx, next); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	*rec = next
+	return nil
+}
+
+func (q *collectionQueue) collect(ctx context.Context, who Identity, in map[string]any, group []device.Device, rec *collectionRecord) (string, bool, error) {
 	release, err := q.m.limits.acquire(ctx, deviceKeys(group), true, 1)
 	if err != nil {
 		return "", false, err
 	}
 	defer release()
+	if !q.allowed(ctx, who) {
+		return "", false, operator.ErrDenied
+	}
 	args := q.arguments("collect", in)
 	delete(args, "exclude")
 	var selected []string
@@ -461,7 +469,7 @@ func (q *collectionQueue) collect(ctx context.Context, who Identity, in map[stri
 	if err != nil {
 		return "", false, err
 	}
-	ctx = budget.WithContext(ctx, b)
+	ctx = operator.WithParallelLimit(budget.WithContext(ctx, b), maxParallel)
 	ctx = q.guardBatch(ctx, who, group)
 	ctx, committed := evidence.TrackCollection(ctx, q.m.module)
 	name := q.m.module + ".collection.submit"
@@ -469,12 +477,16 @@ func (q *collectionQueue) collect(ctx context.Context, who Identity, in map[stri
 	if err = q.m.record(ctx, who, name, "started", "", 0); err != nil {
 		return "", false, err
 	}
-	doc, err, returned := isolated(func() (map[string]any, error) {
-		return q.native.Call(operator.WithParallelLimit(ctx, maxParallel), q.m.module+".collect", args, operator.Grants{"collect": true})
-	})
-	ok := err == nil && doc["status"] == "ok" && committed() != ""
+	ok, aborted := false, true
+	dispatchErr := q.dispatch(ctx, rec, len(group))
+	if dispatchErr == nil {
+		doc, callErr, returned := isolated(func() (map[string]any, error) {
+			return q.native.Call(ctx, q.m.module+".collect", args, operator.Grants{"collect": true})
+		})
+		ok = callErr == nil && doc["status"] == "ok" && committed() != ""
+		aborted = !returned || !ok && !q.allowed(ctx, who)
+	}
 	code := "partial"
-	aborted := !returned || !ok && !q.allowed(ctx, who)
 	if aborted {
 		code = "interrupted"
 	} else if ok {
@@ -482,8 +494,11 @@ func (q *collectionQueue) collect(ctx context.Context, who Identity, in map[stri
 	}
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err = q.m.record(logCtx, who, name, "finished", code, time.Since(start)); err != nil {
+	if err := q.m.record(logCtx, who, name, "finished", code, time.Since(start)); err != nil {
 		return committed(), false, err
+	}
+	if dispatchErr != nil {
+		return "", false, dispatchErr
 	}
 	if aborted {
 		return committed(), false, operator.ErrResult

@@ -139,7 +139,7 @@ func (r *Runtime) port(ctx context.Context, module, name string, t target, w win
 	if name == "port.traffic" || name == "refresh" && module != "netdisco" {
 		r.addTraffic(ctx, &s, t, w)
 	}
-	s.assess(module)
+	s.assess(module, r.maxJoinSkew)
 	if name == "refresh" {
 		if err := r.save(ctx, module, t, &s); err != nil {
 			return response{}, err
@@ -206,7 +206,7 @@ func (r *Runtime) addTraffic(ctx context.Context, s *Snapshot, t target, w windo
 	s.Issues = append(s.Issues, codes...)
 }
 
-func (s *Snapshot) assess(module string) {
+func (s *Snapshot) assess(module string, maxJoinSkew time.Duration) {
 	s.Assessment = "insufficient_evidence"
 	if module != "assurance" {
 		s.Assessment = "single_source"
@@ -226,6 +226,17 @@ func (s *Snapshot) assess(module string) {
 		if sample.Role != "oper_status" || sample.Value == nil || sample.Status != "current" {
 			continue
 		}
+		// Freshness at each source does not imply a comparable pair. Only
+		// oper_status participates in this judgment, never rates or alerts.
+		discovered := s.Netdisco.DiscoveredAt()
+		if discovered.IsZero() || sample.ObservedAt == nil || sample.ObservedAt.IsZero() {
+			s.Issues = append(s.Issues, "source_time_unknown")
+			return
+		}
+		if discovered.Sub(*sample.ObservedAt).Abs() > maxJoinSkew {
+			s.Issues = append(s.Issues, "source_time_skew")
+			return
+		}
 		reported := map[string]string{"1": "up", "2": "down"}[*sample.Value]
 		if reported == "" {
 			return
@@ -235,6 +246,7 @@ func (s *Snapshot) assess(module string) {
 			return
 		}
 		s.Assessment = "observed_" + observed
+		return
 	}
 }
 

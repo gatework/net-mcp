@@ -50,3 +50,10 @@ check-layout:
 		lib=$$($(GO) list -m -f '{{.Dir}}' github.com/gatework/netops/v2); \
 		$(GO) build -o "$$tmp/netops" github.com/gatework/netops-cli/cmd/netops; \
 		python3 -B "$$lib/scripts/check-layout.py" --resolved --netops "$$tmp/netops"
+
+# This offline check is independent of device configuration. To verify all
+# binaries, supply a native suite directory with SUITE_BIN.
+.PHONY: verify-suite
+verify-suite:
+	python3 -B scripts/test_suite.py
+	python3 -B scripts/verify_suite.py $(if $(SUITE_BIN),--bin-dir "$(SUITE_BIN)") $(if $(SUITE_PINS),--mode staged --pins "$(SUITE_PINS)")

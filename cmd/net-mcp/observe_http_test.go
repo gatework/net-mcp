@@ -272,7 +272,14 @@ func TestObserveHTTPEvidence(t *testing.T) {
 		t.Fatal("missing online evidence")
 	}
 	count := hits.Load()
-	ref := ndArgs{"collection_id": id}
+	links, _ := doc["next_actions"].([]any)
+	if len(links) != 1 || links[0].(ndArgs)["operation"] != "assurance.model" {
+		t.Fatalf("expected a single replay action, got %v", links)
+	}
+	ref := links[0].(ndArgs)["arguments"].(ndArgs)
+	if len(ref) != 1 || ref["collection_id"] != id {
+		t.Fatal("follow-up must pin the just saved evidence")
+	}
 	history := ndCall(t, viewer, "assurance_model", ref, "partial")
 	if history["evidence"].([]any)[0].(ndArgs)["mode"] != "historical" || history["result"].(ndArgs)["collection_id"] != id {
 		t.Fatal("wrong historical collection")

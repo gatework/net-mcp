@@ -11,6 +11,8 @@ import subprocess
 import tarfile
 import tempfile
 
+import verify_suite
+
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = (("darwin", "arm64"), ("linux", "amd64"))
 COMMANDS = ("net-mcp", "netdisco", "zabbix")
@@ -46,6 +48,12 @@ def build(version, work, go):
     source.mkdir()
     subprocess.run(["git", "archive", "--format=tar", "-o", work / "src.tar", commit], cwd=ROOT, check=True)
     subprocess.run(["tar", "-xf", work / "src.tar", "-C", source], check=True)
+    # Certify the lock in the tagged source, never the caller's working copy.
+    try:
+        lock = verify_suite.load((source / "suite.lock.json").read_text())
+        verify_suite.validate(lock, release=True)
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        raise SystemExit(f"cannot package {version}: {error}") from error
     env = dict(os.environ, GOWORK="off", CGO_ENABLED="0", GOFLAGS="")
     compiler = subprocess.check_output([go, "env", "GOVERSION"], cwd=source, env=env, text=True).strip()
     if not re.fullmatch(r"go1\.27\.\d+", compiler):
@@ -60,7 +68,7 @@ def build(version, work, go):
                         "-ldflags", f"-s -w -X github.com/gatework/netops/v2/cli.releaseVersion={version}",
                         "-o", str(folder) + os.sep, *("./cmd/" + name for name in COMMANDS)],
                        cwd=source, env=dict(env, GOOS=system, GOARCH=arch), check=True)
-        for name in ("README.md", "CHANGELOG.md"):
+        for name in ("README.md", "CHANGELOG.md", "suite.lock.json"):
             shutil.copyfile(source / name, folder / name)
         shutil.copytree(source / "docs", folder / "docs")
         (folder / "SOURCE_COMMIT").write_text(commit + "\n")

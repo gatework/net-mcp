@@ -210,7 +210,7 @@ func (r *Runtime) invoke(ctx context.Context, module, name string, args object) 
 	for _, code := range out.codes {
 		issues = append(issues, object{"code": code})
 	}
-	doc := object{"schema": module + "." + name + ".v1", "status": out.status, "result": out.value, "issues": issues, "next_actions": []object{},
+	doc := object{"schema": module + "." + name + ".v1", "status": out.status, "result": out.value, "issues": issues, "next_actions": out.continuations(module, name),
 		"evidence": []object{{"source": module, "mode": mode, "queried_at": started, "live_device": false}}}
 	raw, e := json.Marshal(doc)
 	if e != nil {

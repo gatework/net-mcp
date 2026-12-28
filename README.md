@@ -1,5 +1,7 @@
 # net-mcp
 
+[套件版本、能力发现、兼容性与回滚](docs/suite-contracts.md)
+
 `net-mcp` 通过 Streamable HTTP 或 stdio 提供 Gatework 网络运维工具。业务工具对应套件已登记的操作。`tools/list` 展示当前目录，统一入口还支持按中文意图检索已授权操作。
 
 运行 `make build` 得到 `net-mcp`、`netdisco` 和 `zabbix`。参见 [只读查询、联合诊断与离线证据](docs/observations.md) 配置个人直连或托管服务。常用命令支持 `--json` 和 `--format=json`。
@@ -16,7 +18,7 @@
 
 ## Firemon 的 AI 入口
 
-net-mcp v0.16.0 配套 firemon v0.32.0 和 netops-cli v0.16.0。升级步骤见[迁移说明](docs/migration.md)。
+本版集成 firemon v0.34.1 和 netops-cli v0.19.0。实际集成组合以[套件锁](suite.lock.json)及联验回执为准。升级步骤见[迁移说明](docs/migration.md)。
 
 本地独立开发环境使用 `GATEWORK_ENVIRONMENT=lab net-mcp --catalog firemon-ai`。常驻身份只提供固定环境的离线查询和规划。MCP 默认严格核查。HTTP 的角色划分、工件目录范围、按需采集和配套版本见 [Firemon 接入与验收](docs/firemon-ai.md)。
 
@@ -221,16 +223,16 @@ python3 scripts/verify-bam.py
 
 ## 发布包
 
-运行 `make release-archives VERSION=v0.16.0` 从本地同名 Git 标签构建两个平台的压缩包和 `SHA256SUMS`。产物写入 `bin/releases/v0.16.0/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
+在完成[套件联验](docs/suite-contracts.md)并设置 `VERSION` 后，运行 `make release-archives VERSION="$VERSION"` 从同名标签构建两个平台的压缩包和 `SHA256SUMS`。目标标签必须包含正式套件锁，候选锁会阻止打包。产物写入 `bin/releases/$VERSION/`。该命令关闭工作区和 cgo，只读取标签内的源码与依赖声明，不会上传文件或覆盖已有版本目录。
 
 ## stdio 客户端
 
-从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，用同页的 `SHA256SUMS` 校验文件。自 v0.10.0 起，每个包包含 `net-mcp`、`netdisco` 和 `zabbix`，`SOURCE_COMMIT` 记录构建提交。也可按需运行以下命令安装。在支持 stdio 的 MCP 客户端中填写 `net-mcp` 的绝对路径。
+从 [Releases](https://github.com/gatework/net-mcp/releases) 下载对应平台的压缩包，用同页的 `SHA256SUMS` 校验文件。自 v0.10.0 起，每个包包含 `net-mcp`、`netdisco` 和 `zabbix`，`SOURCE_COMMIT` 记录构建提交。也可按需运行以下命令安装本版命令。在支持 stdio 的 MCP 客户端中填写 `net-mcp` 的绝对路径。
 
 ```sh
-go install github.com/gatework/net-mcp/cmd/net-mcp@v0.16.0
-go install github.com/gatework/net-mcp/cmd/netdisco@v0.16.0
-go install github.com/gatework/net-mcp/cmd/zabbix@v0.16.0
+go install github.com/gatework/net-mcp/cmd/net-mcp@v0.19.0
+go install github.com/gatework/net-mcp/cmd/netdisco@v0.19.0
+go install github.com/gatework/net-mcp/cmd/zabbix@v0.19.0
 net-mcp --version
 ```
 

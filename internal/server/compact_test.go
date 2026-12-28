@@ -30,13 +30,22 @@ func TestReviewedNavigationMatchesNativeDeclaration(t *testing.T) {
 
 func TestCatalogFollowupsUseVisibleToolAndOriginalScope(t *testing.T) {
 	t.Parallel()
-	entry := catalogEntry{op: operator.Operation{ID: "fabric.snapshot.list", Effect: "read", InputSchema: map[string]any{"properties": map[string]any{"select": true}}}, permission: "read"}
+	entry := catalogEntry{op: operator.Operation{ID: "fabric.snapshot.list", Effect: "read", InputSchema: map[string]any{"type": "object", "properties": map[string]any{
+		"select":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"dimension": map[string]any{"type": "array", "items": map[string]any{"enum": []string{"cpu"}}},
+	}}}, permission: "read"}
 	ctx := context.WithValue(t.Context(), catalogKey{}, newOperationIndex([]catalogEntry{entry}))
 	actions := []any{map[string]any{"operation": entry.op.ID, "http": map[string]any{"arguments": map[string]any{}}}, map[string]any{"operation": "hidden.task"}}
 	result := new(mcp.CallToolResult)
-	addCatalogActions(ctx, result, map[string]any{"next_actions": actions}, map[string]any{"select": []string{"site=branch"}})
-	got := result.Meta["gatework.dev/next_actions"].([]catalogAction)
+	addCatalogActions(ctx, result, map[string]any{"next_actions": actions}, map[string]any{"select": []string{"site=branch"}, "dimension": []string{"cpu"}})
+	got, _ := result.Meta["gatework.dev/next_actions"].([]catalogAction)
 	if len(got) != 1 || got[0].Tool != readTool || !slices.Equal(got[0].Arguments["arguments"].(map[string]any)["select"].([]string), []string{"site=branch"}) {
 		t.Fatal(got)
+	}
+	if !slices.Equal(got[0].Arguments["arguments"].(map[string]any)["dimension"].([]string), []string{"cpu"}) {
+		t.Fatal("lost dimension", got)
+	}
+	if _, ok := entry.followup(nil, map[string]any{"dimension": []string{"unsupported"}}); ok {
+		t.Fatal("invalid scope inherited")
 	}
 }

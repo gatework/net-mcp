@@ -28,7 +28,7 @@
 
 ## 三、交付与复验
 
-三个模块统一采用 Go 1.27 与共享规范 v1.3.0。发布平台限定为 macOS arm64 和 Linux amd64。网关默认按发布版本构建，验证当前三个工作区的改动时请按[迁移说明](migration.md)创建本地 go.work 并显式传给 make。
+三个模块统一采用 Go 1.27 与共享规范 v1.4.0。发布平台限定为 macOS arm64 和 Linux amd64。网关默认按发布版本构建，验证当前三个工作区的改动时请按[迁移说明](migration.md)创建本地 go.work 并显式传给 make。
 
 - 在两个 SDK 各自执行 `GOWORK=off go test -race -shuffle=on -count=1 ./...`、`go vet ./...`、`golangci-lint run ./...`。使用各自的 `make integration` 在临时容器中检查上游契约。Zabbix 另以 `make check-generated` 核对生成物。
 - 在网关分开运行 `GOWORK=off go test -race -shuffle=on -count=1 ./...` 和包含两个本地 SDK 的 `go test -race -shuffle=on -count=1 ./...`。用 `make standard fmt tidy vet lint arch` 检查工程规范。`make verify-routing` 检查离线中文路由，`make verify-netdisco` 检查隔离的在线读取和既有发现边界。`make verify-routes` 核对既有模块的 CLI、stdio 与 HTTP 行为，`make verify-managed` 检查审批和回读。

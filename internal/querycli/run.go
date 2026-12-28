@@ -34,7 +34,7 @@ func Start(name string, args []string, out, diag io.Writer) int {
 	}
 	if err := opts.Start("net-mcp"); err != nil {
 		if JSONRequested(args) {
-			return emit(out, diag, true, rejected("net-mcp.start", bootstrap.ErrConfig))
+			return emit(out, diag, true, legacyRequested(args), rejected("net-mcp.start", bootstrap.ErrConfig, ""))
 		}
 		_, _ = fmt.Fprintln(diag, err)
 		return term.ExitUsage
@@ -52,47 +52,69 @@ func Main(name string) int {
 	return Run(ctx, name, os.Args[1:], os.Stdout, os.Stderr)
 }
 
+// Keep typed help intact until the caller has selected an output contract.
+// Cobra still writes human help and version text to the embedded buffer.
+type queryOutput struct {
+	bytes.Buffer
+	document *term.Document
+}
+
+func (help *queryOutput) WriteDocument(d term.Document) error {
+	help.document = &d
+	return nil
+}
+
+func queryArgumentError(err error) error {
+	if errors.Is(err, operator.ErrArguments) {
+		return err
+	}
+	if issue, ok := term.IssueOf(err); ok {
+		return term.WithIssue(operator.ErrArguments, issue)
+	}
+	if issue, ok := cli.FlagIssue(err); ok {
+		return term.WithIssue(operator.ErrArguments, issue)
+	}
+	return operator.ErrArguments
+}
+
 // Run writes one document, including on usage errors when JSON was requested.
 func Run(ctx context.Context, name string, args []string, out, diag io.Writer) int {
+	ctx = term.WithRequest(ctx)
+	request := term.RequestID(ctx)
 	in := new(invocation)
-	var help bytes.Buffer
+	var help queryOutput
 	root := in.command(name)
 	root.SetArgs(append([]string{}, args...))
 	root.SetOut(&help)
 	root.SetErr(diag)
 	cmd, err := cli.Execute(ctx, root)
-	machine := JSONRequested(args)
-	if err != nil {
-		if !errors.Is(err, operator.ErrArguments) {
-			err = operator.ErrArguments
-		}
-		return emit(out, diag, machine, rejected(in.op.ID, err))
+	if cmd == nil {
+		cmd = root
 	}
-	if help.Len() > 0 {
-		if machine {
-			if version, _ := root.Flags().GetBool("version"); version {
-				return emit(out, diag, true, success("cli.version", object{"name": name, "version": root.Version}))
-			}
-			return emit(out, diag, true, success("cli.help", object{"usage": help.String()}))
-		}
-		if _, err := help.WriteTo(out); err != nil {
-			return term.ExitError
-		}
-		return term.ExitOK
+	machine := cli.MachineOutput(cmd, args)
+	legacy := in.contract == "v1"
+	if err != nil {
+		legacy = legacyRequested(args)
+	}
+	if err != nil || in.contract != "v1" && in.contract != "v2" {
+		id, _ := operationID(cmd)
+		return emit(out, diag, machine, legacy, rejected(id, queryArgumentError(err), request))
+	}
+	if help.document != nil || help.Len() > 0 {
+		return help.render(root, request, machine, legacy, out, diag)
 	}
 	if in.op.ID == "" {
-		return emit(out, diag, machine, rejected("", operator.ErrArguments))
+		return emit(out, diag, machine, legacy, rejected("", operator.ErrArguments, request))
 	}
-	machine, _ = cmd.Flags().GetBool("json")
 	// Diagnostics must not create log files for configuration inspection.
 	cmdName, _, _ := strings.Cut(in.op.ID, ".")
 	opts := bootstrap.ProcessOptions{Command: cmdName}
 	logger, closeLog, err := opts.Logger(diag, "net-mcp", os.Getenv("GATEWORK_LOG_LEVEL"))
 	if err != nil {
-		return emit(out, diag, machine, rejected(in.op.ID, bootstrap.ErrConfig))
+		return emit(out, diag, machine, legacy, rejected(in.op.ID, bootstrap.ErrConfig, request))
 	}
 	defer closeLog()
-	ctx, cancel := context.WithTimeout(term.WithRequest(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	started := time.Now()
 	doc, err := in.call(ctx)
@@ -100,23 +122,42 @@ func Run(ctx context.Context, name string, args []string, out, diag io.Writer) i
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
-		doc = rejected(in.op.ID, err)
-	} else if doc["schema"] == term.OperationSchema {
-		doc = queryDocument(in.op.ID, doc)
+		doc = rejected(in.op.ID, err, request)
+	} else if doc["schema"] != term.OperationSchema {
+		doc = term.OperationDocument(in.op.ID, request, doc)
 	}
 	status, _ := doc["status"].(string)
-	code := emit(out, diag, machine, doc)
+	code := emit(out, diag, machine, legacy, doc)
+	request, _ = doc["request_id"].(string)
 	level := slog.LevelInfo
-	if status == "error" || code == term.ExitError {
+	if queryFailed(doc) || code == term.ExitError && status != "partial" {
 		level = slog.LevelError
 	} else if status != "ok" {
 		level = slog.LevelWarn
 	}
 	logger.LogAttrs(context.WithoutCancel(ctx), level, "operation", slog.String("operation", in.op.ID),
 		slog.String("module", "net-mcp"), slog.Int("exit_code", code),
-		slog.String("request_id", term.RequestID(ctx)), slog.String("stage", "finished"),
+		slog.String("request_id", request), slog.String("stage", "finished"),
 		slog.String("status", status), slog.Int64("duration_ms", time.Since(started).Milliseconds()))
 	return code
+}
+
+// Parse even on startup and usage failures, before Cobra can bind flags.
+func legacyRequested(args []string) bool {
+	var contract string
+	for i, arg := range args {
+		if arg == "--" {
+			break
+		}
+		key, value, inline := strings.Cut(arg, "=")
+		if key == "--json-contract" {
+			if !inline && i+1 < len(args) {
+				value = args[i+1]
+			}
+			contract = value
+		}
+	}
+	return contract == "v1"
 }
 
 // JSONRequested detects machine output before command or flag validation.
@@ -199,22 +240,29 @@ func success(id string, v any) object {
 	return object{"schema": id + ".v1", "status": "ok", "result": v, "issues": []any{}, "evidence": []any{}, "next_actions": []any{}}
 }
 
-func rejected(id string, err error) object {
+func rejected(id string, err error, request string) object {
 	if id == "" {
 		id = "cli.query"
 	}
+	status := "failed"
 	issue := operator.ErrorIssue(err)
 	switch {
 	case errors.Is(err, context.Canceled):
-		issue.Code = "interrupted"
+		issue.Code, status = "interrupted", "interrupted"
 	case errors.Is(err, context.DeadlineExceeded):
 		issue.Code = "timeout"
 	case errors.Is(err, bootstrap.ErrConfig):
-		issue.Code = "invalid_configuration"
-	case failure.Primary(err) == failure.CodeLimit:
+		issue.Code, status = "invalid_configuration", "invalid"
+	case errors.Is(err, operator.ErrArguments):
+		status = "invalid"
+	case errors.Is(err, operator.ErrDenied):
+		status = "denied"
+	case errors.Is(err, term.ErrResultEncoding):
+		issue.Code = "invalid_result"
+	case errors.Is(err, term.ErrResultLimit), failure.Primary(err) == failure.CodeLimit:
 		issue.Code = string(failure.CodeLimit)
 	}
-	return object{"schema": id + ".error.v1", "status": "error", "result": nil, "issues": []term.Issue{issue}, "evidence": []any{}, "next_actions": []any{}}
+	return term.OperationDocument(id, request, object{"schema": id + ".v1", "status": status, "result": nil, "issues": []term.Issue{issue}, "evidence": []any{}, "next_actions": []any{}})
 }
 
 func exitCode(status, code string) int {
@@ -257,17 +305,33 @@ func issueCode(doc object) string {
 	return ""
 }
 
-func emit(out, diag io.Writer, machine bool, doc object) int {
-	status, _ := doc["status"].(string)
-	issue := issueCode(doc)
-	code := exitCode(status, issue)
-	if machine {
-		if err := term.WriteJSON(out, doc); err != nil {
+func emit(out, diag io.Writer, machine, legacy bool, doc object) int {
+	if machine && !legacy {
+		status, _ := doc["status"].(string)
+		if err := term.WriteOutcome(out, doc); err != nil {
+			// Only pre-delivery failures permit a replacement document.
+			if errors.Is(err, term.ErrResultEncoding) || errors.Is(err, term.ErrResultLimit) {
+				id, _ := doc["operation"].(string)
+				request, _ := doc["request_id"].(string)
+				_ = term.WriteOutcome(out, rejected(id, err, request))
+			}
 			return term.ExitError
 		}
-		return code
+		return term.ExitStatus(status)
 	}
-	if status == "error" {
+	id, _ := doc["operation"].(string)
+	status, _ := doc["status"].(string)
+	issue := issueCode(doc)
+	if machine {
+		v1 := queryDocument(id, doc)
+		if err := term.WriteJSON(out, v1); err != nil {
+			return term.ExitError
+		}
+		legacyStatus, _ := v1["status"].(string)
+		return exitCode(legacyStatus, issue)
+	}
+	code := term.ExitStatus(status)
+	if queryFailed(doc) {
 		if issue == "" {
 			issue = "operation_failed"
 		}
@@ -277,11 +341,33 @@ func emit(out, diag io.Writer, machine bool, doc object) int {
 		}
 		return code
 	}
-	if _, err := fmt.Fprintln(out, doc["schema"], status, issue); err != nil {
+	if _, err := fmt.Fprintln(out, id, status, issue); err != nil {
 		return term.ExitError
 	}
 	if err := term.WriteJSON(out, doc["result"]); err != nil {
 		return term.ExitError
 	}
 	return code
+}
+
+func (help *queryOutput) render(root *cobra.Command, request string, machine, legacy bool, out, diag io.Writer) int {
+	if help.document != nil {
+		if !legacy {
+			return emit(out, diag, true, false, term.OperationDocument("", request, success("cli.help", help.document.Result)))
+		}
+		if err := term.WriteJSON(&help.Buffer, *help.document); err != nil {
+			return term.ExitError
+		}
+	}
+
+	if machine {
+		if version, _ := root.Flags().GetBool("version"); version {
+			return emit(out, diag, true, legacy, term.OperationDocument("", request, success("cli.version", object{"name": root.Name(), "version": root.Version})))
+		}
+		return emit(out, diag, true, legacy, term.OperationDocument("", request, success("cli.help", object{"usage": help.String()})))
+	}
+	if _, err := help.WriteTo(out); err != nil {
+		return term.ExitError
+	}
+	return term.ExitOK
 }

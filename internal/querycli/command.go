@@ -14,9 +14,9 @@ import (
 type object = map[string]any
 
 type invocation struct {
-	config, profile string
-	op              operator.Operation
-	args            object
+	config, profile, contract string
+	op                        operator.Operation
+	args                      object
 }
 
 // The query surface is the same in all three binaries. Building the help tree
@@ -29,6 +29,7 @@ func (in *invocation) command(name string) *cobra.Command {
 	flags.StringVar(&in.config, "config", "", "net-mcp.yml 配置路径")
 	flags.StringVar(&in.profile, "profile", "", "使用指定的远程 MCP 服务")
 	cli.FormatFlags(flags)
+	flags.StringVar(&in.contract, "json-contract", "v2", "JSON 输出契约，v2 或迁移期 v1")
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 		if cmd.Flags().Changed("profile") && strings.TrimSpace(in.profile) == "" || cmd.Flags().Changed("config") && strings.TrimSpace(in.config) == "" {
 			return cli.ErrUsage
@@ -90,8 +91,29 @@ func group(parent *cobra.Command, path string) *cobra.Command {
 	return parent
 }
 
+const operationKey = "gatework.dev/query-operation"
+
+// Cobra may stop before RunE on malformed flags. Resolve the same operation
+// for both early errors and successful invocations.
+func operationID(cmd *cobra.Command) (string, bool) {
+	id := cmd.Annotations[operationKey]
+	if cmd.Flags().Lookup("module") == nil {
+		return id, true
+	}
+	module, _ := cmd.Flags().GetString("module")
+	switch module {
+	case "assurance":
+		return id, true
+	case "netdisco", "zabbix":
+		return module + "." + strings.TrimPrefix(id, "assurance."), true
+	default:
+		return id, false
+	}
+}
+
 func (in *invocation) add(root *cobra.Command, path string, op operator.Operation) {
 	cmd := group(root, path)
+	cmd.Annotations = map[string]string{operationKey: op.ID}
 	cmd.Short = op.Description
 	if perm, scope := op.ManagedAccess(); perm == "sensitive_read" || scope == "environment" {
 		cmd.Short += "（仅限获授权的 --profile）"
@@ -120,18 +142,16 @@ func (in *invocation) add(root *cobra.Command, path string, op operator.Operatio
 		cmd.MarkFlagsRequiredTogether("from", "till")
 		cmd.MarkFlagsMutuallyExclusive("from", "since")
 	}
-	module := "assurance"
 	if path == "evidence.list" || path == "evidence.show" {
-		cmd.Flags().StringVar(&module, "module", module, "证据来源（netdisco、zabbix、assurance）")
+		cmd.Flags().String("module", "assurance", "证据来源（netdisco、zabbix、assurance）")
 	}
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		in.op = op
-		if module != "assurance" {
-			if module != "netdisco" && module != "zabbix" {
-				return cli.ErrUsage
-			}
-			in.op.ID = module + "." + strings.TrimPrefix(op.ID, "assurance.")
+		id, valid := operationID(cmd)
+		if !valid {
+			return cli.WithIssue(cli.ErrUsage, "module", "invalid_value")
 		}
+		in.op.ID = id
 		if strings.HasPrefix(path, "config.") && in.profile != "" {
 			return cli.ErrUsage
 		}

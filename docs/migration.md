@@ -1,5 +1,15 @@
 # 服务和客户端迁移
 
+## 从 v0.18.0 迁移查询脚本
+
+- 三个查询入口的 `--help --json` 直接提供 `result.command`、`result.usage` 和 `result.flags`。例如 `zabbix host get --help --json | jq -r '.result.usage'`。移除旧脚本对 `usage` 的第二次 JSON 解析。过渡期显式使用 `--json-contract=v1 --json` 可保留旧外壳和旧退出码。
+- 对已匹配的命令，参数解析失败仍返回具体 `operation`。按 `issues[].reason`、`field` 定位已知参数，未知参数不会回显。命令名无法匹配时使用 `cli.query`。人读查询和默认 JSON 都按 `gatework.operation.v2` 退出，部分结果为 1，中断为 130。需要检查部分结果的脚本应先保存 stdout，再按状态处理。
+- 联合比较的告警数可能为 `null`，不要用零填充。按[证据与返回值](observations.md#证据与返回值)处理判定不足、顺序错误和离线回读。切回旧程序前暂停依赖这些语义的自动判断，保留历史批次和绑定文件。
+
+## 已使用目录布局 v3 的环境
+
+保留可验证的批次、引用、私有证据和未决任务。暂停旧写入和历史维护，制作包含服务状态与配置的一致备份，在隔离副本核验当前值、固定批次、最新失败和正式引用，演练升级与回滚。现有 v3 环境无需重建数据库。所有读取端升级后才可添加可选的 `history` 配置。全部写入端切换并核清未决任务后，重新获取 `retention-v4` 预览再启用回收。回退前停写并停用回收，移除旧版无法识别的 `history` 配置，按[套件回滚说明](suite-contracts.md)核对备份和切换后的新增批次。
+
 ## 从 v0.15.0 升级到 v0.16.0
 
 1. **刷新工具目录。** 个人 stdio 默认使用 `compact`。需要现有完整工具名时，客户端启动参数设为 `["--catalog", "full"]`。紧凑目录使用 `netops_operation_search` 返回的 `tool` 与参数结构。完整目录、搜索、提示词和资源均隐藏未授权项。
@@ -30,11 +40,27 @@ SWTele、Baseline、Fabric、Wireless 和通用 NetOps 的设备下发仅由运�
 
 ## 查询命令与 MCP 结果
 
-`netdisco`、`zabbix` 和 `net-mcp query`、`diagnose`、`evidence` 的 JSON 输出保留 v0.10.0 的六字段格式。托管查询客户端同时接受 v0.10.0 的单操作结果和 v2 网关的 `gatework.operation.v2`，校验操作标识、结果版本、错误标记及结果结构。直接使用 MCP 的调用方按下节升级。
+`netdisco`、`zabbix` 及 `net-mcp query`、`diagnose`、`evidence`、`config` 现在以 `gatework.operation.v2` 返回 JSON。帮助、版本、配置错误和参数错误同样返回单份文档。托管查询保留服务端的 `request_id`，旧版服务的六字段响应通过身份、版本、错误标记及结构校验后补齐请求标识。管理命令和审计导出沿用各自的契约。
+
+```sh
+# 新脚本按 operation 和 result_version 选择解析器
+netdisco device get --device 192.0.2.10 --json
+zabbix host get --host-id 10624 --profile noc --format=json --json-contract=v2
+# 原脚本在当前迁移周期内可显式使用旧格式
+net-mcp query netdisco device get --device 192.0.2.10 --json --json-contract=v1
+```
+
+将 `schema == "netdisco.device.get.v1"` 的判断改为同时校验 `schema == "gatework.operation.v2"`、`operation == "netdisco.device.get"` 和 `result_version == 1`。记录 `request_id`，按 `status` 处理结果。v2 的 `partial` 退出码为 1，仍可读取已核验结果与缺口。旧格式保留六字段、错误状态 `error` 及 `partial` 退出码 4。使用 `--json-contract=v1` 可单独回退脚本，无需回退环境库。
+
+### 托管采集与 Fabric 升级
+
+- 托管 `*.collection.*` 结果版本升为 2。原来用于计算提交进度的 `completed_targets` 改读 `committed_targets`。重启、重提和取消时的计数规则见[批量采集](atomic-evidence.md)。升级前停止提交并等待运行中任务结束。保留安全库旁的私有任务文件和环境库备份。回退时先停新服务，核对所有未决任务和引用，保留新回执与批次。旧版无法核实新票据的分组进度，禁止在旧服务重提。
+- Fabric 保存计划要求 `plan` 和 `save`，回滚拟案还要 `verify`。公共 `fabric.collect.preview` 仅返回授权设备的匿名引用。托管标识绑定安全库中的密钥、环境、用户、令牌、字段权限和策略。个人默认使用进程密钥。轮换密钥、令牌或策略后重新查询标识。短期结果资源在服务重启后失效。详见 [Fabric 标识与资源](fabric-coverage.md)。领域写入仍由操作者在 CLI 执行。
+- 四域 `current` 查询从第一页读取 `result.revision`，后续页携带同一个 `revision` 及原筛选条件。收到 `revision_changed` 时丢弃旧页，从第一页重新读取。
 
 ## NetOps v2
 
-1. 先联验四库、六个业务模块和两个入口，服务端与客户端同步更新。停用旧版写入者并核清未决回执。当前版本按上文的目录布局 v3 重建数据。旧文件留在原处，只用旧工具只读核对。
+1. 先联验四库、六个业务模块和两个入口，服务端与客户端同步更新。停用旧版写入者并核清未决回执。仅从 v3 之前的布局迁移时按上文建立新环境，旧文件留在原处，只用旧工具只读核对。已使用 v3 的环境按文首步骤升级。
 2. 在业务工具的 structuredContent 中校验 `schema=gatework.operation.v2`、`operation` 和 `result_version`，记录 `request_id`。从 `result` 与 `evidence` 读取数据，从 `issues` 获取诊断。`status` 可为 ok、partial、failed、invalid、denied、findings、needs_review、requires_operator、interrupted。生命周期另看 `state`。例如 pending 只表示已经创建待审记录。
 3. 用 `tools/list` 重建客户端目录。移除 `netops.backup.save` 和 `netops.migrate`。新增 `netops.change.plan.save` 只负责生成计划，需要环境范围、规划授权和快照。核对 reviewed_access.json 中的权限和指纹。重新检查 stdio 和 HTTP 的服务上限、令牌与授权范围。
 4. AI 仅在明确授权下查询、显式只读采集、规划或复核。收到 requires_operator 时结束自动调用，向人展示交接信息。保留已有受控部署所需的独立审批、人工确认和审计。结果丢失时先查原执行记录。不能把下一步建议当作新的授权。

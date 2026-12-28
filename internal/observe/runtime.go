@@ -44,10 +44,13 @@ type binding struct {
 	} `yaml:"zabbix" json:"zabbix"`
 }
 
+const defaultJoinSkew = 5 * time.Minute
+
 type manifest struct {
-	Version     int       `yaml:"version"`
-	Environment string    `yaml:"environment"`
-	Bindings    []binding `yaml:"bindings"`
+	MaxJoinSkew time.Duration `yaml:"max_join_skew"`
+	Version     int           `yaml:"version"`
+	Environment string        `yaml:"environment"`
+	Bindings    []binding     `yaml:"bindings"`
 }
 
 // Runtime owns one installation per source. Only immutable bindings and
@@ -60,6 +63,7 @@ type Runtime struct {
 	inventory                       targets.Cache
 	environment, path, root, source string
 	bindings                        []binding
+	maxJoinSkew                     time.Duration
 	managed                         bool
 	slots                           chan struct{}
 }
@@ -128,11 +132,13 @@ func open(ctx context.Context, c Config, r *Runtime, discover bool) (*Runtime, e
 		return nil, errors.New("observe: cannot load inventory")
 	}
 	if c.Bindings != "" || c.Zabbix != "" {
-		var m manifest
-		if private(c.Bindings, &m) != nil || m.Version != 1 || m.Environment != r.environment || !validBindings(m.Bindings, inv, r.client != nil) {
+		m := manifest{MaxJoinSkew: defaultJoinSkew}
+		if private(c.Bindings, &m) != nil || m.Version != 1 || m.Environment != r.environment ||
+			m.MaxJoinSkew < time.Second || m.MaxJoinSkew > time.Hour || !validBindings(m.Bindings, inv, r.client != nil) {
 			return nil, errors.New("observe: invalid bindings or inventory mismatch")
 		}
 		r.bindings = m.Bindings
+		r.maxJoinSkew = m.MaxJoinSkew
 	}
 	valid = true
 	return r, nil
