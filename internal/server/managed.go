@@ -35,7 +35,9 @@ type identityKey struct{}
 
 // WithIdentity supplies the transport-authenticated principal.
 func WithIdentity(ctx context.Context, id Identity) context.Context {
-	return context.WithValue(security.WithRequestID(term.WithRequestID(ctx, id.RequestID), id.RequestID), identityKey{}, id)
+	ctx = operator.WithManagedActor(ctx, id.Token.Actor)
+	ctx = security.WithRequestID(term.WithRequestID(ctx, id.RequestID), id.RequestID)
+	return context.WithValue(ctx, identityKey{}, id)
 }
 
 func caller(ctx context.Context) (Identity, bool) {

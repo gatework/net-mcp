@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"testing"
 
 	"github.com/gatework/netops-cli/suite"
@@ -145,6 +147,78 @@ func TestWirelessRFSearchRespectsProjectedCatalog(t *testing.T) {
 					t.Errorf("%q suggested an unavailable operation %q", q, hit.Operation)
 				}
 			}
+		}
+	}
+}
+
+// Only an exact lookup should pay for the MCP result schema. Exercise the
+// serialized contract so a renamed JSON field also fails the test.
+func TestExactSearchWireContract(t *testing.T) {
+	t.Parallel()
+	op := sampleOperation("wireless.client", "read")
+	op.OutputSchema["$defs"] = map[string]any{"row": map[string]any{"type": "object"}}
+	idx := newOperationIndex([]catalogEntry{{op: op}})
+	for _, q := range []string{"wireless.client", "wireless_client", "无线"} {
+		r := idx.search(q, 3)
+		if len(r.Matches) != 1 {
+			t.Fatal(q, r.Matches)
+		}
+		raw, err := json.Marshal(r.Matches[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string]any{"output_schema": op.OutputSchema, "wire_output_schema": wireSchema(op.OutputSchema)} {
+			if q == "无线" {
+				if fields[key] != nil {
+					t.Errorf("suggestion included %s", key)
+				}
+				continue
+			}
+			b, err := json.Marshal(want)
+			if err != nil || !bytes.Equal(b, fields[key]) {
+				t.Errorf("%s: missing or incomplete %s", q, key)
+			}
+		}
+	}
+	if r := idx.search("wireless.change.apply", 3); len(r.Matches) != 0 {
+		t.Fatal("unavailable target returned")
+	}
+}
+
+func TestExplicitMissingContext(t *testing.T) {
+	t.Parallel()
+	idx := newOperationIndex([]catalogEntry{{op: sampleOperation("bam.ip", "read")}})
+	for _, q := range []string{"IP 地址还未提供，查一查归属", "查一下那个 IP，地址我没说", "帮我查看 IP 记录，先确认范围", "核查 IP 变更，还没告诉你哪个系统", "核实地址，还没有设备名称和工单号"} {
+		if idx.search(q, 1).Clarification == "" {
+			t.Errorf("missing clarification for %q", q)
+		}
+	}
+	for _, q := range []string{"IP 管理系统里还没有登记的设备有哪些", "IP 归属是否已确认", "IP 记录未提供时间，报告缺口即可", "IP 采集设备没有提供序列号", "查一下这个 IP 地址的登记记录，192.0.2.1"} {
+		if idx.search(q, 1).Clarification != "" {
+			t.Errorf("unnecessary clarification for %q", q)
+		}
+	}
+}
+
+func TestErrorInventoryAndUplinkSearch(t *testing.T) {
+	t.Parallel()
+	ops := suite.Operations()
+	entries := make([]catalogEntry, len(ops))
+	for i, op := range ops {
+		entries[i] = catalogEntry{op: op}
+	}
+	idx := newOperationIndex(entries)
+	for _, tc := range []struct{ query, want string }{
+		{"交换台账里哪些端口有 CRC 收发错误", "swtele.errors"},
+		{"查上联口质量，两批次 CRC 与输入错误增量", "netops.uplink.check"},
+	} {
+		result := idx.search(tc.query, 3)
+		if len(result.Matches) == 0 || result.Matches[0].Operation != tc.want || result.Clarification != "" {
+			t.Errorf("%s: expected %s without clarification, got %v", tc.query, tc.want, result)
 		}
 	}
 }

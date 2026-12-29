@@ -1,15 +1,28 @@
 """Offline drift and platform tests for the shared release gate."""
 import copy
 import json
+import os
 import runpy
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import verify_suite as gate
 
 
 class FabricTransportChecks(unittest.TestCase):
+    def test_rollback_fixture_identity_and_failure(self):
+        fixture = runpy.run_path(str(Path(__file__).with_name("verify-fabric.py")))
+        for env in ({}, {"USER": "unrelated-account"}):
+            with patch.dict(os.environ, env, clear=True):
+                self.assertEqual(fixture["env_for"](Path("lab"))["USER"], "fixture-cli")
+        client = Mock()
+        client.send.return_value = {"isError": True, "structuredContent": {
+            "status": "failed", "issues": [{"code": "operation_failed"}], "result": None}}
+        with self.assertRaisesRegex(RuntimeError, "change_rollback_plan.*operation_failed"):
+            fixture["json_result"](client, "change_rollback_plan", {})
+
     def test_bulk_requires_managed_transport(self):
         compare = runpy.run_path(str(Path(__file__).with_name("verify-routes.py")))["compare"]
         bulk = {"fabric_collection_" + action for action in ("plan", "submit", "cancel", "status")}

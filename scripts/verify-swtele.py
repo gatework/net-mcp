@@ -249,10 +249,8 @@ def verify_selected_resources(client, cli, env, trace):
     require(cached["projection_status"] == "reused" and cached["ledger_batch"] == fresh["ledger_batch"]
             and trace_commands(trace) == after, "fresh selection contacted the switch or published a duplicate")
     watched = native(cli, env, "watch", target, "--dimension", "cpu", "--once", codes=(0,))
-    require(watched["projection_status"] == "complete" and watched["ledger_batch"] != fresh["ledger_batch"]
-            and watched["collection_id"] != fresh["collection_id"]
-            and trace_commands(trace).count("show system resources") == after.count("show system resources") + 1,
-            "watch did not publish exactly one sample")
+    require(watched["projection_status"] == "reused" and watched["collection_id"] == fresh["collection_id"] and trace_commands(trace) == after,
+            f"watch replaced fresh evidence or reconnected: {str(watched)[:280]}")
 
 
 def online(directory, cli, binary, fixture):

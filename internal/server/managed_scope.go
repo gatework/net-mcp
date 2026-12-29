@@ -41,7 +41,7 @@ func (m *Managed) authorizeArgs(ctx context.Context, id Identity, op operator.Op
 		ctx = wireless.WithSensitiveRead(ctx)
 	}
 	ctx, code := m.authorizeScope(ctx, id, op, rule, args)
-	if code == "" && rule.Scope == "inventory" && m.registry.ValidateArguments(op.ID, args) != nil {
+	if code == "" && (rule.Scope == "inventory" || interactiveOperation(op)) && m.registry.ValidateArguments(op.ID, args) != nil {
 		return ctx, "invalid_arguments"
 	}
 	return ctx, code
@@ -75,20 +75,21 @@ func visibleReference(visible []operator.Operation, value any) bool {
 func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.Operation, rule access, args map[string]any) (context.Context, string) {
 	// A live read contacts the same devices as an explicit collection.
 	// Reserve and freeze its targets before any provider sees the request.
-	if observationModule(m.module) && (op.Effect == "collect" || op.Effect == "watch") {
+	if interactiveOperation(op) {
 		switch {
 		case op.ID == "fabric.refresh.one" && rule.Scope == "device_filter" && rule.Permission == "collect":
 			return m.authorizeFabricRefresh(ctx, id, op, args)
-		case rule.Scope == "inventory" && rule.Permission == "online_read":
-			ctx, code := m.boundTargets(ctx, id, rule.Permission, args)
+		case rule.Scope == "inventory" && rule.Permission == "collect", (rule.Scope == "inventory" || rule.Scope == "device_filter") && rule.Permission == "online_read":
+			ctx, code := m.boundCollectionTargets(ctx, id, rule.Permission, op.ID, args)
 			if code != "" {
 				return ctx, code
 			}
 			return m.withDeviceFilter(ctx, id, op, rule.Permission), ""
-		case rule.Scope == "environment" && (rule.Permission == "collect" || rule.Permission == "watch+collect"):
-			if !offlineProjection(op.ID) {
-				return m.boundCollectionTargets(ctx, id, rule.Permission, op.ID, args)
-			}
+		case (rule.Scope == "environment" || rule.Scope == "observation") &&
+			(rule.Permission == "collect" || rule.Permission == "watch+collect" || rule.Permission == "collect+plan"):
+			return m.boundCollectionTargets(ctx, id, rule.Permission, op.ID, args)
+		default:
+			return ctx, "permission_denied"
 		}
 	}
 	switch rule.Scope {

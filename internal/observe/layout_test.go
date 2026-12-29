@@ -13,7 +13,7 @@ func managedHome(t *testing.T) string {
 	t.Setenv("GATEWORK_ENVIRONMENT", "lab")
 	t.Setenv("GATEWORK_DEPLOY_ENV_FILE", "")
 	t.Setenv("NET_MCP_CONFIG", "")
-	put(t, filepath.Join(root, "gatework.yml"), "layout_version: 3\n")
+	put(t, filepath.Join(root, "gatework.yml"), "layout_version: 4\n")
 	dir := filepath.Join(root, "environments", "lab")
 	if err := os.MkdirAll(filepath.Join(dir, "config"), 0700); err != nil {
 		t.Fatal(err)

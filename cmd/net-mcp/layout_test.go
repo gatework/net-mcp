@@ -32,7 +32,7 @@ func TestManagedLayoutGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{
-		filepath.Join(root, "gatework.yml"):    "layout_version: 3\n",
+		filepath.Join(root, "gatework.yml"):    "layout_version: 4\n",
 		filepath.Join(conf, "environment.yml"): "inventory: devices.yml\n",
 		filepath.Join(conf, "devices.yml"):     "devices: []\n",
 		filepath.Join(conf, "net-mcp.yml"):     "version: 1\npolicy: policy.yml\n",

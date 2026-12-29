@@ -37,11 +37,13 @@ func runControl(ctx context.Context, args []string, out io.Writer) error {
 	jsonMode := querycli.JSONRequested(args)
 	req, socket, err := controlOptions(ctx, args, jsonMode)
 	if jsonMode {
-		return runControlJSON(ctx, out, socket, req, err)
+		return runControlJSON(ctx, out, socket, req, args[0], err)
 	}
 	if errors.Is(err, flag.ErrHelp) {
-		_, err = io.WriteString(out, controlUsage)
-		return errors.Join(err)
+		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+			return printTopic(out, args[0], args[1])
+		}
+		return printTopic(out, args[0])
 	}
 	if err != nil {
 		return err
@@ -69,7 +71,8 @@ func runControl(ctx context.Context, args []string, out io.Writer) error {
 }
 
 func controlOptions(ctx context.Context, args []string, jsonMode bool) (controlRequest, string, error) {
-	if len(args) < 2 || args[1] == "--help" || args[1] == "-h" {
+	if len(args) < 2 || args[1] == "--help" || args[1] == "-h" ||
+		len(args) == 3 && args[1] == "--json" && (args[2] == "--help" || args[2] == "-h") {
 		return controlRequest{}, "", flag.ErrHelp
 	}
 	req, socket, err := parseControl(args, jsonMode)
@@ -105,50 +108,9 @@ func defaultControlPath(ctx context.Context) (string, error) {
 
 func parseControl(args []string, jsonMode bool) (controlRequest, string, error) {
 	r := controlRequest{Action: args[0] + "." + args[1]}
-	f := flag.NewFlagSet(r.Action, flag.ContinueOnError)
-	f.SetOutput(io.Discard)
-	socket := f.String("socket", os.Getenv("NET_MCP_CONTROL_SOCKET"), "local management socket")
-	if jsonMode {
-		f.Bool("json", false, "write a JSON document")
-		f.Func("format", "output format (json)", func(v string) error {
-			if v != "json" {
-				return errControlArguments
-			}
-			return nil
-		})
-		if r.Action == "token.issue" || r.Action == "token.rotate" {
-			f.StringVar(&r.Output, "out", "", "exclusive token destination")
-		}
-	}
-	switch r.Action {
-	case "token.issue":
-		f.StringVar(&r.Actor, "actor", "", "token owner")
-		f.Func("module", "permitted module (repeatable)", appendControlValue(&r.Limits.Modules))
-		f.Func("permission", "permitted operation class (repeatable)", appendControlValue(&r.Limits.Permissions))
-		f.Func("field", "plaintext Fabric field (repeatable)", appendControlValue(&r.Limits.Fields))
-		f.Func("scope", "device selector clause (repeatable)", appendControlValue(&r.Limits.Scope))
-		f.DurationVar(&r.TTL, "ttl", 30*24*time.Hour, "token lifetime")
-	case "token.rotate":
-		f.StringVar(&r.ID, "id", "", "token ID")
-		f.DurationVar(&r.TTL, "ttl", 30*24*time.Hour, "new lifetime")
-	case "change.issue-token":
-		f.StringVar(&r.ID, "id", "", "approved change ID")
-		f.StringVar(&r.Output, "out", "", "exclusive token destination")
-	case "token.revoke", "change.approve":
-		f.StringVar(&r.ID, "id", "", "token or change ID")
-	case "audit.list", "audit.export":
-		f.StringVar(&r.Filter.Actor, "actor", "", "actor")
-		f.StringVar(&r.Filter.Device, "device", "", "device")
-		f.StringVar(&r.Filter.ChangeID, "change", "", "change ID")
-		f.Func("since", "start time RFC3339", parseControlTime(&r.Filter.Since))
-		f.Func("until", "end time RFC3339", parseControlTime(&r.Filter.Until))
-		f.Int64Var(&r.Filter.After, "after", 0, "exclusive event ID")
-		f.IntVar(&r.Filter.Limit, "limit", 100, "events per page")
-	case "audit.show":
-		f.Int64Var(&r.Filter.ID, "id", 0, "audit event ID")
-	case "token.list":
-	default:
-		return controlRequest{}, "", errors.New("unknown management command; see --help")
+	f, socket, err := controlFlags(&r, jsonMode)
+	if err != nil {
+		return controlRequest{}, "", err
 	}
 	if err := f.Parse(args[2:]); err != nil {
 		return r, "", fmt.Errorf("management flags: %w", err)
@@ -386,4 +348,53 @@ func publishToken(dir *os.Root, info os.FileInfo, f *os.File, temp, output, secr
 		return errors.New("token issued but file identity unconfirmed; inspect the change and revoke before reissuing")
 	}
 	return nil
+}
+
+func controlFlags(r *controlRequest, jsonMode bool) (*flag.FlagSet, *string, error) {
+	f := flag.NewFlagSet(r.Action, flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	socket := f.String("socket", os.Getenv("NET_MCP_CONTROL_SOCKET"), "local management socket")
+	if jsonMode {
+		f.Bool("json", false, "write a JSON document")
+		f.Func("format", "output format (json)", func(v string) error {
+			if v != "json" {
+				return errControlArguments
+			}
+			return nil
+		})
+		if r.Action == "token.issue" || r.Action == "token.rotate" {
+			f.StringVar(&r.Output, "out", "", "exclusive token destination")
+		}
+	}
+	switch r.Action {
+	case "token.issue":
+		f.StringVar(&r.Actor, "actor", "", "token owner")
+		f.Func("module", "permitted module (repeatable)", appendControlValue(&r.Limits.Modules))
+		f.Func("permission", "permitted operation class (repeatable)", appendControlValue(&r.Limits.Permissions))
+		f.Func("field", "plaintext Fabric field (repeatable)", appendControlValue(&r.Limits.Fields))
+		f.Func("scope", "device selector clause (repeatable)", appendControlValue(&r.Limits.Scope))
+		f.DurationVar(&r.TTL, "ttl", 30*24*time.Hour, "token lifetime")
+	case "token.rotate":
+		f.StringVar(&r.ID, "id", "", "token ID")
+		f.DurationVar(&r.TTL, "ttl", 30*24*time.Hour, "new lifetime")
+	case "change.issue-token":
+		f.StringVar(&r.ID, "id", "", "approved change ID")
+		f.StringVar(&r.Output, "out", "", "exclusive token destination")
+	case "token.revoke", "change.approve":
+		f.StringVar(&r.ID, "id", "", "token or change ID")
+	case "audit.list", "audit.export":
+		f.StringVar(&r.Filter.Actor, "actor", "", "actor")
+		f.StringVar(&r.Filter.Device, "device", "", "device")
+		f.StringVar(&r.Filter.ChangeID, "change", "", "change ID")
+		f.Func("since", "start time RFC3339", parseControlTime(&r.Filter.Since))
+		f.Func("until", "end time RFC3339", parseControlTime(&r.Filter.Until))
+		f.Int64Var(&r.Filter.After, "after", 0, "exclusive event ID")
+		f.IntVar(&r.Filter.Limit, "limit", 100, "events per page")
+	case "audit.show":
+		f.Int64Var(&r.Filter.ID, "id", 0, "audit event ID")
+	case "token.list":
+	default:
+		return nil, nil, errors.New("unknown management command; see --help")
+	}
+	return f, socket, nil
 }

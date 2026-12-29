@@ -20,7 +20,7 @@
 
 ## 个人配置
 
-以下示例在个人账号下使用 `~/.gatework/environments/lab/`，在空根目录先运行 `netops settings init`，再创建 `config/environment.yml` 并填写 `inventory: devices.yml`。建议使用专门目录，目录权限 `0700`，私有文件 `0600`，只读令牌按服务分别签发。配置路径按 `--config`、`NET_MCP_CONFIG`、当前环境的 `config/net-mcp.yml` 依次选取，且必须位于该环境的 `config/`。引用文件的相对路径从该清单所在目录解析。YAML 仅允许单文档，未知字段、重复标识和环境不一致会被拒绝。
+以下示例在个人账号下使用 `~/.gatework/environments/lab/`，在空根目录先运行 `netops settings init --environment lab`，再核对 `config/environment.yml` 中的 `inventory: inventory.yml`。建议使用专门目录，目录权限 `0700`，私有文件 `0600`，只读令牌按服务分别签发。配置路径按 `--config`、`NET_MCP_CONFIG`、当前环境的 `config/net-mcp.yml` 依次选取，且必须位于该环境的 `config/`。引用文件的相对路径从该清单所在目录解析。YAML 仅允许单文档，未知字段、重复标识和环境不一致会被拒绝。
 
 示例中的域名、设备地址、ID、绝对路径和令牌都需按实际安装替换。令牌是 YAML 字符串，不会做环境变量或命令替换。`net-mcp.yml` 只保存引用。
 
@@ -31,7 +31,7 @@ zabbix: ../secrets/providers/zabbix.yml
 bindings: net-mcp/bindings.yml
 ```
 
-`config/devices.yml` 使用 Gatework 的设备清单格式。
+`config/inventory.yml` 使用 Gatework 的设备清单格式。
 
 ```yaml
 devices:
@@ -44,7 +44,7 @@ devices:
 environment: lab
 url: https://netdisco.example.org
 read_token: REPLACE_WITH_NETDISCO_READ_TOKEN
-inventory: ../../config/devices.yml
+inventory: ../../config/inventory.yml
 scope: ["site=west"]
 ```
 
@@ -55,7 +55,7 @@ environment: lab
 url: https://zabbix.example.org/api_jsonrpc.php
 version: "7.4"
 read_token: REPLACE_WITH_ZABBIX_READ_TOKEN
-inventory: ../../config/devices.yml
+inventory: ../../config/inventory.yml
 scope: ["site=west"]
 ```
 
@@ -106,7 +106,7 @@ net-mcp --catalog assurance
 在独立服务根下的 `config/net-mcp.yml` 追加 `policy: net-mcp/policy.yml`，两个提供方文件移除 `inventory` 和 `scope`。使用环境内的 `config/environment.yml` 指定设备清单，服务端的身份、权限和目标范围由策略、令牌和部署上限共同决定。
 
 ```yaml
-inventory: devices.yml
+inventory: inventory.yml
 ```
 
 `config/net-mcp/policy.yml` 的示例只授权西区读取。按部署实际补充维护人员、独立账号和令牌范围，参见 [HTTP 部署](../README.md#生产-http-服务)。
@@ -185,4 +185,4 @@ net-mcp evidence compare --collection-id "$FIRST" --other-id "$SECOND" --json
 
 终端定位要求精确 IP 或 MAC 二选一。地址绑定和交换机位置需分别满足活跃与时效要求。多位置、上联、过期和未显式绑定的结果只供复核，不会据此发起监控项关联。
 
-`--json` 或 `--format=json` 将单个 JSON 文档写入 stdout，诊断日志写 stderr。默认使用 `gatework.operation.v2`，通过 `operation`、`result_version` 确认载荷，通过 `request_id` 关联日志。JSON 退出码为 0 成功、1 部分结果或失败或拒绝、2 参数或配置错误、3 存在发现、4 需复核或人工处理、130 已中断。迁移期旧脚本可加 `--json-contract=v1`，详见[升级示例](migration.md)。`GATEWORK_LOG_LEVEL` 控制本地操作日志。自动化消费 `result`、`issues`、`next_actions`，避免解析文本输出。管理命令新增 JSON 模式，令牌签发和轮换要求 `--out` 指向私有目录中的全新绝对路径。审批仍要求人工终端。`audit export` 默认继续输出 JSON Lines，显式 JSON 汇总上限为 64 MiB。
+`--json` 或 `--format=json` 将单个 JSON 文档写入 stdout，诊断日志写 stderr。默认使用 `gatework.operation.v2`，通过 `operation`、`result_version` 确认载荷，通过 `request_id` 关联日志。JSON 退出码为 0 成功、1 部分结果或失败或拒绝、2 参数或配置错误、3 存在发现、4 需复核或人工处理、130 已中断。旧脚本须按 v2 更新，详见[升级示例](migration.md)。`GATEWORK_LOG_LEVEL` 控制本地操作日志。自动化消费 `result`、`issues`、`next_actions`，避免解析文本输出。管理命令新增 JSON 模式，令牌签发和轮换要求 `--out` 指向私有目录中的全新绝对路径。审批仍要求人工终端。`audit export` 默认继续输出 JSON Lines，显式 JSON 汇总上限为 64 MiB。

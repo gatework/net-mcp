@@ -38,6 +38,8 @@ DISCOVERY = {"netops.operation.search", "netops.describe"}
 
 
 def corpus():
+    require(hashlib.sha256(CASES.read_bytes()).hexdigest() ==
+            "f31f61053fc4e382ab57634084593e0a0b9acd1a8019d729845016fefc72d1cc", "frozen regression corpus changed")
     with CASES.open() as f:
         rows = list(csv.DictReader(f, delimiter="\t"))
     require(len({r["id"] for r in rows}) == len(rows) and len({r["request"] for r in rows}) == len(rows),
@@ -80,6 +82,7 @@ def service(binary, seed, root, cases):
            "actors": {actor(case): [{"role": "admin", "modules": DOMAINS, "permissions": PERMISSIONS},
                                     {"role": "viewer", "modules": ["fabric"], "fields": ["ip", "mac", "hostname", "interface_description"]}]
                       for case in ["catalog", *[r["id"] for r in cases]]}}
+    cfg["actors"][actor("viewer")] = [{"role": "viewer", "modules": ["wireless"], "permissions": ["read"]}]
     policy.write_text(json.dumps(cfg))
     # These fixed tickets compare the original seven-domain CLI-compatible routes.
     compat = ["--baseline-catalog","full"] if "--baseline-catalog" in subprocess.check_output([binary,"serve","--help"], text=True) else []
@@ -92,9 +95,10 @@ def service(binary, seed, root, cases):
         require(match, "fixture startup failed: " + line[:240])
         threading.Thread(target=lambda: sum(1 for _ in proc.stderr), daemon=True).start()
         def issue(case):
+            fields = [] if case == "viewer" else ["--field", "ip", "--field", "mac", "--field", "hostname",
+                                                  "--field", "interface_description"]
             body = subprocess.check_output([binary, "token", "issue", "--socket", sock, "--actor", actor(case),
-                                            "--field", "ip", "--field", "mac", "--field", "hostname",
-                                            "--field", "interface_description"], env=env)
+                                            *fields], env=env)
             return json.loads(body)["secret"]
         def audit(case):
             data = subprocess.check_output([binary, "audit", "export", "--socket", sock, "--actor", actor(case)], env=env)
@@ -121,7 +125,91 @@ def catalog(url, token):
         params = {"cursor": page["nextCursor"]}
 
 
-def compact_stdio(binary, root):
+def wire_contract(rpc, listed, check, trace, viewer=None):
+    """Compare exact search with the projected tools, then validate real replies."""
+    transport = "http" if viewer else "stdio"
+    env = {} if viewer else {"environment": "lab"}
+    records = []
+
+    def call(name, fields, *, send=rpc):
+        response = send("tools/call", {"name": name, "arguments": fields})
+        return response["structuredContent"]
+
+    def detail(query, *, send=rpc):
+        matches = call("netops_operation_search", {"query": query}, send=send)["matches"]
+        require(len(matches) == 1 and matches[0]["operation"] == query.replace("_", "."),
+                f"{transport}: imprecise operation lookup {query}")
+        hit = matches[0]
+        wire = hit["wire_output_schema"]
+        require(wire["anyOf"][0] == hit["output_schema"] and wire.get("$defs") == hit["output_schema"].get("$defs"),
+                f"{transport}: incompatible domain or reference contract {query}")
+        return hit
+
+    def record(name, schema, doc, status, inputs, arguments):
+        require(doc["status"] == status and doc["operation"] == name, f"{transport}: unexpected {name} response")
+        tool = transport + "_" + name
+        records.extend([{"tool": tool, "schema": schema, "input_schema": inputs}, {"tool": tool, "document": doc, "arguments": arguments}])
+
+    for query, args, status in [
+            ("netops.inventory.list", {}, "ok"),
+            ("wireless_client", {}, "invalid"),
+            ("wireless.find", {"target": "private-fragment"}, "invalid"),
+            ("fabric.change.apply", {"reference": "a" * 64}, "requires_operator")]:
+        hit = detail(query)
+        op, tool = hit["operation"], hit["tool"]
+        params = {**env, **args}
+        if tool in {"netops_operation_read", "netops_operation_run"}:
+            params = {"operation": op, "arguments": params}
+        else:
+            require(hit["wire_output_schema"] == listed[tool]["outputSchema"], f"{transport}: direct schema drift")
+        doc = call(tool, params)
+        record(op, hit["wire_output_schema"], doc, status, hit["input_schema"], {**env, **args})
+        if op == "wireless.client":
+            require(hit["output_schema"]["properties"]["result_version"]["const"] == 2 and
+                    doc["result_version"] == 1 and doc["result"] is None and doc["issues"][0]["field"] == "target",
+                    f"{transport}: wrong pre-invocation failure contract")
+        if op == "wireless.find":
+            issue = doc["issues"][0]
+            require("完整 MAC" in hit["description"] and issue["field"] == "target" and "完整 MAC" in issue["expected"]
+                    and "private-fragment" not in json.dumps(doc), f"{transport}: unsafe selector guidance")
+            sensitive = hit["input_schema"]["properties"].get("include_sensitive")
+            require(bool(sensitive) == bool(viewer) and (not sensitive or "sensitive_read" in sensitive["description"]),
+                    f"{transport}: wrong sensitive-read projection")
+
+    # A rejection by the dispatcher belongs to the dispatch tool, not the
+    # operation that never reached a provider.
+    rejected = call("netops_operation_run", {"operation": "fabric.change.execute", "arguments": {}})
+    require(rejected["issues"][0]["code"] == "tool_unavailable", "unexpected ungranted action")
+    record("netops.operation.run", listed["netops_operation_run"]["outputSchema"], rejected, "failed",
+           listed["netops_operation_run"]["inputSchema"], {"operation": "fabric.change.execute", "arguments": {}})
+
+    op = "fabric.endpoint.attachments"
+    full = detail(op)
+    uri = listed[full["tool"]]["_meta"]["gatework.dev/output_schema"]
+    resource = rpc("resources/read", {"uri": uri})["contents"][0]
+    require(json.loads(resource["text"]) == full["wire_output_schema"], f"{transport}: Fabric schema drift")
+
+    if viewer:
+        hit = detail("wireless.find", send=viewer)
+        require("include_sensitive" not in hit["input_schema"]["properties"] and not any(
+            f'"{key}"' in json.dumps(hit["wire_output_schema"]) for key in ("username", "ssid", "ap_name")),
+            "viewer saw fields absent from the wireless projection")
+        denied = call("wireless_find", {"target": "192.0.2.1", "include_sensitive": True}, send=viewer)
+        require(denied["issues"][0]["code"] == "permission_denied", "viewer sensitive selector was not denied")
+        # Keep the viewer's contract separate even when the operation IDs coincide.
+        records.extend([{"tool": "http_viewer_find", "schema": hit["wire_output_schema"], "input_schema": hit["input_schema"]},
+                        {"tool": "http_viewer_find", "document": denied, "arguments": {"target": "192.0.2.1", "include_sensitive": True}}])
+        require(denied["operation"] == "wireless.find" and denied["status"] == "denied", "wrong viewer failure")
+    for row in records:
+        profile = "viewer" if row["tool"] == "http_viewer_find" else "compact"
+        row.update(session=transport+"-"+profile, transport=transport, profile=profile)
+    trace.write_text("".join(json.dumps(row, separators=(",", ":")) + "\n" for row in records))
+    subprocess.run([check, transport, trace, transport + "_netops.inventory.list", transport + "_fabric.change.apply"],
+                   check=True, stdout=subprocess.DEVNULL)
+    return len(records) // 2
+
+
+def compact_stdio(binary, root, check):
     with tempfile.TemporaryFile() as diagnostic, subprocess.Popen([binary, "--catalog", "compact"], env=new_environment(root),
             cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostic, text=True) as proc:
         try:
@@ -144,10 +232,11 @@ def compact_stdio(binary, root):
             require(not handoff.get("isError") and document["status"] == "requires_operator"
                     and stdio_client.cli_environment(document["result"]["cli"]) == ["fabric", "change", "--apply", digest,
                         "--confirm", digest, "--environment", "lab"], "compact stdio changed native operator handoff")
+            validated = wire_contract(session.rpc, session.catalog, check, root.parent / "stdio.jsonl")
             proc.stdin.close()
             require(proc.wait(timeout=20) == 0 and proc.stdout.read() == "", "unexpected compact stdout after MCP response")
             return {"catalog": len(session.catalog), "success": inventory["schema"], "invalid": "invalid_arguments",
-                    "handoff": document["schema"], "protocol_only": True}
+                    "handoff": document["schema"], "protocol_only": True, "wire_checked": validated}
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -239,13 +328,20 @@ def check_inspections(args, seed, tmp):
     return len(probes)
 
 
+def check_retrieval(retrieval):
+    for split, floors in {"development": (26, 26, 26, 2), "heldout": (19, 20, 22, 3)}.items():
+        for metric, minimum in zip(("top1", "top3", "top10", "clarification"), floors):
+            require(retrieval[split][metric] >= minimum, f"{split} {metric} fell below {minimum}")
+        require(retrieval[split]["false_clarification"] == 0, f"{split}: asked for an unnecessary clarification")
+
+
 def offline(args, seed, tmp, cases):
     stdio = tmp / "stdio"
     shutil.copytree(seed, stdio)
-    result = {"stdio": compact_stdio(args.net_mcp, stdio), "cases": []}
+    result = {"stdio": compact_stdio(args.net_mcp, stdio, args.routecheck), "cases": []}
     result["compact_inspections"] = check_inspections(args, seed, tmp)
     batches = json.loads(subprocess.check_output([args.fixture, "routing-ledger", lab_layout.root(seed)]))
-    with service(args.net_mcp, seed, tmp / "http", [{"id": "regression"}]) as (base, issue, audit):
+    with service(args.net_mcp, seed, tmp / "http", [{"id": "regression"}, {"id": "contracts"}]) as (base, issue, audit):
         token = issue("catalog")
         client = MCP(base, token)
         available = set()
@@ -260,6 +356,9 @@ def offline(args, seed, tmp, cases):
                     "operation search returned a hidden or duplicate entry")
             require(all(r.get("input_schema", {}).get("type") == "object" and r["tool"] and r["source"] in DOMAINS
                         for r in matches), "discovery returned an unusable entry")
+            if query not in available:
+                require(all("wire_output_schema" not in r and "output_schema" not in r for r in matches),
+                        "ranked suggestions should not include full result schemas")
             return ids, bool(response.get("clarification"))
         for case in cases:
             ids, clarified = search(case["request"])
@@ -291,10 +390,14 @@ def offline(args, seed, tmp, cases):
             result["retrieval"][split] = {f"top{k}": sum(bool(x["rank"] and x["rank"] <= k) for x in rows) for k in (1,3,10)}
             result["retrieval"][split]["clear"] = sum(r["class"] == "read" for r in rows)
             result["retrieval"][split]["clarification"] = sum(r["class"] == "clarify" and r["clarification"] for r in rows)
-        require(result["retrieval"]["development"]["top10"] == result["retrieval"]["development"]["clear"],
-                "a development ticket lost its expected operation from the top 10")
+            result["retrieval"][split]["false_clarification"] = sum(
+                r["class"] == "read" and r["clarification"] for r in rows)
+        check_retrieval(result["retrieval"])
         require(all(e["operation"] == "netops.operation.search" for e in audit("catalog") if e.get("module")),
                 "discovery invoked a business action")
+        authorized = issue("contracts")
+        result["http_wire_checked"] = wire_contract(MCP(base, authorized).send, catalog(base, authorized),
+                                                    args.routecheck, tmp / "http.jsonl", MCP(base, issue("viewer")).send)
         regression_client = MCP(base, issue("regression"))
         result["regressions"] = routing_regressions(regression_client, lambda: audit("regression"), batches)
         require(domain_state(tmp / "http") == domain_state(seed), "offline routing regression changed fixture evidence")
@@ -514,6 +617,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--net-mcp", type=Path)
     p.add_argument("--fixture", type=Path)
+    p.add_argument("--routecheck", type=Path, help="prebuilt offline JSON Schema validator")
     p.add_argument("--baseline", type=Path, help="original seven-endpoint binary, defaults to testing both routes of the candidate")
     p.add_argument("--arm", choices=("legacy", "unified", "both"), default="both")
     p.add_argument("--mode", choices=("offline", "codex"), default="offline")
@@ -540,6 +644,10 @@ def main():
         args.fixture = args.fixture.resolve(strict=True)
         seed_fixture(seed, args.fixture)
         if args.mode == "offline":
+            if not args.routecheck:
+                args.routecheck = tmp / "routecheck"
+                subprocess.run(["go", "build", "-o", args.routecheck, "./testdata/routecheck"], cwd=ROOT, check=True)
+            args.routecheck = args.routecheck.resolve(strict=True)
             reports = [offline(args, seed, tmp, cases)]
         else:
             with tempfile.TemporaryDirectory(dir=tmp) as scratch:

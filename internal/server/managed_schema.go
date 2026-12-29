@@ -199,6 +199,7 @@ func interactiveSchema(schema map[string]any) map[string]any {
 		selection["minItems"] = 1
 	}
 	props["select"] = selection
+	delete(props, "cloud-target")
 	if props["all"] != nil {
 		delete(props, "all")
 		if choices, ok := out["oneOf"].([]any); ok {

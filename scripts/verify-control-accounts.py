@@ -12,7 +12,7 @@ SERVER = """set -eu
 umask 077
 cd /gw
 mkdir -p environments/lab/config/net-mcp
-printf 'layout_version: 3\ndefault_environment: lab\n' >gatework.yml
+printf 'layout_version: 4\ndefault_environment: lab\n' >gatework.yml
 cd environments/lab/config
 printf 'inventory: inventory.yml\n' >environment.yml
 printf 'devices: []\n' >inventory.yml

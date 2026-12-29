@@ -7,8 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/gatework/net-mcp/internal/security"
+	ncli "github.com/gatework/netops/v2/cli"
 	"github.com/gatework/netops/v2/term"
 )
 
@@ -28,7 +30,7 @@ type controlExitError struct {
 
 func (e *controlExitError) Error() string { return e.issue }
 
-func runControlJSON(ctx context.Context, out io.Writer, socket string, req controlRequest, err error) error {
+func runControlJSON(ctx context.Context, out io.Writer, socket string, req controlRequest, group string, err error) error {
 	id := "net-mcp." + req.Action
 	if req.Action == "" {
 		id = "net-mcp.control"
@@ -37,7 +39,18 @@ func runControlJSON(ctx context.Context, out io.Writer, socket string, req contr
 	switch {
 	case errors.Is(err, flag.ErrHelp):
 		err = nil
-		result = map[string]string{"usage": controlUsage}
+		path := []string{group}
+		if req.Action != "" {
+			path = strings.Split(req.Action, ".")
+		}
+		topic, _, findErr := helpTree().Find(path)
+		if findErr != nil {
+			err = errControlArguments
+			break
+		}
+		help := ncli.HelpResult(topic)
+		help["usage"] = controlUsage
+		result = help
 	case err == nil:
 		result, err = controlJSONResult(ctx, socket, req)
 	}

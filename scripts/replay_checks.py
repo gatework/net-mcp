@@ -3,7 +3,7 @@
 ACTIONS = {"current", "refresh", "collections", "members", "model", "reproject"}
 
 
-def verify_replay(client, module, device, table, commands, probe):
+def verify_replay(client, module, device, table, commands, probe, *, empty=False):
     def require(ok, message):
         if not ok:
             raise RuntimeError(f"{module} replay: {message}")
@@ -17,7 +17,14 @@ def verify_replay(client, module, device, table, commands, probe):
         require(result["module"] == module and result["environment"] == "lab", f"{action} changed scope")
         return result, doc["evidence"]
 
-    existing, _ = call("collections", limit=1)
+    if empty:
+        doc = client.call(f"{module}_collections", {"limit": 1})
+        require(doc["status"] == "partial"
+                and any(issue["code"] == "collection_unavailable" for issue in doc["issues"]),
+                "missing evidence was not reported")
+        existing = {"collections": []}
+    else:
+        existing, _ = call("collections", limit=1)
     before = commands()
     published, evidence = call("refresh", select=["id=" + device])
     collection = published["collection_id"]

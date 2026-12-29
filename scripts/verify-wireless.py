@@ -182,11 +182,15 @@ def catalog(client, binary):
     variants |= {name + "_live" for name, _, _, _ in read_cases()}
     # Only a dry-run import is callable over MCP. Installation is local CLI work.
     expected = {"wireless_" + name for name in (actions - {"cache_import"}) | variants | replay_checks.ACTIONS | inspect}
+    if client.stdio:
+        expected.discard("wireless_watch")
     actual = client.tools()
     require(actual == expected, f"catalog mismatch {sorted(actual ^ expected)}")
     prompts = client.send("prompts/list", {})["prompts"]
     expected_prompts = {"wireless_" + name for name in ("evidence", "station", "radio", "health_watch", "station_change")}
     expected_prompts |= {"wireless_station_evidence", "wireless_ap_evidence", "wireless_risk_review"}
+    if client.stdio:
+        expected_prompts.discard("wireless_health_watch")
     require({p["name"] for p in prompts} == expected_prompts, "unexpected Wireless prompt catalog")
     for prompt in prompts:
         require(client.send("prompts/get", {"name": prompt["name"]})["messages"], "empty prompt")
@@ -197,7 +201,7 @@ def verify_settings_handoff(client, directory):
     settings_file = lab_layout.config(directory) / "wireless.yml"
     previous = settings_file.read_bytes()
     candidate = "candidate settings.yml"
-    (artifact_dir(directory) / candidate).write_text("parallel: 2\n")
+    (artifact_dir(directory) / candidate).write_text("history_days: 7\n")
     settings = {"file": candidate, "replace": True}
     check = call(client, "settings_import_preview", settings)
     require(check["status"] == "ok" and previous == settings_file.read_bytes(), "settings replace preview failed")
@@ -296,6 +300,9 @@ def verify_offline(client, binary, directory, snapshot, partial):
     for name in ("cache_status", "settings_show", "settings_validate", "snapshot_list"):
         result = call(client, name)
         expected = native(binary, directory, name.split("_"))
+        if name == "cache_status":
+            lab_layout.stable_windows(result["result"])
+            lab_layout.stable_windows(expected["result"])
         compare_projection(result, expected)
     verify_settings_handoff(client, directory)
     require(call(client, "cache_prune")["status"] == "requires_operator", "cache prune did not hand off")
@@ -384,65 +391,27 @@ def watch_cancel(client, directory):
                 break
         else:
             raise RuntimeError("watch response ended without a completed round")
-        require(commands(directory).count("display wlan client verbose") == reads + 1, "watch did not sample once")
+        require(commands(directory).count("display wlan client verbose") == reads, "watch bypassed its reuse window")
         sock.shutdown(socket.SHUT_RDWR)
         response.close()
     finally:
         conn.close()
-    return reads + 1
+    return reads
 
 
 def stdio_smoke(binary, directory, env):
     env = {**env, "GATEWORK_HOME": lab_layout.personal(directory)}
-    with subprocess.Popen([binary, "--catalog", "full", "--allow", "collect"], cwd=directory, env=env, stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
-        sequence = 0
-
-        def rpc(method, params, notify=False):
-            nonlocal sequence
-            message = {"jsonrpc": "2.0", "method": method, "params": params}
-            if not notify:
-                sequence += 1
-                message["id"] = sequence
-            proc.stdin.write(json.dumps(message) + "\n")
-            proc.stdin.flush()
-            if notify:
-                return
-            require(select.select([proc.stdout], [], [], 30)[0], f"stdio {method} timed out")
-            reply = json.loads(proc.stdout.readline())
-            require(reply.get("jsonrpc") == "2.0" and reply.get("id") == sequence and "result" in reply,
-                    f"non-MCP output from stdio {method}")
-            return reply["result"]
-
-        def tool(name, args):
-            return rpc("tools/call", {"name": name, "arguments": args})["structuredContent"]
-
-        try:
-            rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                               "clientInfo": {"name": "wireless-stdio-acceptance", "version": "1"}})
-            rpc("notifications/initialized", {}, notify=True)
-            ticket = tool("wireless_watch", {**SCOPE, "environment": "lab", "rounds": 1})
-            watch = ticket["result"]
-            require(watch["id"] and watch["state"] == "running", "stdio did not return a background job")
-            end = time.monotonic() + 12
-            while watch["state"] == "running" and time.monotonic() < end:
-                time.sleep(0.1)
-                watch = tool("netops_watch_status", {"id": watch["id"]})["result"]
-            require(watch["state"] == "succeeded" and watch["rounds"] == 1 and watch["last_round"]["status"] == "succeeded",
-                    f"stdio one-round job failed: {watch}")
-            require(tool("wireless_find", {"unexpected": True})["issues"][0]["code"] == "invalid_arguments",
-                    "stdio accepted invalid arguments")
-            require(tool("wireless_change_apply", {"reference": "1" * 64})["status"] == "requires_operator",
-                    "stdio handoff missing")
-        finally:
-            proc.stdin.close()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-        require(proc.returncode == 0 and not proc.stdout.read().strip(), "unexpected stdio shutdown output")
-    print("Stdio: background ticket, status succeeded with one H3C sample; invalid arguments and operator handoff", flush=True)
+    with stdio_client.service(binary, directory, env, "collect") as (url, token):
+        client = MCP(url.removesuffix("firemon")+"wireless", token)
+        # Personal sessions have no background job grants, even with collect.
+        client.denied("wireless_watch", {**SCOPE, "environment":"lab", "rounds":1})
+        require({"netops_watch_status", "netops_watch_cancel"}.isdisjoint(client.stdio.session.catalog),
+                "personal session exposed a watch control")
+        bad = client.send("tools/call", {"name":"wireless_find", "arguments":{"unexpected":True}})
+        require(bad["structuredContent"]["issues"][0]["code"] == "invalid_arguments", "invalid query accepted")
+        require(client.call("wireless_change_apply", {"reference":"1"*64})["status"] == "requires_operator",
+                "stdio handoff missing")
+    print("Stdio: watch denied, invalid arguments and operator handoff verified", flush=True)
 
 
 def verify_atomic(client, binary, netops, directory, earlier, later):
@@ -585,6 +554,8 @@ def verify_live_scope(client, directory):
         refused = call(client, "summary_live", args)
         require(refused["result"] is None and refused["issues"], "unbounded online read accepted")
     for name in ("refresh", "collect", "health_collect", "cache_refresh", "watch"):
+        if name == "watch" and client.stdio:
+            continue
         refused = call(client, name, {"all": True})
         require(refused["status"] == "invalid" and refused["result"] is None and refused["issues"],
                 f"{name} accepted all in an interactive request")
@@ -630,6 +601,10 @@ def verify_live(net_mcp, binary, fixture, directory, source, netops):
         verify_pinned_model(client, row)
         require(commands(directory) == before, "pinned reads contacted the controller")
         events = client.call("wireless_timeline", {"target": MAC, "since": "1h"})["result"]["events"]
+        missing = {"target": "0200-5eff-fffe", "since": "1h", "include-absent": True}
+        absent = client.call("wireless_timeline", missing)["result"]["events"]
+        require(absent and all(e["kind"] == "absent" and e["controller"] == "ac1" and e["source_digest"]
+                               and e["collection_id"] for e in absent), "unproven client absence")
         latest, = [e for e in events if e["kind"] == "association" and e["observed_at"] == row["observed_at"]]
         require(latest["controller"] == "ac1" and latest["address"] == IP, "timeline lost the refreshed station")
         trend = client.call("wireless_trend", {"group-by": "site", "since": "1h"})["result"]
@@ -637,7 +612,10 @@ def verify_live(net_mcp, binary, fixture, directory, source, netops):
                 trend["current"]["client_samples"] >= 2 and commands(directory) == before,
                 "trend lacks both fresh client samples or contacted the controller")
 
-        stdio_smoke(net_mcp, directory, env)
+        # Keep the trace tied to its transport. The personal schema excludes
+        # sensitive names even for requests to the same logical tool.
+        if os.environ.get("GATEWORK_VERIFY_TRANSPORT") != "http":
+            stdio_smoke(net_mcp, directory, env)
         for name, _, target, options in read_cases():
             args = {**SCOPE, **options, **({"target": target} if target else {})}
             doc = call(client, name + "_live", args)
@@ -675,8 +653,10 @@ def verify_live(net_mcp, binary, fixture, directory, source, netops):
         later = call(client, "health_collect", SCOPE)["result"]["collection_id"]
         verify_atomic(client, binary, netops, directory, health["result"]["collection_id"], later)
         if client.stdio:
-            stdio_client.watch(client, "wireless")
-            require(call(client, "status")["result"].get("last_runs"), "watch history was not committed")
+            status = call(client, "status")
+            require(status["result"]["controllers"] and status["evidence"]["controllers"][0]["dimension_evidence"],
+                    "missing personal controller evidence")
+            require("wireless_watch" not in client.tools(), "personal collection exposed a watch")
         else:
             watch = call(client, "watch", SCOPE)
             require(watch["result"]["rounds"] == 1 and watch["result"]["failed"] == 0, "default HTTP watch must finish")
@@ -688,9 +668,9 @@ def verify_live(net_mcp, binary, fixture, directory, source, netops):
             start_rounds = commands(directory).count("display wlan client verbose")
             twice = call(client, "watch", {**SCOPE, "interval": "30s", "rounds": 2})
             require(twice["result"]["rounds"] == 2 and twice["result"]["failed"] == 0 and
-                    commands(directory).count("display wlan client verbose") == start_rounds + 2,
-                    "30-second watch did not complete exactly two samples")
-            print("HTTP watch: default one round, invalid unbounded request rejected, two actual samples 30s apart", flush=True)
+                    commands(directory).count("display wlan client verbose") == start_rounds,
+                    "watch ignored fresh samples or did not complete its two rounds")
+            print("HTTP watch: default one round, invalid unbounded request rejected, two rounds reused the fresh sample", flush=True)
             expected_reads = watch_cancel(client, directory)
             cancel_time = time.monotonic()
         start = len(commands(directory))

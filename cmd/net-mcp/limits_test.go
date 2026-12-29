@@ -11,7 +11,7 @@ import (
 )
 
 func TestServiceLimits(t *testing.T) {
-	mw := serviceLimits()
+	_, mw := serviceLimits()
 	handle := mw(func(ctx context.Context, method string, _ mcp.Request) (mcp.Result, error) {
 		b := budget.FromContext(ctx)
 		d, ok := ctx.Deadline()

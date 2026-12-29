@@ -8,6 +8,12 @@
 
 MCP 客户端通过 `resources/read` 读取 `gatework://capabilities/suite` 或 `gatework://capabilities/fabric`。资源来自该会话已经授权的操作，包含调用入口、必填参数、可见表和单项指纹。紧凑目录按资源的 `tool` 路由。对指定设备、时效与并发的最终判断仍在执行时完成。默认目录与 `--catalog compact` 操作及指纹一致。`--catalog full` 提供旧版 Baseline 兼容入口，`--catalog baseline-ai` 只提供基线原子工具。切换后重新读取资源和工具，不沿用旧参数或游标。紧凑目录的 `netops_operation_read` 只接收 read，其他可委派操作使用 `netops_operation_run`，设备部署不能经该分发器调用。配置型 Netdisco、Zabbix 和 assurance 目录需分别查询已连接的服务。
 
+### 采集参数与离线诊断
+
+用 `netops.settings.explain` 查看单个模块的请求并发、模块默认值、环境上限、生效上限、超时和来源。用 `netops.jobs.status` 只读取该模块正在运行的任务数、排队量、会话数、已发命令及执行中命令数。两个操作都要求 `module`，例如 `{"module":"wireless"}`。托管服务需全域读取授权。汇总结果不提供批次控制、设备名称、任务 ID、文件路径或凭据。
+
+交互读设备需额外授权及明确的正向目标。NetOps、Firemon、Fabric、Baseline、Wireless 和 SWTele 在选择时冻结身份，采集前重新验证。目标数上限 64，同步并发上限 8，更低的宿主或模块限制继续生效。Firemon 云账户无法由设备清单授权，交互补采不接受 `cloud-target`。固定证据查询不会触发补采。
+
 ## 二、分别校验模块、制品和调用
 
 在 net-mcp 仓执行以下命令。首行只验证固定版本及已审阅声明，Linux CI 也会执行该检查。其余命令需要完整的 11 个命令，按实际来源选择一条。Linux 外来二进制只读构建信息，另在 Linux 执行行为测试。
@@ -22,7 +28,7 @@ python3 -B scripts/verify_suite.py --mode staged --pins /path/to/pins.json --bin
 - 依赖检查强制 `GOWORK=off`，对照实际模块选择、go.sum 双摘要、工具链与目标平台。候选构建使用独立模块代理和临时锁。正式依赖禁止 `replace`、未登记模块、v1 回退和不一致版本。
 - 操作指纹包含 ID、effect、权限、作用域、输入输出 Schema 和 CLI 路由。验收时比较新增、撤销及变更的 ID，再用临时空环境和真实 stdio 资源复核。不能把工作区新生成的清单直接视为审核结论。
 - [逐项访问契约差异](suite-delta.md) 列出相对于网关回归基线的改动。Fabric 只读预览使用不透明引用，重新连接或策略变化后需要重新解析。保存计划需独立授权，不开放远程设备整改。
-- 查询 JSON 默认 `gatework.operation.v2`。旧解析器本轮可显式传 `--json-contract=v1`。迁移依据、回执状态和错误处理见 [迁移说明](migration.md)。固定批次不隐式刷新，`current` 的续页同时传 `offset` 与 `revision`。若返回 `revision_changed` 则重新读第一页。
+- 查询 JSON 默认 `gatework.operation.v2`。旧解析器须同步升级，移除 `--json-contract`。迁移依据、回执状态和错误处理见 [迁移说明](migration.md)。固定批次不隐式刷新，`current` 的续页同时传 `offset` 与 `revision`。若返回 `revision_changed` 则重新读第一页。
 - 本地 `netops diagnose --collect` 先完成所有必需模块的预检。已有异常结论与证据保留。若 `result.collection_previews` 非空，本次没有开始采集。缩小范围，或按原筛选到 `/mcp/{module}` 调用 `{module}_collection_plan`，核实计划后再显式提交。控制面必须同时授权 `collect` 与 `collect_bulk`。任务恢复不会自动重发设备命令。
 
 ## 三、晋级和回滚

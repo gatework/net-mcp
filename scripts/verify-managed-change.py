@@ -147,6 +147,7 @@ def execute_fixture(binary, module, directory, env, reference, target, trace, te
     env = {**env, "GATEWORK_DEPLOY_ENV_FILE": str(credentials)}
     with service(binary, env, directory, module) as (url, sock, token):
         client = MCP(url, token("alice"))
+        client.tools()
         prep = client.call(module + "_change_prepare", {"reference": reference})["result"]
         require(prep["status"] == "pending" and prep["reference"] == reference, "unbound preparation")
         args = {"change_id": prep["change_id"]}

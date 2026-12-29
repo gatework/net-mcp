@@ -174,6 +174,10 @@ def verify_route(row, tool):
 
 
 def verify_projection(binary, expected, args=()):
+    compare(expected, read_projection(binary, args), "live stdio resource")
+
+
+def read_projection(binary, args=()):
     # Exercise the actual resource after MCP initialization, with an empty
     # private environment. No user's settings or device credentials are used.
     with tempfile.TemporaryDirectory() as tmp:
@@ -196,7 +200,6 @@ def verify_projection(binary, expected, args=()):
                     check(name not in actual and row["tool"] in session.catalog, name + ": missing or duplicate route")
                     verify_route(row, session.catalog[row["tool"]])
                     actual[name] = row["sha256"]
-                compare(expected, actual, "live stdio resource")
             finally:
                 process.stdin.close()
                 try:
@@ -205,6 +208,7 @@ def verify_projection(binary, expected, args=()):
                     process.kill()
                     raise
             check(process.returncode == 0, "stdio shutdown failed")
+            return actual
 
 
 def verify(args):

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gatework/net-mcp/internal/security"
+	"github.com/gatework/netops/v2/budget"
 	"github.com/gatework/netops/v2/cache"
 	"github.com/gatework/netops/v2/capture"
 	"github.com/gatework/netops/v2/collection"
@@ -25,6 +26,37 @@ import (
 	"github.com/gatework/netops/v2/operator"
 	"github.com/gatework/netops/v2/store/environment"
 )
+
+type workerPoolKey struct{}
+type submitterKey struct{}
+
+func testWorkerBudget(ctx context.Context) (context.Context, error) {
+	b, err := budget.New(budget.Limits{})
+	if err != nil {
+		return nil, err
+	}
+	return budget.WithContext(context.WithValue(ctx, workerPoolKey{}, true), b), nil
+}
+
+func checkWorkerLimits(ctx context.Context, t *testing.T) {
+	t.Helper()
+	if ctx.Value(submitterKey{}) != nil {
+		t.Error("worker retained the submitter context")
+	}
+	if ctx.Value(workerPoolKey{}) != true {
+		t.Error("worker lost shared connection pool")
+	}
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) <= 5*time.Minute || time.Until(deadline) > 2*time.Hour {
+		t.Error("worker lost independent service deadline")
+	}
+	b := budget.FromContext(ctx)
+	if b == nil || b.ResultRemaining() != 32<<20 || b.ChargeResult(1) != nil {
+		t.Error("missing or reused worker output budget")
+	}
+	if operator.LimitParallel(ctx, 64, 64) != maxParallel {
+		t.Error("worker missing parallel ceiling")
+	}
+}
 
 func testCollectionService(t *testing.T, ops []operator.Operation) (*Managed, Identity) {
 	t.Helper()
@@ -51,7 +83,7 @@ func collectionServiceFor(t *testing.T, module string, ops []operator.Operation)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := NewManaged(module, "test", filepath.Join(dir, "inventory.yml"), path, ops, map[string]bool{"collect": true, "collect_bulk": true}, store, slog.New(slog.DiscardHandler), NewLimits())
+	m, err := NewManaged(module, "test", filepath.Join(dir, "inventory.yml"), path, ops, map[string]bool{"collect": true, "collect_bulk": true}, store, slog.New(slog.DiscardHandler), NewLimitsWithWorkers(testWorkerBudget))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,9 +143,7 @@ func TestControlledCollection(t *testing.T) {
 		for _, ip := range args["select"].([]string) {
 			targets = append(targets, byIP[strings.TrimPrefix(ip, "ip=")])
 		}
-		if operator.LimitParallel(ctx, 64, 64) != maxParallel {
-			t.Error("worker missing parallel ceiling")
-		}
+		checkWorkerLimits(ctx, t)
 		if err := collection.ValidateTargets(ctx, targets); err != nil {
 			return nil, err
 		}
@@ -149,6 +179,10 @@ func TestControlledCollection(t *testing.T) {
 		t.Fatal("bulk grant boundary")
 	}
 	ctx := WithIdentity(t.Context(), id)
+	if _, err := NewManaged("wireless", "test", m.inventory, m.policyPath, []operator.Operation{preview, collect},
+		m.ceiling, m.store, m.logger, NewLimits()); err == nil {
+		t.Fatal("bulk work enabled without service session limits")
+	}
 	call := func(action string, input obj) collectionTicket {
 		t.Helper()
 		res, err := m.registry.Call(ctx, "wireless.collection."+action, input, operator.Grants{"collect": true})
@@ -165,7 +199,13 @@ func TestControlledCollection(t *testing.T) {
 		t.Fatal(err)
 	}
 	submit := obj{"job_id": plan.ID, "digest": string(plan.Digest)}
-	call("submit", submit)
+	// Closing the HTTP stream after submission must not stop service-owned work.
+	request, disconnect := context.WithTimeout(context.WithValue(ctx, submitterKey{}, true), time.Minute)
+	_, submitErr := m.registry.Call(request, "wireless.collection.submit", submit, operator.Grants{"collect": true})
+	disconnect()
+	if submitErr != nil {
+		t.Fatal(submitErr)
+	}
 	call("submit", submit)
 	m.bulk.wg.Wait()
 	ticket := call("status", obj{"job_id": plan.ID})

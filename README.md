@@ -12,7 +12,7 @@
 
 [跨仓工程审查](docs/runtime-review.md) 记录三个模块的职责、风险、回归点和复验流程。
 
-组合目录的 `netops_port_check` 按 `device_key` 和 `port` 对照一个物理端口的 Baseline 与 SWTele 证据。个人目录需 `sensitive_read`，受管服务需 NetOps 与 Baseline 完整范围的 `sensitive_read` 及 SWTele 完整范围的 `read`。提供 `configuration_id` 和 `runtime_id` 可固定两批证据，或仅指定 `current=true` 在本地选择并返回两批 ID。两种方式互斥，都不会采集。最新尝试失败、回退或跨批次更新时按 `issues` 和 `next_step` 停止推断。独立 `baseline-ai` 目录不提供跨域工具。
+组合目录的 `netops_port_check` 按 `device_key` 和 `port` 对照一个物理端口的 Baseline 与 SWTele 证据。个人目录需 `sensitive_read`，受管服务需 NetOps、Baseline 与 SWTele 完整范围的 `sensitive_read`。提供 `configuration_id` 和 `runtime_id` 可固定两批证据，或仅指定 `current=true` 在本地选择并返回两批 ID。两种方式互斥，都不会采集。最新尝试失败、回退或跨批次更新时按 `issues` 和 `next_step` 停止推断。独立 `baseline-ai` 目录不提供跨域工具。
 
 ### 在精简目录里检查单台设备
 
@@ -28,7 +28,7 @@
 | `netops.access.check` | 加 `port`，只看有线会话摘要 | `netops_access_check` |
 | `netops.uplink.check` | 同设备同端口，显式 `previous_id` 和 `runtime_id` 两批 SWTele | `netops_uplink_check` |
 
-前两项与端口联查权限相同，可显式固定两个批次。上联只需 NetOps 完整 `sensitive_read` 和 SWTele 完整 `read`。个人目录均须允许 `sensitive_read`。收到缺证后说明 `issues`、可用的观测引用和 `next_step`，不自动采集，不据此销项。接入检查不显示终端标识，时钟检查不显示源地址，上联检查不显示邻居名和对端端口。
+前两项与端口联查权限相同，可显式固定两个批次。上联只需 NetOps 与 SWTele 完整范围的 `sensitive_read`。个人目录均须允许 `sensitive_read`。收到缺证后说明 `issues`、可用的观测引用和 `next_step`，不自动采集，不据此销项。接入检查不显示终端标识，时钟检查不显示源地址，上联检查不显示邻居名和对端端口。
 
 ## Baseline 的 AI 入口
 
@@ -46,13 +46,13 @@ Firemon、Fabric 与 netops-cli 的集成版本以[套件锁](suite.lock.json)�
 
 ## 目录布局与升级
 
-可执行文件共用 `~/.gatework/gatework.yml`。可设置绝对路径 `GATEWORK_HOME` 搬迁整个根目录。首次使用请在空根目录运行 `netops settings init`。用 `netops settings paths --module net-mcp --json` 查看路径。布局版本为 3，独立于 Go 模块和操作结果的版本。不要让个人 stdio 与生产服务共用账号或 Gatework 根目录。
+可执行文件共用 `~/.gatework/gatework.yml`。可设置绝对路径 `GATEWORK_HOME` 搬迁整个根目录。首次使用请在空根目录运行 `netops settings init`。用 `netops settings paths --module net-mcp --json` 查看路径。布局版本为 4，独立于 Go 模块和操作结果的版本。不要让个人 stdio 与生产服务共用账号或 Gatework 根目录。
 
-以下路径均相对于 `$GATEWORK_HOME/environments/<环境>/`，默认环境名为 `default`。显式选择环境时必须先配置 `config/environment.yml`。建议目录权限为 `0700`，私有文件为 `0600`。
+以下路径均相对于 `$GATEWORK_HOME/environments/<环境>/`，新项目默认环境为 `prd`，已有项目沿用 `gatework.yml` 中设置的默认环境。显式选择环境时必须先配置 `config/environment.yml`。建议目录权限为 `0700`，私有文件为 `0600`。
 
 | 用途 | 位置 |
 |---|---|
-| 本环境与设备清单 | `config/environment.yml`、`config/devices.yml` |
+| 本环境与设备清单 | `config/environment.yml`、`config/inventory.yml`（可用 `inventory` 指定其他清单） |
 | MCP 清单、访问策略、端口映射 | `config/net-mcp.yml`、`config/net-mcp/policy.yml`、`config/net-mcp/bindings.yml` |
 | 含令牌的 Netdisco、Zabbix 连接配置 | `secrets/providers/{netdisco,zabbix}.yml` |
 | 部署凭据 | `secrets/deploy.env`，由服务显式指定，也允许指向外部受保护的只读文件 |
@@ -138,6 +138,8 @@ codex mcp add network --url https://mcp.example.org/mcp --bearer-token-env-var N
 
 同一个 `scope` 字符串中的不同字段须同时匹配。例如 `scope: ["site=dc1,id=sw1"]` 只允许 dc1 的 sw1。列表中的多个字符串是可选范围，`scope: ["site=dc1", "site=dc2"]` 允许两个站点。Token 的范围再与用户当前授权取交集。历史巡检按采集时的设备归属筛选，设备回读还要核对当前清单。
 
+`netops_operation_search` 默认返回 3 个建议。结果含 `clarification` 时先确认缺失的目标或范围。按完整操作 ID 或工具名精确检索时，`output_schema` 继续描述业务结果，新增的 `wire_output_schema` 同时覆盖调用前验证、拒绝和中断，包含解析引用所需的 `$defs`。按本次授权核对 `input_schema` 和返回契约。若 `operation` 为分发器本身，应按该入口在 `tools/list` 中公布的输出契约校验。Fabric 紧凑工具的完整契约也可通过工具元数据引用的资源读取。
+
 统一入口的 `netops.describe`、操作检索和能力资源使用同一授权目录。可通过 `netops_operation_read` 传入 `{"operation":"netops.describe","arguments":{"operation":"wireless.model"}}` 核对可见的跨模块契约。分模块入口只描述本模块。HTTP 公开的 `parallel` 范围最多为 1 至 8，`rounds` 上限为 10。更严格的业务限制仍然有效。服务校验输入契约后才分配设备执行额度。缺少必填字段等错误返回 `invalid_arguments`，拒绝记录保留在审计中。
 
 ### 下发与审计
@@ -207,7 +209,7 @@ BAM 查询工具读取所选环境的登记和公开快照。HTTP 刷新使用 `
 
 运行 `make GOWORK=off check` 和 `make GOWORK=off verify-routing` 检查锁定版本的代码、授权目录和 stdio 协议。旧版套件的受管 HTTP 操作按已审阅的操作 ID、效果、CLI 路由、输入和输出 Schema 匹配指纹。升级依赖时应核对契约差异；新指纹通过审阅后才能沿用原权限。提供原生授权声明的套件直接使用各操作的声明。
 
-运行 `make GOWORK=off verify-routes` 按 `go.mod` 构建七个模块的 CLI 和 MCP 服务。验收用例在独立环境中分别通过真实 stdio 与 HTTP 执行，返回文档按各自公布的 JSON Schema 校验。需要保留逐操作的参数、状态和证据时运行 `python3 scripts/verify-routes.py --output DIR`。目录中每个模块的 `*.routes.json` 列出双传输对照，`*.jsonl` 保存完整回包。stdio 监听返回任务 ID，可查询和取消；HTTP 监听在原请求中返回指定轮数的结果。
+运行 `make GOWORK=off verify-routes` 按 `go.mod` 构建七个模块的 CLI 和 MCP 服务。验收用例在独立环境中分别通过真实 stdio 与 HTTP 执行，返回文档按各自公布的 JSON Schema 校验。需要保留逐操作的参数、状态和证据时运行 `python3 scripts/verify-routes.py --output DIR`。目录中每个模块的 `*.routes.json` 列出双传输对照，`*.jsonl` 保存完整回包。个人 stdio 不暴露监听任务。经独立授权的 HTTP 监听在原请求中返回指定轮数的结果。
 
 PR 的 `verify-routes` 同时验证 Baseline 的 `full` 兼容目录和 `baseline-ai` 原子目录。单跑原子验收用 `make verify-baseline-ai`。它从固定版本的 Baseline 模块读取合成备份，核对原生 CLI、stdio 和本机 HTTP 的巡检、缺证、脱敏、复验与授权边界。指定 `--output DIR` 时，原子验收摘要保存在 `DIR/baseline-ai.json`。
 
@@ -243,7 +245,7 @@ python3 scripts/verify-bam.py
 
 ## 路由与性能验收
 
-`make verify-routing` 用 56 个中文问题检查授权目录和本地搜索，另以真实 stdio 客户端核对业务结果、无效参数、人工交接和 stdout。`make verify-routes` 对照七个模块的原生 CLI；`make verify-managed` 在本机设备仿真中验证人工确认、下发、去重、回读与审计。需要比较真实模型时，使用 `make verify-routing-codex ROUTING_BASELINE=/path/to/previous/net-mcp ROUTING_REPORT=/path/to/report.json`。它会用已登录的 Codex 账号分别运行两组相同工单，仅向模型提供隔离实验环境的合成资料。
+`make verify-routing` 用冻结的 56 个中文问题分别核对开发集、留出集的前 1、3、10 项命中及澄清提示。另在 stdio 与回环 HTTP 客户端校验业务结果、无效参数、权限限制、人工交接和输出契约。排名与澄清信号单独报告，实际任务完成率另计。`make verify-routes` 对照七个模块的原生 CLI；`make verify-managed` 在本机设备仿真中验证人工确认、下发、去重、回读与审计。需要比较真实模型时，使用 `make verify-routing-codex ROUTING_BASELINE=/path/to/previous/net-mcp ROUTING_REPORT=/path/to/report.json`。它会用已登录的 Codex 账号分别运行两组相同工单，仅向模型提供隔离实验环境的合成资料。
 
 启动、响应延迟和定向采集的测量条件、分位数及复跑命令见[性能与路由验收](docs/performance.md)和[受管 HTTP 并发测量](docs/managed-http-performance.md)。
 
@@ -280,15 +282,15 @@ net-mcp --version
 
 完整目录与紧凑目录都会过滤不可调用的后续操作，包括嵌套在 `evidence` 中的建议。缺少 `collect` 授权时，客户端仍能看到离线证据缺口。授予该权限后，符合目标契约的补采建议才会出现。收到无法识别的操作状态时，服务返回 `invalid_result`。
 
-个人 stdio 默认使用紧凑目录和检索接口。Baseline 默认使用原子操作。只需要基线可指定 `--catalog baseline-ai`。依赖完整工具名的旧客户端请显式配置 `"args": ["--catalog", "full"]`。两种目录都只公布当前获权工具。需要在线采集或生成计划时，由启动进程的运维人员在客户端配置中添加 `"args": ["--allow", "collect,plan"]`。可以独立授予 `collect`、`plan`、`save`、`verify`、`sensitive_read`。监听任务使用 `collect` 授权。未授予的工具不会出现在个人目录中。查看 [Fabric 字段授权与标识符作用域](docs/fabric-coverage.md) 后重新评估现有客户端。
+个人 stdio 默认使用紧凑目录和检索接口。Baseline 默认使用原子操作。只需要基线可指定 `--catalog baseline-ai`。依赖完整工具名的旧客户端请显式配置 `"args": ["--catalog", "full"]`。两种目录都只公布当前获权工具。需要在线采集或生成计划时，由启动进程的运维人员在客户端配置中添加 `"args": ["--allow", "collect,plan"]`。可以独立授予 `collect`、`plan`、`save`、`verify`、`sensitive_read`。个人 `collect` 仅授权限定目标的同步补采。未授予的工具不会出现在个人目录中。查看 [Fabric 字段授权与标识符作用域](docs/fabric-coverage.md) 后重新评估现有客户端。
 
-通过 `netops_describe` 查看某个操作的契约。定位与巡检可传 `limit` 和 `offset`，响应的 `pagination.next_offset` 指向下一页。监听任务可通过 `netops_watch_status` 查询、`netops_watch_cancel` 取消。
+通过 `netops_describe` 查看某个操作的契约。定位与巡检可传 `limit` 和 `offset`，响应的 `pagination.next_offset` 指向下一页。持续巡检由运维人员在 CLI 上发起和管理。
 
 业务结果使用 `gatework.operation.v2`。由 `operation` 和 `result_version` 标识载荷，`request_id` 关联审计。`status` 表示调用结果，`state` 可表示业务阶段。按需读取 `result`、`evidence`、`issues` 和 `next_actions`。支持的本地查询、采集、计划和复核动作带有相应的 effect 元数据。需要人工执行的动作返回 `requires_operator` 和专业 CLI 的命令路径。工具的输入参数和领域判断与同版本的 Gatework 套件共同维护。
 
 `net-mcp --version` 查看构建版本。普通启动在标准输入输出上传输 MCP 消息，客户端关闭连接即可结束进程。
 
-`wireless_watch` 返回本地任务 ID。用 `netops_watch_status` 查看状态、完成轮数和最近一轮的结果。`netops_watch_cancel` 停止指定任务。任务属于当前 stdio 连接，客户端断开时服务器取消并等待任务结束。已结束任务保留最近 128 条状态。
+个人 stdio 不提供 `wireless_watch`、`netops_watch_status` 和 `netops_watch_cancel`。托管服务的短期采样独立检查 `watch` 与 `collect` 两项权限。
 
 ### 诊断权限
 

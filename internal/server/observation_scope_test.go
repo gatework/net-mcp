@@ -24,7 +24,7 @@ func liveService(t *testing.T, module, inventory string, watch bool) (*Managed, 
 actors:
   alice:
     - {role: viewer, modules: [wireless], permissions: [online_read]}
-    - {role: admin, modules: [baseline, swtele, fabric], permissions: [collect]}
+    - {role: admin, modules: [baseline, swtele, fabric, netops, firemon], permissions: [collect, plan, online_read]}
 `
 	if watch {
 		grants += "    - {role: admin, modules: [wireless], permissions: [collect, watch]}\n"
@@ -89,14 +89,23 @@ func TestLiveReadAdmission(t *testing.T) {
 		{"baseline", "coverage.live", "environment", "collect"},
 		{"swtele", "devices.live", "environment", "collect"},
 		{"fabric", "collect", "environment", "collect"},
+		{"netops", "collect", "environment", "collect"},
+		{"netops", "change.plan.live", "environment", "collect+plan"},
+		{"netops", "inventory.list.live", "device_filter", "online_read"},
+		{"firemon", "collect", "environment", "collect"},
+		{"firemon", "hits.collect", "environment", "collect"},
+		{"firemon", "search.live", "environment", "collect"},
 	} {
 		t.Run(tc.module, func(t *testing.T) {
 			t.Parallel()
 			m, id := liveService(t, tc.module, westDevice, false)
 			op := operator.Operation{ID: tc.module + "." + tc.route, Effect: "collect"}
+			if tc.permission == "collect+plan" {
+				op.Effect = "collect+plan"
+			}
 			rule := access{tc.permission, tc.scope}
 			for _, args := range []map[string]any{
-				{}, {"exclude": []any{"id=d2"}}, {"all": true}, {"select": []any{"site=west"}},
+				{}, {"select": []any{"id=d1"}, "cloud-target": "foreign"}, {"exclude": []any{"id=d2"}}, {"all": true}, {"select": []any{"site=west"}},
 				{"select": []any{"ip=0.0.0.0/0"}}, {"select": []any{"id=d1", "site=west"}},
 			} {
 				if _, code := m.authorizeScope(t.Context(), id, op, rule, args); code == "" {

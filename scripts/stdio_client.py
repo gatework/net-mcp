@@ -13,19 +13,28 @@ from urllib.parse import urlsplit
 _sessions = {}
 
 
-def trace(method, params, result):
-    filename = os.environ.get("GATEWORK_VERIFY_TRACE")
-    if not filename:
-        return
-    if method == "tools/list":
-        entries = [{"tool": row["name"], "schema": row["outputSchema"]} for row in result["tools"]]
-    elif method == "tools/call":
-        entries = [{"tool": params["name"], "arguments": params["arguments"], "document": result["structuredContent"]}]
-    else:
-        return
-    with open(filename, "a", encoding="utf-8") as out:
-        for entry in entries:
-            out.write(json.dumps(entry, separators=(",", ":")) + "\n")
+class Trace:
+    """Keep each client's contract local. Never write a server session ID or token."""
+    def __init__(self, transport, profile):
+        self.scope = dict(session=secrets.token_hex(12), transport=transport, profile=profile)
+        self.listed = set()
+
+    def record(self, method, params, result, started):
+        filename = os.environ.get("GATEWORK_VERIFY_TRACE")
+        if not filename:
+            return
+        if method == "tools/list":
+            entries = [{"tool": row["name"], "schema": row["outputSchema"], "input_schema": row["inputSchema"]}
+                       for row in result["tools"]]
+            self.listed.update(row["tool"] for row in entries)
+        elif method == "tools/call":
+            entries = [{"tool": params["name"], "arguments": params["arguments"], "document": result["structuredContent"],
+                        "ms": round((time.monotonic() - started)*1000)}]
+        else:
+            return
+        with open(filename, "a", encoding="utf-8") as out:
+            for entry in entries:
+                out.write(json.dumps({**self.scope, **entry}, separators=(",", ":")) + "\n")
 
 
 class Session:
@@ -83,6 +92,7 @@ def service(binary, directory, env, grants):
     ) as proc:
         try:
             _sessions[identity] = Session(proc)
+            _sessions[identity].profile = "full/" + (",".join(sorted(grants.split(","))) or "viewer")
             yield "stdio://" + identity + "/mcp/firemon", ""
         finally:
             _sessions.pop(identity, None)
@@ -99,8 +109,10 @@ class Domain:
         address = urlsplit(url)
         self.session = _sessions[address.netloc]
         self.prefix = Path(address.path).name + "_"
+        self.trace = Trace("stdio", self.session.profile)
 
     def send(self, method, params):
+        started = time.monotonic()
         if method in ("tools/list", "prompts/list"):
             kind = method.split("/")[0]
             rows = self.session.catalog if kind == "tools" else self.session.prompts
@@ -109,30 +121,17 @@ class Domain:
             result = {kind: [row for name, row in rows.items() if name.startswith(self.prefix)]}
         else:
             if method == "tools/call":
+                if os.environ.get("GATEWORK_VERIFY_TRACE") and params["name"] not in self.trace.listed:
+                    self.send("tools/list", {})
                 row = self.session.catalog[params["name"]]
                 args = dict(params["arguments"])
                 if "environment" in row["inputSchema"]["properties"]:
                     args.setdefault("environment", "lab")
                 params = {**params, "arguments": args}
             result = self.session.rpc(method, params)
-        trace(method, params, result)
+        self.trace.record(method, params, result, started)
         return result
 
-
-def watch(client, module):
-    args = {"rounds": 1, "select": ["id=ac1"]} if module == "wireless" else {"once": True}
-    ticket = client.call(module + "_watch", args)["result"]
-    task = {"id": ticket["id"]}
-    deadline = time.monotonic() + 90
-    while time.monotonic() < deadline:
-        row = client.call("netops_watch_status", task)["result"]
-        if row["state"] != "running":
-            if row["state"] != "succeeded" or row["rounds"] != 1:
-                raise RuntimeError("unexpected stdio watch result: " + str(row))
-            client.call("netops_watch_cancel", task)
-            return row
-        time.sleep(0.2)
-    raise TimeoutError("stdio watch " + module)
 
 def cli_environment(argv):
     """Compare the equivalent Cobra spellings of the environment flag."""

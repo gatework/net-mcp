@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+import urllib.parse
 
 import lab_layout
 import stdio_client
@@ -136,6 +137,9 @@ def cli_reference(binary, directory):
     return artifacts, env, snapshot
 
 
+_profiles = {}
+
+
 @contextlib.contextmanager
 def server(binary, directory, env, grants="collect,plan", module="firemon", *, ai=False, bulk=False, baseline_catalog=None):
     if os.environ.get("GATEWORK_VERIFY_TRANSPORT") == "stdio":
@@ -186,7 +190,12 @@ def server(binary, directory, env, grants="collect,plan", module="firemon", *, a
                     extra.extend(["--field", field])
             result = subprocess.run([binary, "token", "issue", "--socket", socket, "--actor", "fixture", *extra],
                                     cwd=directory, env=env, text=True, capture_output=True, check=True)
-            yield match[0], json.loads(result.stdout)["secret"]
+            key = urllib.parse.urlsplit(match[0]).netloc
+            _profiles[key] = "full/" + ("ai" if ai else "bulk" if bulk else "admin" if grants else "viewer")
+            try:
+                yield match[0], json.loads(result.stdout)["secret"]
+            finally:
+                _profiles.pop(key, None)
         finally:
             process.terminate()
             try:
@@ -202,6 +211,7 @@ class MCP:
         self.stdio = stdio_client.Domain(url) if url.startswith("stdio://") else None
         if self.stdio:
             return
+        self.trace = stdio_client.Trace("http", _profiles.get(urllib.parse.urlsplit(url).netloc, "managed"))
         self.request = 0
         self.headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                         "Authorization": "Bearer " + token}
@@ -213,6 +223,9 @@ class MCP:
     def send(self, method, params, notify=False):
         if self.stdio:
             return self.stdio.send(method, params)
+        if method == "tools/call" and os.environ.get("GATEWORK_VERIFY_TRACE") and params["name"] not in self.trace.listed:
+            self.tool_schemas()
+        started = time.monotonic()
         msg = {"jsonrpc": "2.0", "method": method, "params": params}
         if not notify:
             self.request += 1
@@ -231,7 +244,7 @@ class MCP:
                 doc = json.loads(body)
         require("result" in doc, f"{method} returned {doc.get('error')}")
         result = doc["result"]
-        stdio_client.trace(method, params, result)
+        self.trace.record(method, params, result, started)
         return result
 
     def tool_schemas(self):
@@ -362,6 +375,10 @@ def check_modes(client, snapshot):
     doc = client.call("firemon_search", args)
     require_result(doc, "firemon.search", 5)
     require(doc["result"]["evaluation_mode"] == "strict", "omitted strict did not reach provider")
+    explanation = client.call("firemon_search", {**args, "explain": True})
+    require(explanation["result"]["verdict"] == doc["result"]["verdict"] and
+            explanation["result"]["decision_details"] and not doc["result"].get("decision_details"),
+            "explanation missing or changed verdict")
     explicit = client.call("firemon_search", {**args, "strict": False})
     require_result(explicit, "firemon.search", 5)
     require(explicit["result"]["evaluation_mode"] == "inferred", "explicit inference was ignored")
@@ -481,6 +498,11 @@ def cloud_comparison(client, binary, env, directory, artifacts):
             "cloud plan replay changed the exported digest")
     verify = client.call("firemon_order_verify", {"file": package})
     require(verify["status"] == "needs_review", "cloud order missing execution evidence was accepted")
+    if peer := os.environ.get("GATEWORK_CLOUD_PEER"):
+        subprocess.run([peer, env["GATEWORK_HOME"], artifacts / package, order["digest"]], check=True, env=env)
+        undo = client.call("firemon_change_cloud_rollback", {"rollback-of": order["digest"]})
+        require(undo["status"] == "ok" and undo["result"]["rollback_of"] == order["digest"]
+                and "loopback-rule" in undo["result"]["forward"], "rollback lost the executed plan or receipt")
     hybrid = {"device-config": "backups/LAB-192.0.2.30.txt", "cloud-snapshot": "cloud.json",
               "src": "10.0.0.7", "dst": "203.0.113.80", "service": "tcp/80"}
     flags = [arg for k, v in hybrid.items() for arg in ("--" + k, str(artifacts / v) if k in ("device-config", "cloud-snapshot") else v)]
@@ -554,7 +576,11 @@ def check_live(net_mcp, firemon, fixture, directory, managed=None):
             proof = managed(env, digest, path)
         require_result(proof, "firemon.change.verify", 5)
         receipt = proof["result"]
-        require(proof["status"] == "needs_review" and receipt["status"] == "incomplete"
+        # The failed write is settled after readback. The result is incomplete,
+        # with a confirmed baseline archive and no retry of the rejected write.
+        require(proof["status"] == "partial" and receipt["status"] == "incomplete"
+                and receipt["observation"] == "baseline" and receipt["failure"] == "unconfirmed"
+                and receipt["archive"] == "confirmed" and receipt["settled"] is True
                 and receipt["operation"] == "verify" and receipt["readback"] == "confirmed"
                 and receipt["writes"] == "skipped" and receipt["execution"]["observed"] == planned["result"]["baseline"],
                 "readback should retain the original observation and report the missing change")

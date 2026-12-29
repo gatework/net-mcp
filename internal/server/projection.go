@@ -10,6 +10,7 @@ import (
 
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/netops/v2/operator"
+	wireless "github.com/gatework/wireless/operator"
 )
 
 // View returns only the operations permitted to this request. Cached views
@@ -51,6 +52,11 @@ func (m *Managed) buildProjection(key security.CatalogAccess) (*projection, erro
 	for _, op := range m.registry.Operations() {
 		if !m.visibleIn(key, op) {
 			continue
+		}
+		// registry.Operations returns independent descriptors. Restrict the
+		// result before projecting away the sensitive opt-in argument.
+		if m.module == "wireless" && !args.wirelessSensitive {
+			wireless.RestrictResultSchema(&op)
 		}
 		projected, ok := args.project(op)
 		if ok {
@@ -97,15 +103,15 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 		}
 	}
 	switch a.Scope {
-	case "uplink_sources":
-		return m.module == "netops" && a.Permission == "sensitive_read" && key.Allows("swtele", "read", true)
-	case "port_sources":
-		// Only redacted runtime facts leave the join. Reading configuration
-		// requires independent sensitive access to Baseline.
-		return m.module == "netops" && a.Permission == "sensitive_read" &&
-			key.Allows("baseline", "sensitive_read", true) && key.Allows("swtele", "read", true)
 	case "cross_module":
 		return fullCoverage(key, a.Permission)
+	case "port_sources":
+		if !key.Allows("baseline", "sensitive_read", true) {
+			return false
+		}
+		fallthrough
+	case "uplink_sources":
+		return m.module == "netops" && a.Permission == "sensitive_read" && key.Allows("swtele", "sensitive_read", true)
 	case "diagnostic_sources":
 		if !key.Allows("baseline", a.Permission, true) {
 			return false
