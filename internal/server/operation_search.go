@@ -140,7 +140,7 @@ var taskTerms = map[string]string{
 	"netops.locate":             "跨模块定位 历史观测 IP MAC 综合定位 两边位置证据",
 	"netops.clock.check":        "NTP 时钟同步 时间源 配置核对 时钟偏移 stratum clock offset",
 	"netops.access.check":       "有线准入 接入口认证 授权会话 802.1X dot1x MAB 接入认证",
-	"netops.uplink.check":       "上联口质量 两批次 CRC 输入错误增量 邻居 聚合变化 计数器清零",
+	"netops.uplink.check":       "上联口质量 上联差错 两批次 输入错误增量 邻居 聚合变化 计数器清零",
 	"netops.port.check":         "端口运行状态 基线配置 shutdown 管理状态 链路断开 单接口观测",
 	"netops.diagnose":           "终端接入排障 认证失败 授权 VLAN 无线关联 接口故障 基线诊断",
 	"netops.path":               "跨域路径 两端路径 端到端路径 跨模块路径",
@@ -148,7 +148,7 @@ var taskTerms = map[string]string{
 	"netops.inventory.list":     "环境设备清单 列出资产 设备列表",
 	"swtele.ledger.list":        "已发布批次 最新台账",
 	"swtele.ledger.diff":        "比较批次 接口变化 台账对比",
-	"swtele.errors":             "CRC FCS 丢包 丢弃 错包 接口错误 误码 输入错误 输出错误",
+	"swtele.errors":             "CRC FCS 丢包 丢弃 错包 接口错误 误码 输入错误 输出错误 收发错误",
 	"wireless.model":            "固定批次 控制器概览 AP 状态 射频利用率 实测利用率下限 最小实测利用率 弱信号阈值 精确 MAC IP ap_key",
 	"wireless.current":          "无线采集 最新观测 维度来源 缺测",
 	"wireless.refresh":          "定向补采无线数据 按维度补采 限定控制器",
@@ -271,16 +271,17 @@ func searchTerms(text string) []string {
 }
 
 type searchHit struct {
-	Operation    string         `json:"operation"`
-	Tool         string         `json:"tool"`
-	Source       string         `json:"source"`
-	Description  string         `json:"description"`
-	Effect       string         `json:"effect"`
-	Permission   string         `json:"permission,omitempty"`
-	Required     any            `json:"required,omitempty"`
-	InputSchema  map[string]any `json:"input_schema"`
-	OutputSchema map[string]any `json:"output_schema,omitempty"`
-	Usage        string         `json:"usage,omitempty"`
+	Operation        string         `json:"operation"`
+	Tool             string         `json:"tool"`
+	Source           string         `json:"source"`
+	Description      string         `json:"description"`
+	Effect           string         `json:"effect"`
+	Permission       string         `json:"permission,omitempty"`
+	Required         any            `json:"required,omitempty"`
+	InputSchema      map[string]any `json:"input_schema"`
+	OutputSchema     map[string]any `json:"output_schema,omitempty"`
+	WireOutputSchema map[string]any `json:"wire_output_schema,omitempty"`
+	Usage            string         `json:"usage,omitempty"`
 }
 
 func (e catalogEntry) hit() searchHit {
@@ -308,6 +309,9 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 	if exact, ok := idx.byID[q]; ok {
 		hit := exact.hit()
 		hit.OutputSchema = exact.op.OutputSchema
+		// A rejected call can fail before the native result version exists.
+		// Keep the native contract and expose the transport envelope separately.
+		hit.WireOutputSchema = wireSchema(exact.op.OutputSchema)
 		return searchResult{Matches: []searchHit{hit}}
 	}
 	result := searchResult{Matches: []searchHit{}}
@@ -341,7 +345,9 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 	for _, r := range ranks[:min(limit, len(ranks))] {
 		result.Matches = append(result.Matches, idx.byID[r.id].hit())
 	}
-	if len(ranks) == 0 {
+	if missingContext.MatchString(q) {
+		result.Clarification = "请补充目标设备、地址或操作范围。复核变更时请提供所属系统和工单或回执编号。"
+	} else if len(ranks) == 0 {
 		result.Clarification = "要查询哪个设备、数据来源或运维事项？"
 	} else if len(ranks) > 1 {
 		first, _, _ := strings.Cut(ranks[0].id, ".")
@@ -354,6 +360,13 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 	}
 	return result
 }
+
+// Explicitly missing input overrides a confident vocabulary match. A device
+// missing from the evidence, in contrast, is often the subject of the query.
+var missingContext = regexp.MustCompile(
+	`先(请|帮我)?确认(范围|对象|目标)|` +
+		`(我|地址|目标|范围|系统名|设备名|工单号|回执号)(还|尚)?(没|未)(有)?(告诉|提供|说明|给出|说清)|(还|尚)(没|未)(有)?告诉|` +
+		`(都|我|还|尚)(没|未)(有)?(说|设备名|系统名|交换机名|接口号|工单号|回执号)`)
 
 func explicitlyOffline(q string) bool {
 	for _, phrase := range []string{"离线查询", "离线查看", "离线复查", "离线回放", "固定批次", "只看历史", "仅用已有", "不要刷新", "不要采集", "不要联网", "不访问设备", "不联网"} {

@@ -19,7 +19,12 @@ func TestCrossEndpointSuggestionUsesTargetScope(t *testing.T) {
 	if err := os.WriteFile(policyPath, []byte("environment: lab\nactors: {operator: [{role: admin, modules: [wireless], scope: [site=west]}], observer: [{role: viewer, modules: [wireless]}]}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	policy, err := security.LoadPolicy(policyPath)
+	store, err := security.Open(t.Context(), filepath.Join(dir, "security.sqlite"), "lab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	policy, err := store.LoadPolicy(policyPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +42,7 @@ func TestCrossEndpointSuggestionUsesTargetScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	from := &Managed{module: "netops"}
-	target := &Managed{module: "wireless", inventory: inv, registry: reg, access: map[string]access{op.ID: {"collect", "inventory"}}, ceiling: map[string]bool{"collect": true}}
+	target := &Managed{store: store, policyPath: policyPath, module: "wireless", inventory: inv, registry: reg, access: map[string]access{op.ID: {"collect", "inventory"}}, ceiling: map[string]bool{"collect": true}}
 	BindCatalogs(map[string]*Managed{"/mcp/netops": from, "/mcp/wireless": target}, "lab", nil)
 	for _, tc := range []struct {
 		actor, env, selector string
@@ -50,7 +55,11 @@ func TestCrossEndpointSuggestionUsesTargetScope(t *testing.T) {
 	} {
 		args := map[string]any{"select": []any{tc.selector}, "rounds": tc.rounds, "environment": tc.env}
 		row := map[string]any{"operation": op.ID, "arguments": args, "http": map[string]any{"endpoint": "/mcp/wireless", "tool": "wireless_health_collect", "arguments": map[string]any{"select": []any{tc.selector}, "rounds": tc.rounds}}}
-		id := Identity{Policy: policy, Token: security.Token{Actor: tc.actor, Environment: "lab", ExpiresAt: time.Now().Add(time.Hour)}}
+		token, _, err := store.Issue(t.Context(), "reviewer", tc.actor, security.Limits{}, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := Identity{Policy: policy, Token: token}
 		if got := from.projectSuggestion(t.Context(), id, row); got != tc.want {
 			t.Fatalf("%+v: %t", tc, got)
 		}

@@ -53,9 +53,10 @@ def verify(args, work):
     work.mkdir(parents=True, exist_ok=True)
     binary = work / "bin"
     binary.mkdir(exist_ok=True)
-    packages = ["./cmd/net-mcp", "./testdata/routefixture"]
+    fixtures = ["./testdata/routefixture"]
     if any(name != "baseline-ai" for name in args.domains):
-        packages += ["./testdata/routecheck", "./testdata/stoneos"]
+        fixtures += ["./testdata/routecheck", "./testdata/stoneos"]
+    packages = []
     modules = {}
     for name in dict.fromkeys("baseline" if d == "baseline-ai" else d for d in args.domains):
         module = "github.com/gatework/" + ({"netops": "netops-cli", "bam": "bam-cli"}.get(name, name))
@@ -63,12 +64,22 @@ def verify(args, work):
         modules[name] = module
     if {"fabric", "bam", "wireless"}.intersection(args.domains) and "netops" not in args.domains:
         packages.append("github.com/gatework/netops-cli/cmd/netops")
-    go("build", "-trimpath", "-o", str(binary) + os.sep, *packages)
+    if args.bin_dir:
+        go("build", "-trimpath", "-o", str(binary) + os.sep, *fixtures)
+        for name in {"net-mcp", *(pkg.split("/")[-1] for pkg in packages)}:
+            target = (args.bin_dir / name).resolve(strict=True)
+            link = binary / name
+            if link.is_symlink():
+                link.unlink()
+            link.symlink_to(target)
+    else:
+        go("build", "-trimpath", "-o", str(binary) + os.sep, "./cmd/net-mcp", *fixtures, *packages)
     sources = {name: go("list", "-m", "-f", "{{.Dir}}", module) for name, module in modules.items()}
-    for name in args.domains:
+
+    def verify_domain(name):
         if name == "baseline-ai":
             verify_baseline_ai(binary, sources["baseline"], args.load)
-            continue
+            return
         if name == "netops":
             command = ["scripts/verify-netops-routes.py", "--cli", binary / name, "--fixture",
                        binary / "routefixture", "--ssh", binary / "stoneos"]
@@ -112,6 +123,12 @@ def verify(args, work):
         report["unexercised"] = {t: sorted(catalogs[t] - set(coverage[t])) for t in catalogs}
         (work / (name + ".routes.json")).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
 
+    # All stateful work is done in child processes with separate temporary
+    # homes. Deduplicate domain arguments before opening their trace files.
+    with ThreadPoolExecutor(max_workers=3 if args.parallel_domains else 1) as pool:
+        for _ in pool.map(verify_domain, dict.fromkeys(args.domains)):
+            pass
+
 
 def outcomes(name, trace):
     results = {}
@@ -135,24 +152,20 @@ def outcomes(name, trace):
 
 def compare(name, catalogs, by_transport):
     http, stdio = by_transport["http"], by_transport["stdio"]
-    stdio_only = {"netops_watch_status", "netops_watch_cancel"} if name == "netops" else set()
-    # Only the managed HTTP fixture has the bulk collection grant. Require
-    # all four routes there and reject any of them on personal stdio.
-    http_only = ({"fabric_collection_plan", "fabric_collection_submit",
-                  "fabric_collection_status", "fabric_collection_cancel"} if name == "fabric" else set())
+    # Only the managed HTTP fixture has bulk and watch grants.
+    http_only = {
+        "fabric": {"fabric_collection_plan", "fabric_collection_submit",
+                   "fabric_collection_status", "fabric_collection_cancel"},
+        "wireless": {"wireless_watch"},
+    }.get(name, set())
     for label, left, right in (("catalogs", catalogs["http"], catalogs["stdio"]),
                                ("successful operations", set(http), set(stdio))):
-        if right - left != stdio_only or left - right != http_only:
+        if right - left or left - right != http_only:
             raise RuntimeError(f"{name}: transport {label} differ: {sorted(left ^ right)}")
     for tool in http.keys() & stdio.keys():
         http_shapes = {(doc["schema"], doc["operation"], doc["result_version"], doc["status"]) for doc in http[tool]}
         stdio_shapes = {(doc["schema"], doc["operation"], doc["result_version"], doc["status"]) for doc in stdio[tool]}
-        # HTTP watch returns the completed samples, including partial rounds.
-        # Stdio returns a ticket; callers retrieve the outcome separately.
-        if tool == "wireless_watch":
-            if not http_shapes.intersection(stdio_shapes):
-                raise RuntimeError(f"{tool}: incompatible watch results: {http_shapes} vs {stdio_shapes}")
-        elif http_shapes != stdio_shapes:
+        if http_shapes != stdio_shapes:
             raise RuntimeError(f"{tool}: response schema or status differs: {http_shapes} vs {stdio_shapes}")
     return {"schema": "gatework.route-verification.v1", "domain": name,
             "advertised": {t: len(tools) for t, tools in catalogs.items()}, "routes": [
@@ -161,8 +174,10 @@ def compare(name, catalogs, by_transport):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin-dir", type=Path, help="use the selected suite binaries with freshly built test helpers")
     parser.add_argument("--domains", nargs="+", choices=DOMAINS, default=DOMAINS)
     parser.add_argument("--load", action="store_true", help="measure concurrent baseline-ai or netops port queries")
+    parser.add_argument("--parallel-domains", action="store_true", help="verify up to three isolated domains at once")
     parser.add_argument("--parallel-transports", action="store_true", help="run isolated stdio and HTTP fixtures concurrently")
     parser.add_argument("--output", type=Path, help="retain the per-domain JSONL fixture evidence and binaries")
     args = parser.parse_args()

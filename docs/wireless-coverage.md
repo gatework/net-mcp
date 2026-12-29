@@ -6,13 +6,13 @@
 
 | 原生入口 | MCP 工具 | 输入与结果 |
 | --- | --- | --- |
-| 根查询、`find`、`client` | `lookup`、`find`、`client` | 用 IP 或 MAC 查询。可在单独授权后按账号查询。保留候选终端、控制器、接入 VLAN、会话和证据缺口。 |
+| 根查询、`find`、`client` | `lookup`、`find`、`client` | 用 IP 或完整 MAC 查询。`find` 还支持网段。账号、AP 名或 MAC 片段查询须使用具备 `sensitive_read` 的 HTTP 会话，并显式传入 `include_sensitive: true`。保留候选终端、控制器、接入 VLAN、会话和证据缺口。 |
 | `ap`、`roam`、`auth` | 同名工具 | AP 列表和详情均可按弱信号筛选。按名称查询需敏感读取授权。漫游支持单个终端和时间窗。认证支持方式、账号、SSID、VLAN，可分别核查初始和授权 VLAN。 |
 | `rf`、`conflicts`、`summary`、`health`、`block list` | 同名工具，黑名单为 `block_list` | 查射频排行、地址冲突、全网分布、巡检规则与静态黑名单。以上三行的 11 种查询各有一个 `_live` 工具，HTTP 要求 `online_read`，stdio 要求 `collect`，都必须传非空的 `select` 限定控制器。 |
 | `status`、`snapshot list/show`、`cache status` | `status`、`snapshot_list`、`snapshot_show`、`cache_status` | 列表和详情按环境、平台和清单身份过滤。按同范围成员的 `observed_at` 选择快照，在后续读取中传同一 `snapshot`。成员缺测可从逐命令回执检查。 |
 | `collect`、`cache refresh`、`health --collect` | `collect_preview`、`collect`、`cache_refresh`、`health_collect` | 交互执行要求非空 `select`，不接受 `all`。可预览采集范围，按维度或新鲜度采集、刷新缓存、采集并巡检。采集支持 `export` 输出运行回显工件。 |
 | `cache import/prune`、`settings show/validate/import` | `cache_import_preview`、`cache_prune`、`settings_show`、`settings_validate`、`settings_import_preview`、`settings_import` | 用环境内相对工件路径预览或校验。正式回显导入由操作员通过本地 CLI 完成。清理缓存和正式安装设置返回人工命令。 |
-| `watch` | `watch` | 传入非空 `select`，不接受 `all`。HTTP 同步返回已完成和失败的轮数，默认一轮，可显式指定正整数。CLI 机器输出必须传正数 `--rounds`，结束时输出一份 JSON。最短间隔 30 秒。stdio 通过连接所属任务票据查询和取消。 |
+| `watch` | `watch` | 传入非空 `select`，不接受 `all`。HTTP 同步返回已完成和失败的轮数，默认一轮，可显式指定正整数。CLI 机器输出必须传正数 `--rounds`，结束时输出一份 JSON。最短间隔 30 秒。个人 stdio 不提供监听或后台任务控制。 |
 | `change --plan/--show` | `change_plan`、`change_show` | 离线设计 `kick`、`block` 或 `unblock`。通过 `target`、`targets` 或相对路径 `file` 提供目标，`all` 仅接受明确的多目标，不能解决身份冲突。黑名单操作的 `save` 表示将持久化列入待审计划。按摘要核对每一步及依赖。 |
 | `change --apply/--verify` | `change_apply`、`change_verify` | 以 64 位计划摘要获取含相同确认值的人工 CLI 命令。执行后用 32 位执行 ID 及 `verify` 授权回读。命令细节在本机审阅。运行态、保存应答和启动配置独立核验。仅收到保存应答时仍为 `needs_review`，人工 CLI 退出 4。 |
 | `timeline`、`trend` | 同名工具 | 按选定控制器的观测时间回放。采样缺口、身份冲突和离线会中断漫游推断。 |
@@ -45,7 +45,7 @@
 {"name":"netops_operation_read","arguments":{"operation":"wireless.client.diagnose","arguments":{"collection_id":"BATCH","target":"192.0.2.10"}}}
 ```
 
-`wireless_current` 仍要求完整环境读取权限。显式补采 `wireless_refresh` 需要覆盖所选设备与维度的采集权限和正向选择器，服务校验清单身份和设备数量。交互采集或监听必须明确指定目标，全量采集走托管任务。升级时先核对 `result_version`，采集和预览为 3，缓存刷新和监听为 2。stdio 监听仍先返回作业票据。
+`wireless_current` 仍要求完整环境读取权限。显式补采 `wireless_refresh` 需要覆盖所选设备与维度的采集权限和正向选择器，服务校验清单身份和设备数量。交互采集或监听必须明确指定目标，全量采集走托管任务。升级时先核对 `result_version`，采集和预览为 3，缓存刷新和监听为 2。个人 stdio 仅可按授权同步补采。
 
 站点用户可在授权范围内使用 18 项对象查询。原有完整批次查询按原权限执行。定向补采的目标、能力、授权与回执见[采集契约](atomic-evidence.md)。下钻和续页使用返回的 `next_actions`，紧凑入口读取 `_meta["gatework.dev/next_actions"]`。同 IP 多候选须保留原始目标。两次巡检间的 `incomparable` 不能关闭风险。
 

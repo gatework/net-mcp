@@ -3,18 +3,19 @@ module github.com/gatework/net-mcp
 go 1.27.0
 
 require (
-	github.com/gatework/bam-cli v0.9.1
-	github.com/gatework/baseline v0.25.0
-	github.com/gatework/fabric v0.33.0
-	github.com/gatework/firemon v0.34.1
+	github.com/gatework/bam-cli v0.10.0
+	github.com/gatework/baseline v0.26.0
+	github.com/gatework/fabric v0.34.0
+	github.com/gatework/firemon v0.35.0
 	github.com/gatework/go-netdisco v0.5.1
 	github.com/gatework/go-zabbix v0.11.1
-	github.com/gatework/netops-cli v0.22.0
-	github.com/gatework/netops/v2 v2.10.0
-	github.com/gatework/swtele v0.27.0
-	github.com/gatework/wireless v0.28.0
+	github.com/gatework/netops-cli v0.23.0
+	github.com/gatework/netops/v2 v2.12.0
+	github.com/gatework/swtele v0.28.0
+	github.com/gatework/wireless v0.30.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/spf13/cobra v1.10.2
+	github.com/spf13/pflag v1.1.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/oauth2 v0.35.0
 	golang.org/x/sys v0.50.0
@@ -47,8 +48,8 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/gatework/bam v0.7.0 // indirect
 	github.com/gatework/expect v0.12.1 // indirect
-	github.com/gatework/net-connector v0.31.1 // indirect
-	github.com/gatework/netparse v0.5.1 // indirect
+	github.com/gatework/net-connector v0.32.0 // indirect
+	github.com/gatework/netparse v0.6.0 // indirect
 	github.com/gobwas/glob v1.1.0 // indirect
 	github.com/gofrs/flock v0.13.2 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
@@ -80,7 +81,6 @@ require (
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/sirikothe/gotextfsm v1.2.0 // indirect
 	github.com/skeema/knownhosts v1.3.3 // indirect
-	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/tiendc/go-deepcopy v1.7.2 // indirect
 	github.com/tjfoc/gmsm v1.4.1 // indirect
 	github.com/xuri/efp v0.0.3-0.20260924042702-217b81952dec // indirect

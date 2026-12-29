@@ -19,9 +19,18 @@ func runCommand(ctx context.Context, args []string, out, diag io.Writer) int {
 	i := commandIndex(args)
 	if i < len(args) {
 		switch args[i] {
-		case "--version", "--help", "-h":
+		case "--help", "-h":
+			if querycli.JSONRequested(args) {
+				return querycli.TopicHelp(ctx, helpTree(), out, diag)
+			}
+		case "--version":
 			if querycli.JSONRequested(args) {
 				return querycli.Run(ctx, "net-mcp", args, out, diag)
+			}
+		case "serve":
+			if i+1 < len(args) && (args[i+1] == "--help" || args[i+1] == "-h") && querycli.JSONRequested(args) {
+				topic, _, _ := helpTree().Find([]string{"serve"})
+				return querycli.TopicHelp(ctx, topic, out, diag)
 			}
 		case "suite":
 			return suiteStatus(ctx, args, out, diag)
@@ -86,7 +95,7 @@ func commandIndex(args []string) int {
 		switch key {
 		case "--json", "-json":
 			i++
-		case "--format", "-format", "--config", "--profile", "--json-contract":
+		case "--format", "-format", "--config", "--profile":
 			i++
 			if !inline && i < len(args) {
 				i++

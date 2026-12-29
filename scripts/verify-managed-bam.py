@@ -106,9 +106,9 @@ def backend(directory):
         yield api, cert
 
 
-def exercise(directory, binary=None):
+def exercise(directory, binary=None, cli=None):
     binary = binary or managed["build"](directory, "./cmd/net-mcp", "net-mcp")
-    cli = managed["build"](directory, "github.com/gatework/bam-cli/cmd/bam", "bam")
+    cli = cli or managed["build"](directory, "github.com/gatework/bam-cli/cmd/bam", "bam")
     with backend(directory) as (api, cert):
         env = bam["lab"](directory, api.server_port, cert)
         conf = lab_layout.config(directory)
@@ -122,6 +122,7 @@ def exercise(directory, binary=None):
                  ("dns-txt-ttl", 82, "example.test", "120", ["--view", "10"])]
         with managed["service"](binary, env, directory, "bam") as (url, socket, token):
             admin = managed["MCP"](url, token("alice"))
+            admin.tools()
             limited = managed["MCP"](url, token("alice", "--scope", "id=bam"))
             for index, (kind, oid, scope, value, extra) in enumerate(specs):
                 plan = bam["native"](cli, env, "change", "--environment", "lab", "--plan", "--object", kind,

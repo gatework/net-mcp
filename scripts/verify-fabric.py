@@ -61,8 +61,10 @@ regions:
 
 def env_for(directory):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("FABRIC_", "GATEWORK_", "NET_MCP_", "NC_"))}
+    # Rollback planning binds the requester. A private fixture must neither
+    # depend on a login shell nor record the operator's real account.
     env.update(GATEWORK_HOME=str(lab_layout.root(directory)),
-               GATEWORK_ENVIRONMENT="lab")
+               GATEWORK_ENVIRONMENT="lab", USER="fixture-cli")
     return env
 
 
@@ -222,7 +224,8 @@ def route_checks(client, binary):
 def json_result(client, name, args):
     reply = client.send("tools/call", {"name": "fabric_" + name, "arguments": args})
     data = reply.get("structuredContent") or {}
-    require("result" in data, f"{name} missing CLI result: {str(reply)[:600]}")
+    require(data.get("result") is not None,
+            f"{name} returned no business result: status={data.get('status')} issues={data.get('issues')}")
     return data["result"]
 
 
@@ -247,11 +250,15 @@ def compare_offline(client, binary, directory, snapshot):
         require(actual == expected, f"CLI/MCP disagreement for {name}: {str(actual)[:300]} / {str(expected)[:300]}")
     for name in ("cache_status", "snapshot_list", "settings_show", "settings_validate"):
         actual = json_result(client, name, {})
-        require(actual == native(binary, directory, *name.split("_"), "--environment", "lab"), f"CLI/MCP disagreement for {name}")
+        expected = native(binary, directory, *name.split("_"), "--environment", "lab")
+        if name == "cache_status":
+            lab_layout.stable_windows(actual)
+            lab_layout.stable_windows(expected)
+        require(actual == expected, f"CLI/MCP disagreement for {name}")
     config = lab_layout.config(directory) / "fabric.yml"
     old = config.read_bytes()
     candidate = "candidate-settings.yml"
-    (artifact_dir(directory) / candidate).write_text("parallel: 2\n")
+    (artifact_dir(directory) / candidate).write_text("intent: intent.yaml\n")
     settings_preview = client.call("fabric_settings_import_preview", {"file": candidate, "replace": True})
     require(settings_preview["status"] == "ok" and config.read_bytes() == old and not config.is_symlink(),
             "settings import preview changed the installed file or failed")
@@ -526,17 +533,21 @@ def managed_collection(net_mcp, directory, env, commands):
     print("Fabric: managed compact preview, cancel, submit, status and retry eligibility verified", flush=True)
 
 
+def add_routing_responses(capture):
+    for i, (command, output) in enumerate((
+        ("show bgp ipv4 unicast summary vrf all", "BGP summary information for VRF PROD"),
+        ("show ip route summary vrf all", "IP Route Table for VRF PROD")), 20):
+        (capture / f"{i}.json").write_text(json.dumps({"command": command}))
+        (capture / f"{i}.txt").write_text(output)
+
+
 def live_ssh(net_mcp, binary, fixture, directory, source):
     env = setup(directory, source, live=True)
     artifacts = artifact_dir(directory)
     capture = artifacts / "captures/127.0.0.1"
     snapshot = import_fixture(binary, directory)
     settings(directory, snapshot)
-    for i, (command, output) in enumerate((
-        ("show bgp ipv4 unicast summary vrf all", "BGP summary information for VRF PROD"),
-        ("show ip route summary vrf all", "IP Route Table for VRF PROD")), 20):
-        (capture / f"{i}.json").write_text(json.dumps({"command": command}))
-        (capture / f"{i}.txt").write_text(output)
+    add_routing_responses(capture)
     with (directory / "ssh-commands.log").open("w+") as trace:
         lab = subprocess.Popen([fixture, "--nxos-wiring", capture], stdout=subprocess.PIPE, stderr=trace, text=True,
                                env=dict(os.environ, FIXTURE_DISCONNECT_CDP_ONCE="1"))
@@ -605,6 +616,9 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
                 require(proof["plan_id"] == plan and proof["switches"][0]["status"] == "verified",
                         f"online switch verification failed: {proof}")
                 restore = json_result(client, "change_rollback_plan", {"rollback-from": execution, "switch": [host]})
+                expected_actor = env["USER"] if client.stdio else "fixture"
+                require(restore["change"]["requester"] == expected_actor,
+                        "recovery plan requester differs from the authenticated principal")
                 require(restore["id"] != plan and restore["items"][0]["summary"] == {"restore checkpoint": 1},
                         "missing independent recovery plan")
                 trace.seek(start)

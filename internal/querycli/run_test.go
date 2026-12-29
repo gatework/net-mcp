@@ -48,22 +48,8 @@ func runJSON(t *testing.T, name string, want int, argv ...string) object {
 func TestQueryJSONContract(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"netdisco", "zabbix", "net-mcp"} {
-		for _, tc := range []struct {
-			args           string
-			code           int
-			status, schema string
-		}{
-			{"--version --json-contract=v1 --json", term.ExitOK, "ok", "cli.version.v1"},
-			{"--json-contract v1 --format=json --help", term.ExitOK, "ok", "cli.help.v1"},
-			{"--json-contract=v1 bad-command --json", term.ExitUsage, "error", "cli.query.error.v1"},
-		} {
-			var out bytes.Buffer
-			code := Run(t.Context(), name, strings.Fields(tc.args), &out, io.Discard)
-			var doc object
-			if code != tc.code || json.Unmarshal(out.Bytes(), &doc) != nil || len(doc) != 6 || doc["status"] != tc.status || doc["schema"] != tc.schema {
-				t.Errorf("%s %s: code %d, output %s", name, tc.args, code, &out)
-			}
-		}
+		runJSON(t, name, term.ExitUsage, "--json-contract=v1", "--json", "--help")
+		runJSON(t, name, term.ExitUsage, "--json-contract", "v1", "--format=json")
 		runJSON(t, name, term.ExitUsage, "--json-contract=v3", "--json", "--help")
 	}
 }
@@ -194,9 +180,7 @@ func TestProfileStreamableHTTP(t *testing.T) {
 			t.Error("wrong arguments", args)
 		}
 		doc := success("zabbix.host.get", object{"host_id": "101", "host": "leaf", "name": "leaf", "collecting": true, "maintenance": "0"})
-		if called.Load() > 1 {
-			doc = term.OperationDocument("zabbix.host.get", "service-request", doc)
-		}
+		doc = term.OperationDocument("zabbix.host.get", "service-request", doc)
 		return &mcp.CallToolResult{StructuredContent: doc, Content: []mcp.Content{&mcp.TextContent{Text: "fixture-secret"}}}, nil
 	})
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
@@ -215,21 +199,13 @@ func TestProfileStreamableHTTP(t *testing.T) {
 	if doc["operation"] != "zabbix.host.get" || !strings.Contains(fmt.Sprint(doc), "leaf") {
 		t.Fatal(doc)
 	}
-	doc = runJSON(t, "zabbix", term.ExitOK, append(argv, "--json-contract=v2")...)
 	if doc["request_id"] != "service-request" {
 		t.Fatal("lost server request identity", doc)
 	}
-	var out bytes.Buffer
-	if Run(t.Context(), "zabbix", append(argv, "--json-contract=v1"), &out, io.Discard) != term.ExitOK {
-		t.Fatal(&out)
-	}
-	var legacy object
-	if json.Unmarshal(out.Bytes(), &legacy) != nil || len(legacy) != 6 || legacy["schema"] != "zabbix.host.get.v1" || legacy["status"] != "ok" {
-		t.Fatal(&out)
-	}
+	runJSON(t, "zabbix", term.ExitUsage, append(argv, "--json-contract=v1")...)
 	t.Setenv("NET_MCP_BEARER_TOKEN", "")
 	runJSON(t, "zabbix", term.ExitUsage, argv...)
-	if called.Load() != 3 {
+	if called.Load() != 1 {
 		t.Error(called.Load())
 	}
 }
@@ -254,18 +230,6 @@ func TestProfileRefusesRedirect(t *testing.T) {
 	}
 }
 
-func TestQueryExitCodes(t *testing.T) {
-	t.Parallel()
-	for status, want := range map[string]int{
-		"ok": term.ExitOK, "error": term.ExitError, "findings": term.ExitFindings,
-		"partial": term.ExitUndecided, "incomplete": term.ExitUndecided, "needs_review": term.ExitUndecided,
-	} {
-		if got := exitCode(status, ""); got != want {
-			t.Errorf("%s exit = %d, want %d", status, got, want)
-		}
-	}
-}
-
 func TestInvalidRemoteReply(t *testing.T) {
 	t.Parallel()
 	in := new(invocation)
@@ -284,6 +248,7 @@ func TestInvalidRemoteReply(t *testing.T) {
 		v2("operation", "other.tool"), v2("result_version", 2),
 		v2("request_id", ""), v2("status", "denied"), v2("status", "unknown"),
 		{StructuredContent: success("other.tool", object{})},
+		{StructuredContent: success("zabbix.host.get", object{})},
 		{StructuredContent: success("zabbix.host.get", object{}), IsError: true},
 	} {
 		if _, err := in.validateReply(reply); err == nil {
@@ -306,7 +271,7 @@ func TestManagedDiagnosticMetadata(t *testing.T) {
 	if err := os.MkdirAll(conf, 0700); err != nil {
 		t.Fatal(err)
 	}
-	configFile(t, root, "gatework.yml", "layout_version: 3\nlogging: {file: {enabled: true}}\n")
+	configFile(t, root, "gatework.yml", "layout_version: 4\nlogging: {file: {enabled: true}}\n")
 	configFile(t, conf, "net-mcp.yml", "version: 1\nprofiles: {test: https://example.test}\n")
 	logs := filepath.Join(filepath.Dir(conf), "logs", "net-mcp")
 	for _, action := range []string{"config show", "evidence list"} {
@@ -340,20 +305,18 @@ func TestQueryOutcomeCompatibility(t *testing.T) {
 		doc := term.OperationDocument("fixture.query", "request", success("fixture.query", nil))
 		doc["status"] = status
 		var out bytes.Buffer
-		if code := emit(&out, io.Discard, true, false, doc); code != term.ExitStatus(status) {
+		if code := emit(&out, io.Discard, true, doc); code != term.ExitStatus(status) {
 			t.Fatal(status, code)
 		}
 		var got object
 		if json.Unmarshal(out.Bytes(), &got) != nil || got["status"] != status || got["request_id"] != "request" {
 			t.Fatal(&out)
 		}
-		if status == "partial" && emit(io.Discard, io.Discard, true, true, doc) != term.ExitUndecided {
-			t.Fatal("legacy partial exit changed")
-		}
+
 	}
 	bad := term.OperationDocument("fixture.query", "request", success("fixture.query", make(chan int)))
 	var out bytes.Buffer
-	if emit(&out, io.Discard, true, false, bad) != term.ExitError || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "invalid_result") {
+	if emit(&out, io.Discard, true, bad) != term.ExitError || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "invalid_result") {
 		t.Fatal(&out)
 	}
 }

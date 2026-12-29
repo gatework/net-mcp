@@ -282,6 +282,11 @@ def collect_checks(client, binary, env, api, handoffs):
         argv = handoff(client, "bam_host", host)
         require(argv[-4:] == ["--view=10", "--", host["domain"], target], "host preview handoff lost scope")
     execution = "00112233445566778899aabbccddeeff"
+    require("bam_host_status" not in handoffs, "status must be a local read")
+    for args in ({"execution_id": "../attempt"}, {"execution_id": execution, "apply": True}):
+        invalid = invoke(client, "bam_host_status", args, error=True)
+        require(invalid["result"] is None and invalid["issues"][0]["code"] == "invalid_arguments",
+                "receipt lookup accepted an invalid ID or an approval")
     resume = {"execution-id": execution}
     argv = handoff(client, "bam_host_resume", resume)
     require(argv[-2:] == ["--", execution] and (not client.stdio or "--environment=lab" in argv),
@@ -381,6 +386,7 @@ def main():
             with server(binary, directory, env, "", module="bam") as (base, token):
                 url = base.removesuffix("firemon") + "bam"
                 client = MCP(url, token)
+                client.denied("bam_host_status", {"execution_id": "0" * 32})
                 if client.stdio:
                     client.denied("bam_ip_refresh", {"target": IP})
                 else:

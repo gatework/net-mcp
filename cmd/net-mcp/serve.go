@@ -63,28 +63,10 @@ type serveOptions struct {
 }
 
 func serve(ctx context.Context, version string, args []string, out, log io.Writer) error {
-	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
 	var opts serveOptions
-	manifest := flags.String("config", os.Getenv("NET_MCP_CONFIG"), "private provider manifest")
-	flags.StringVar(&opts.config.Zabbix, "zabbix-config", "", "path to private Zabbix configuration")
-	flags.StringVar(&opts.config.Bindings, "bindings", "", "path to private port bindings")
-	flags.StringVar(&opts.netdiscoConfig, "netdisco-config", "", "absolute path to the private Netdisco configuration")
-	flags.StringVar(&opts.baselineCatalog, "baseline-catalog", "baseline-ai", "baseline-ai or full")
-	flags.StringVar(&opts.listen, "listen", defaultListen, "HTTP listener address")
-	flags.StringVar(&opts.allow, "allow", "", "deployment permission ceiling")
-	flags.StringVar(&opts.policy, "policy", "", "required access policy file")
-	flags.StringVar(&opts.socket, "socket", "", "management socket")
-	flags.StringVar(&opts.origin, "origin", "", "external HTTPS origin")
-	flags.DurationVar(&opts.retention, "audit-retention", 180*24*time.Hour, "audit retention")
-	flags.DurationVar(&opts.approvalTTL, "confirmation-ttl", 10*time.Minute, "human confirmation lifetime")
+	flags, manifest := serveFlags(&opts)
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
-		paths := []string{"/mcp"}
-		for _, module := range httpModules {
-			paths = append(paths, module.path)
-		}
-		_, err = fmt.Fprintf(out, "net-mcp serve [--baseline-catalog baseline-ai|full] [--config FILE] [--policy FILE] [--netdisco-config FILE] [--zabbix-config FILE --bindings FILE] [--listen 127.0.0.1:8080] [--origin https://mcp.example.org] [--allow PERMISSIONS] [--socket PATH]\n使用当前 Gatework 环境，在 %s 提供 Streamable HTTP 服务。配置 Netdisco 后增加 %s，配置 Zabbix 和绑定后增加 /mcp/zabbix，两者齐备时还可使用 /mcp/assurance。\n", strings.Join(paths, "、"), netdiscoEndpoint)
-		return err
+		return printTopic(out, "serve")
 	} else if err != nil {
 		return err
 	}
@@ -116,7 +98,7 @@ func serve(ctx context.Context, version string, args []string, out, log io.Write
 	if err := checkDeploymentFile(processLayout(), os.Getenv("GATEWORK_DEPLOY_ENV_FILE")); err != nil {
 		return err
 	}
-	logger, closeLog, err := bootstrap.ProcessLogger(log, "net-mcp", cmp.Or(os.Getenv("GATEWORK_LOG_LEVEL"), "info"))
+	logger, closeLog, err := bootstrap.ProcessOptions{}.LoggerContext(ctx, log, "net-mcp", cmp.Or(os.Getenv("GATEWORK_LOG_LEVEL"), "info"))
 	if err != nil {
 		return errors.New("net-mcp: invalid GATEWORK_LOG_LEVEL")
 	}
@@ -249,8 +231,7 @@ func (o serveOptions) catalogs(version, environment, artifacts string, profile *
 		inventory = profile.Inventory
 	}
 	modules := map[string]*server.Managed{}
-	limits := server.NewLimits()
-	bounds := serviceLimits()
+	limits, bounds := serviceLimits()
 	var changes bool
 	for _, mod := range httpModules {
 		m := strings.TrimPrefix(mod.path, "/mcp/")
@@ -378,4 +359,23 @@ func prunePeriodically(parent context.Context, store *security.Store, retention 
 		}
 	}()
 	return func() { cancel(); <-done }
+}
+
+func serveFlags(opts *serveOptions) (*flag.FlagSet, *string) {
+	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+
+	manifest := flags.String("config", os.Getenv("NET_MCP_CONFIG"), "private provider manifest")
+	flags.StringVar(&opts.config.Zabbix, "zabbix-config", "", "path to private Zabbix configuration")
+	flags.StringVar(&opts.config.Bindings, "bindings", "", "path to private port bindings")
+	flags.StringVar(&opts.netdiscoConfig, "netdisco-config", "", "absolute path to the private Netdisco configuration")
+	flags.StringVar(&opts.baselineCatalog, "baseline-catalog", "baseline-ai", "baseline-ai or full")
+	flags.StringVar(&opts.listen, "listen", defaultListen, "HTTP listener address")
+	flags.StringVar(&opts.allow, "allow", "", "deployment permission ceiling")
+	flags.StringVar(&opts.policy, "policy", "", "required access policy file")
+	flags.StringVar(&opts.socket, "socket", "", "management socket")
+	flags.StringVar(&opts.origin, "origin", "", "external HTTPS origin")
+	flags.DurationVar(&opts.retention, "audit-retention", 180*24*time.Hour, "audit retention")
+	flags.DurationVar(&opts.approvalTTL, "confirmation-ttl", 10*time.Minute, "human confirmation lifetime")
+	return flags, manifest
 }

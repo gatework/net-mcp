@@ -8,14 +8,28 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
+type scope struct {
+	Session   string `json:"session"`
+	Transport string `json:"transport"`
+	Profile   string `json:"profile"`
+	Tool      string `json:"tool"`
+}
+type contract struct {
+	raw           entry
+	input, output *jsonschema.Resolved
+}
 type entry struct {
-	Tool     string             `json:"tool"`
+	scope
+	Input     *jsonschema.Schema `json:"input_schema"`
+	Arguments map[string]any     `json:"arguments"`
+
 	Schema   *jsonschema.Schema `json:"schema"`
 	Document map[string]any     `json:"document"`
 }
@@ -37,8 +51,10 @@ func check(domain, path string, required []string) error {
 		return err
 	}
 	defer file.Close()
-	schemas := map[string]*jsonschema.Resolved{}
-	var responses []entry
+	schemas := map[scope]contract{}
+	names := map[string]bool{}
+	success := map[string]bool{}
+	responses := 0
 	decoder := json.NewDecoder(file)
 	for {
 		var row entry
@@ -51,26 +67,41 @@ func check(domain, path string, required []string) error {
 		if !strings.HasPrefix(row.Tool, domain+"_") {
 			continue
 		}
-		if row.Schema == nil {
-			responses = append(responses, row)
+		if row.Session == "" || row.Profile == "" || (row.Transport != "stdio" && row.Transport != "http") {
+			return fmt.Errorf("%s: missing contract scope", row.Tool)
+		}
+		c, found := schemas[row.scope]
+		if row.Schema != nil {
+			if row.Input == nil || row.Document != nil {
+				return fmt.Errorf("%s: missing input contract or ambiguous row", row.Tool)
+			}
+			if found {
+				if !reflect.DeepEqual(row.Input, c.raw.Input) || !reflect.DeepEqual(row.Schema, c.raw.Schema) {
+					return fmt.Errorf("%s: contract changed in session", row.Tool)
+				}
+				continue
+			}
+			in, err := row.Input.Resolve(nil)
+			if err != nil {
+				return fmt.Errorf("%s input schema: %w", row.Tool, err)
+			}
+			out, err := row.Schema.Resolve(nil)
+			if err != nil {
+				return fmt.Errorf("%s output schema: %w", row.Tool, err)
+			}
+			schemas[row.scope] = contract{row, in, out}
+			names[row.Tool] = true
 			continue
 		}
-		schema, err := row.Schema.Resolve(nil)
-		if err != nil {
-			return fmt.Errorf("%s output schema: %w", row.Tool, err)
+		if !found || row.Arguments == nil || row.Document == nil {
+			return fmt.Errorf("%s: missing session contract or payload", row.Tool)
 		}
-		schemas[row.Tool] = schema
-	}
-	if len(schemas) == 0 {
-		return fmt.Errorf("%s: no tools/list found", domain)
-	}
-	success := map[string]bool{}
-	for _, row := range responses {
-		schema := schemas[row.Tool]
-		if schema == nil {
-			return fmt.Errorf("%s: no advertised schema", row.Tool)
+		responses++
+		status, _ := row.Document["status"].(string)
+		if err := c.input.Validate(row.Arguments); err != nil && status != "invalid" && status != "denied" {
+			return fmt.Errorf("%s: accepted input outside schema (%s)", row.Tool, status)
 		}
-		if err := schema.Validate(row.Document); err != nil {
+		if err := c.output.Validate(row.Document); err != nil {
 			return fmt.Errorf("%s output: %w", row.Tool, err)
 		}
 		issues, _ := row.Document["issues"].([]any)
@@ -81,14 +112,16 @@ func check(domain, path string, required []string) error {
 				return fmt.Errorf("%s: %s", row.Tool, issue["code"])
 			}
 		}
-		status, _ := row.Document["status"].(string)
 		if slices.Contains([]string{"ok", "partial", "findings", "needs_review", "requires_operator"}, status) && row.Document["result"] != nil {
 			success[row.Tool] = true
 		}
 	}
+	if len(names) == 0 {
+		return fmt.Errorf("%s: no tools/list found", domain)
+	}
 	var missing []string
 	if len(required) == 0 {
-		for name := range schemas {
+		for name := range names {
 			required = append(required, name)
 		}
 	}
@@ -99,8 +132,8 @@ func check(domain, path string, required []string) error {
 	}
 	slices.Sort(missing)
 	if len(missing) > 0 {
-		return fmt.Errorf("%s: %d/%d tools returned a business result, missing %s", domain, len(success), len(schemas), strings.Join(missing, ", "))
+		return fmt.Errorf("%s: %d/%d tools returned a business result, missing %s", domain, len(success), len(names), strings.Join(missing, ", "))
 	}
-	fmt.Printf("%s: %d/%d tools exercised, %d responses validated\n", domain, len(success), len(schemas), len(responses))
+	fmt.Printf("%s: %d/%d tools exercised, %d responses validated\n", domain, len(success), len(names), responses)
 	return nil
 }

@@ -35,16 +35,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "serve" {
 		return serve(ctx, version, args[1:], out, os.Stderr)
 	}
-	flags := flag.NewFlagSet("net-mcp", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	allow := flags.String("allow", "", "explicitly enable collect,plan,save,verify,sensitive_read,ip,mac,hostname,interface_description")
-	manifest := flags.String("config", "", "private provider manifest")
-	catalog := flags.String("catalog", "compact", "default, baseline-ai, full, compact, firemon-ai, netdisco, zabbix or assurance tool catalog")
-	ndConfig := flags.String("netdisco-config", "", "absolute path to the private read-only Netdisco configuration")
-	showVersion := flags.Bool("version", false, "show the executable version")
+	flags, allow, manifest, catalog, ndConfig, showVersion := stdioFlags()
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
-		_, err := fmt.Fprintln(out, "net-mcp suite status --json  查看默认 stdio 能力和构建模块\nnet-mcp query|diagnose|evidence|config --help  查询与历史证据，支持 --json\nnet-mcp --catalog netdisco|zabbix|assurance --config FILE\nnet-mcp serve [--config FILE] --policy FILE     启动具名授权的 HTTP 服务\nnet-mcp token|audit|change --help 查看本机管理命令\nnet-mcp --catalog netdisco --netdisco-config FILE\nnet-mcp [--catalog default|baseline-ai|full|compact|firemon-ai] [--allow collect,plan,save,verify,sensitive_read,ip,mac,hostname,interface_description] [--version]\nnet-mcp --catalog baseline-ai [--allow sensitive_read[,collect]]\n个人目录缺省按授权提供查询和人工交接。Baseline 默认 4 项，sensitive_read 开放 11 项读取，另授 collect 可补采单台。旧入口使用 --catalog full，托管服务使用 serve --baseline-catalog full。collect 授权同时允许启动监听任务。")
-		return err
+		return printTopic(out)
 	} else if err != nil {
 		return errors.New("net-mcp: 启动参数无效，请用 --help 查看启动方式")
 	}
@@ -60,7 +53,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err := checkStdioEnvironment(); err != nil {
 		return err
 	}
-	logger, closeLog, err := bootstrap.ProcessLogger(os.Stderr, "net-mcp", os.Getenv("GATEWORK_LOG_LEVEL"))
+	logger, closeLog, err := bootstrap.ProcessOptions{}.LoggerContext(ctx, os.Stderr, "net-mcp", os.Getenv("GATEWORK_LOG_LEVEL"))
 	if err != nil {
 		return errors.New("net-mcp: GATEWORK_LOG_LEVEL 仅允许 off、debug、info、warn 或 error")
 	}
@@ -190,7 +183,7 @@ func serveFiremonAI(ctx context.Context, version, allow string, logger *slog.Log
 }
 
 func servePersonal(ctx context.Context, srv *mcp.Server, logger *slog.Logger, ops []operator.Operation) error {
-	limits := serviceLimits()
+	_, limits := serviceLimits()
 	srv.AddReceivingMiddleware(limits)
 	server.LogStdio(ctx, srv, logger, ops)
 	if err := srv.Run(ctx, &mcp.StdioTransport{}); err != nil {
@@ -203,3 +196,14 @@ func servePersonal(ctx context.Context, srv *mcp.Server, logger *slog.Logger, op
 }
 
 func checkStdioEnvironment() error { return observe.CheckPersonalEnvironment() }
+
+func stdioFlags() (flags *flag.FlagSet, allow, manifest, catalog, ndConfig *string, showVersion *bool) {
+	flags = flag.NewFlagSet("net-mcp", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	allow = flags.String("allow", "", "显式授权 collect,plan,save,verify,sensitive_read,ip,mac,hostname,interface_description")
+	manifest = flags.String("config", "", "提供方私有配置文件")
+	catalog = flags.String("catalog", "compact", "工具目录 default、baseline-ai、full、compact、firemon-ai、netdisco、zabbix 或 assurance")
+	ndConfig = flags.String("netdisco-config", "", "Netdisco 只读配置文件的绝对路径")
+	showVersion = flags.Bool("version", false, "显示版本")
+	return
+}

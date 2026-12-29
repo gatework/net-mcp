@@ -54,7 +54,7 @@ func TestStdio(t *testing.T) {
 		checkToolContract(t, item)
 		names = append(names, item.Name)
 	}
-	for _, forbidden := range []string{"swtele_watch", "swtele_collect", "swtele_devices_live", "swtele_health_collect", "swtele_ledger_build", "swtele_ledger_backfill"} {
+	for _, forbidden := range []string{"wireless_watch", "netops_watch_cancel", "netops_watch_status", "swtele_watch", "swtele_collect", "swtele_devices_live", "swtele_health_collect", "swtele_ledger_build", "swtele_ledger_backfill"} {
 		if slices.Contains(names, forbidden) {
 			t.Errorf("operator-only tool %s exposed", forbidden)
 		}
@@ -63,6 +63,8 @@ func TestStdio(t *testing.T) {
 	defer closeCatalog()
 	for _, op := range catalog {
 		switch op.ID {
+		case "wireless.watch", "netops.watch.status", "netops.watch.cancel":
+			continue // Personal sessions cannot start or manage watches.
 		case "baseline.cache.import", "fabric.cache.import", "wireless.cache.import", "swtele.cache.import":
 			continue // Publishing local command files requires a human operator.
 		}
@@ -73,7 +75,8 @@ func TestStdio(t *testing.T) {
 	if !slices.Equal(names, want) {
 		t.Fatalf("registered %d of %d tools", len(names), len(want))
 	}
-	checkPrompts(ctx, t, s, names, "", 58)
+	// Personal sessions retain the port workflow but do not offer the managed watch.
+	checkPrompts(ctx, t, s, names, "", 57)
 	for _, tc := range []struct {
 		name    string
 		args    map[string]any
@@ -309,45 +312,12 @@ func dialCatalog(t *testing.T, grants, catalog string) (context.Context, *mcp.Cl
 	return ctx, s, home
 }
 
-func TestStdioWatchGrant(t *testing.T) {
-	ctx, session, home := dialFixture(t, "collect")
-	dir := filepath.Join(home, "conf", "environments")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for name, data := range map[string]string{"no-devices.yml": "inventory: devices.yml\n", "devices.yml": "devices:\n- {id: ac-test, mgmt: 127.0.0.1, platform: h3c_wireless}\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	invoke := func(name string, args map[string]any) map[string]any {
-		t.Helper()
-		r, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatal(err)
-		}
-		doc, ok := r.StructuredContent.(map[string]any)
-		if !ok || r.IsError || doc["status"] != "ok" {
-			t.Fatalf("%s: %v", name, doc)
-		}
-		return doc["result"].(map[string]any)
-	}
-	for _, tc := range []struct {
-		name string
-		args map[string]any
-	}{
-		{"wireless_watch", map[string]any{"environment": "no-devices", "select": []string{"id=ac-test"}, "interval": "30s", "rounds": 1}},
-	} {
-		ticket := invoke(tc.name, tc.args)
-		id, ok := ticket["id"].(string)
-		if !ok || len(id) != 32 {
-			t.Fatalf("%s: invalid ticket %v", tc.name, ticket)
-		}
-		args := map[string]any{"id": id}
-		invoke("netops_watch_cancel", args)
-		status := invoke("netops_watch_status", args)
-		if status["id"] != id || status["operation"] != strings.ReplaceAll(tc.name, "_", ".") {
-			t.Fatalf("%s: unexpected status %v", tc.name, status)
+func TestPersonalCollectDoesNotAuthorizeWatch(t *testing.T) {
+	ctx, session, _ := dialFixture(t, "collect")
+	for _, name := range []string{"wireless_watch", "netops_watch_cancel", "netops_watch_status"} {
+		r, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
+		if err == nil && !r.IsError {
+			t.Errorf("personal collect reached %s", name)
 		}
 	}
 }

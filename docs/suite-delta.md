@@ -1,6 +1,67 @@
 # 托管访问契约逐项审查
 
-## Fabric 固定证据与原子操作
+## v0.23.0 集成差异
+
+与 v0.21.0 之后已合入 Fabric 操作和 macOS 分组测试的 main 相比，CLI 声明由 492 增至 496，默认 stdio 由 266 增至 267，完整 stdio 由 271 增至 272。以上按无附加授权的个人身份计数，独立 Baseline AI 仍为 4 项，获得对应许可后的托管目录仍为 12 项。常规托管访问声明由 484 增至 488，45 项既有指纹变化，保留原操作 ID、权限名和作用域名。下表记录受影响项。
+
+- 新增三个只读汇总 `netops.settings.explain`、`netops.jobs.status`、`netops.schedule.sample.status`。按设备限权的身份不能读取跨模块汇总。限时工单只能由操作员在 CLI 发起。另增 `bam.host.status`，仅在已有环境敏感读取权限下核对本地执行回执。
+- 个人 stdio 不再通过 `collect` 授权启动或管理长时监控。个人目录移除 `wireless.watch`、`netops.watch.status`、`netops.watch.cancel`。需要持续监控时，由运维人员使用 CLI 或另行授权的托管服务。NetOps 和 Firemon 补采执行前核对预览目标及范围。
+- 端口、时钟和接入检查要求 NetOps、SWTele、Baseline 的整域 `sensitive_read`。上联检查只需 NetOps、SWTele 的整域 `sensitive_read`。相较前版，只有 SWTele 的普通只读授权不足以联查。按需交给有权限的人员，不能放宽设备范围。保留 `netops_port_check` 直连及其他巡检的紧凑分发。
+- 个人目录保留上游按操作声明展示真实权限的行为。完整目录内 11 项 Baseline 操作包含此元数据，默认目录内有两项。调用前重新读取工具与资源。无线终端身份字段继续按实际权限投影。
+
+| 操作 | 权限 / 作用域 | 原指纹前 12 位 | 本版指纹前 12 位 |
+| --- | --- | --- | --- |
+| `bam.host.status` | sensitive_read / environment | 新增 | `31c0290a895b` |
+| `baseline.cache.status` | read / environment | `51ca5bfc7515` | `aa7795b15707` |
+| `baseline.change.show_file` | sensitive_read / environment | `0cf7c72bbb0b` | `1c18dd7e5a9c` |
+| `baseline.check` | sensitive_read / environment | `7f5188955c63` | `c4756e6528ab` |
+| `baseline.check.collect` | collect / environment | `71a3e8a91cb6` | `7adc832a0547` |
+| `baseline.check.live` | collect / environment | `52c1c9d3c91a` | `ebbd95ab996a` |
+| `baseline.check.trial` | sensitive_read / environment | `6b8561008d50` | `75b22cfe020b` |
+| `baseline.collect` | collect / environment | `00719322f76d` | `5816035a59d5` |
+| `baseline.collect.preview` | read / environment | `269b3a4ce2c6` | `3030da915321` |
+| `baseline.report` | sensitive_read / environment | `abdeeaf79d02` | `fcc62b2e3b3e` |
+| `baseline.report.collect` | collect / environment | `47742730404c` | `d9a928fdf1b2` |
+| `baseline.report.live` | collect / environment | `4944228ca07c` | `ecfdd2866539` |
+| `firemon.change.cloud_review` | plan / environment | `93630c9be8d9` | `6c23f521faf1` |
+| `firemon.change.cloud_rollback` | plan / environment | `afcae204aa1b` | `c12c375c43b2` |
+| `firemon.change.show_file` | sensitive_read / environment | `06639eca06dd` | `ee033b97e4e4` |
+| `firemon.search` | read / environment | `f384cdbce581` | `2cedda64debe` |
+| `netops.backup.plan` | plan / environment | `5b6c19c43d2f` | `2a06126f7279` |
+| `netops.change.plan` | plan / environment | `0389726b4d3f` | `b86680f62e52` |
+| `netops.change.plan.collect` | collect+plan / environment | `5b4e0e978686` | `6975636b2822` |
+| `netops.change.plan.live` | collect+plan / environment | `30ca6dc041c1` | `e18e1e3b8c82` |
+| `netops.change.show` | sensitive_read / cross_module | `f3bd29f54dce` | `d90f62e2384b` |
+| `netops.change.verify` | verify / receipt | `1af7bc3eff77` | `993fc5717264` |
+| `netops.collect` | collect / environment | `fbecaff8d6c4` | `2ff049c2dd63` |
+| `netops.compare` | sensitive_read / cross_module | `b9f30ade2bb2` | `c04a61d75175` |
+| `netops.history.status` | read / cross_module | `05ddb52eb7c1` | `160aceb5dad7` |
+| `netops.inventory.list` | read / device_filter | `adf2a2c05e87` | `6a9fe1737005` |
+| `netops.inventory.list.live` | online_read / device_filter | `43e47c4e24be` | `04130ab4e7a4` |
+| `netops.jobs.status` | read / cross_module | 新增 | `837b1a7593b5` |
+| `netops.schedule.sample.status` | read / cross_module | 新增 | `c2989373c820` |
+| `netops.settings.defaults` | sensitive_read / environment | `4ba4652f1c3c` | `54aa9849b335` |
+| `netops.settings.explain` | read / cross_module | 新增 | `5e54b4a02b10` |
+| `netops.settings.show` | sensitive_read / environment | `8ef4c0279c31` | `aed381cc0ffe` |
+| `netops.topology.discover` | read / environment | `16416cc6b4a8` | `29d828a27bbf` |
+| `netops.topology.discover.collect` | collect / environment | `c7cb01ab93a6` | `445ca1388404` |
+| `netops.topology.discover.live` | collect / environment | `07ce9ac5c574` | `df6d31925469` |
+| `swtele.collect` | collect / environment | `cb4cdd7cf0fd` | `96c9d9c6409f` |
+| `swtele.collect.preview` | read / environment | `1a7467c9e5ca` | `5641fe31e697` |
+| `swtele.trend` | read / environment | `5114aafd6012` | `edcef957b360` |
+| `swtele.watch` | watch+collect / environment | `5aa8e4136172` | `02f36e943124` |
+| `wireless.cache.refresh` | collect / environment | `3f0cee8917fd` | `b65d6c9fc500` |
+| `wireless.cache.status` | read / environment | `781a45e8107e` | `c63493094181` |
+| `wireless.collect` | collect / environment | `76629632b144` | `61fde9b026de` |
+| `wireless.collect.preview` | read / environment | `1c3582646d19` | `dda932afa5c0` |
+| `wireless.find` | read / environment | `f7cc4d60d32a` | `5f81e4e7b376` |
+| `wireless.find.live` | online_read / inventory | `3f57357cd0b4` | `1f438c0e8d12` |
+| `wireless.health.collect` | collect / environment | `fd2d63b4b5a1` | `ab8ed0460d06` |
+| `wireless.status` | read / environment | `cbff33f77891` | `751bc7e962de` |
+| `wireless.timeline` | read / environment | `db6878ff43b4` | `d0548ad1d6fc` |
+| `wireless.watch` | watch+collect / environment | `999106d4c1a0` | `9cbf2bba1883` |
+
+## Fabric 固定证据与原子操作（此前变更）
 
 常规托管目录从 465 项增加到 484 项。新增的 17 项 Fabric 读取要求 `read/device_filter`，单机补采要求 `collect/device_filter`。跨域操作 `netops.fabric.compliance` 要求 `sensitive_read/device_filter` 及两侧历史设备授权。原有 14 个 Fabric 原子操作升级结果版本。托管批量补采须同时具备 `collect` 和 `collect_bulk`。个人 stdio 不开放批量采集。
 

@@ -31,7 +31,7 @@ func observationModule(name string) bool {
 // have their own permission and worker-side checks.
 func offlineProjection(id string) bool {
 	switch id {
-	case "wireless.cache.import", "baseline.cache.import", "fabric.cache.import", "swtele.cache.import", "swtele.ledger.build", "swtele.ledger.backfill":
+	case "firemon.cache.import", "firemon.hits.import", "wireless.cache.import", "baseline.cache.import", "fabric.cache.import", "swtele.cache.import", "swtele.ledger.build", "swtele.ledger.backfill":
 		return true
 	}
 	return false
@@ -151,6 +151,11 @@ func (r targetRequest) fabricSelection(ctx context.Context, inv *device.Inventor
 }
 
 func freezeTargets(ctx context.Context, request targetRequest, cache *targets.Cache, path string, permits func([]device.Device, []string) bool) (context.Context, string) {
+	// A cloud account is not an inventory device. Never let a selected
+	// firewall act as authorization for a separate cloud target.
+	if _, ok := request.args["cloud-target"]; ok {
+		return ctx, "invalid_arguments"
+	}
 	inv, args, code := request.selection(ctx, cache, path)
 	if code != "" {
 		return ctx, code
@@ -220,6 +225,8 @@ func guardSelection(want []device.Device, exact bool) func([]device.Device) erro
 
 func (m *Managed) permitsTargets(id Identity, permission string, targets []device.Device, dims []string) bool {
 	switch permission {
+	case "collect+plan":
+		return id.Policy.Permits(id.Token, m.module, "plan", targets) && id.Policy.PermitsCollection(id.Token, m.module, targets, dims)
 	case "watch+collect":
 		return id.Policy.Permits(id.Token, m.module, "watch", targets) && id.Policy.PermitsCollection(id.Token, m.module, targets, dims)
 	case "collect":
@@ -248,6 +255,11 @@ func PersonalCollections(ops []operator.Operation, env bootstrap.Env) []operator
 	ops = slices.Clone(ops)
 	var inventory targets.Cache
 	for i, op := range ops {
+		if op.ID == "netops.settings.explain" {
+			ops[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
+				return op.Invoke(operator.WithParallelLimit(ctx, maxParallel), args)
+			}
+		}
 		if !interactiveOperation(op) {
 			continue
 		}
@@ -277,8 +289,19 @@ func PersonalCollections(ops []operator.Operation, env bootstrap.Env) []operator
 }
 
 func interactiveOperation(op operator.Operation) bool {
-	module, _, _ := strings.Cut(op.ID, ".")
-	return observationModule(module) && (op.Effect == "collect" || op.Effect == "watch") && !offlineProjection(op.ID)
+	module, action, _ := strings.Cut(op.ID, ".")
+	// Queue operations have an independently authorized frozen preview.
+	if strings.HasPrefix(action, "collection.") || offlineProjection(op.ID) {
+		return false
+	}
+	if !observationModule(module) && module != "netops" && module != "firemon" {
+		return false
+	}
+	switch op.Effect {
+	case "collect", "collect+plan", "watch":
+		return true
+	}
+	return false
 }
 
 func interactiveLimits(args map[string]any) bool {

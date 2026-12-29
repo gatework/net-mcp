@@ -99,11 +99,13 @@ func TestPortSourcePermissions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "policy.yml")
 	const data = `environment: lab
 actors:
-  allowed: [{role: admin, modules: [netops, baseline]}, {role: viewer, modules: [swtele]}]
+  allowed: [{role: admin, modules: [netops, baseline, swtele]}]
+  runtime: [{role: admin, modules: [netops, swtele]}]
+  no_sensitive: [{role: admin, modules: [netops, baseline]}, {role: viewer, modules: [swtele]}]
   no_runtime: [{role: admin, modules: [netops, baseline]}]
   no_config: [{role: admin, modules: [netops, swtele]}, {role: viewer, modules: [baseline]}]
   no_suite: [{role: admin, modules: [baseline, swtele]}]
-  scoped: [{role: admin, modules: [netops, baseline]}, {role: viewer, modules: [swtele], scope: [site=hq]}]
+  scoped: [{role: admin, modules: [netops, baseline]}, {role: admin, modules: [swtele], scope: [site=hq]}]
 `
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
@@ -119,9 +121,9 @@ actors:
 		}
 		op := operator.Operation{ID: "netops." + name + ".check", Effect: "read"}
 		m := Managed{module: "netops", access: map[string]access{op.ID: {Permission: "sensitive_read", Scope: scope}}, ceiling: map[string]bool{"read": true, "sensitive_read": true}}
-		for _, actor := range []string{"allowed", "no_runtime", "no_config", "no_suite", "scoped"} {
+		for _, actor := range []string{"allowed", "runtime", "no_sensitive", "no_runtime", "no_config", "no_suite", "scoped"} {
 			who := Identity{Policy: p, Token: security.Token{Actor: actor, Environment: "lab", ExpiresAt: time.Now().Add(time.Hour)}}
-			if m.visible(who, op) != (actor == "allowed" || name == "uplink" && actor == "no_config") {
+			if m.visible(who, op) != (actor == "allowed" || name == "uplink" && (actor == "no_config" || actor == "runtime")) {
 				t.Errorf("wrong port access for %s", actor)
 			}
 			who.Token.Limits.Scope = []string{"id=sw"}

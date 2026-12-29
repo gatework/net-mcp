@@ -114,9 +114,9 @@ func TestStdioRouteContracts(t *testing.T) {
 func expectedStdioInput(t *testing.T, op operator.Operation) map[string]any {
 	t.Helper()
 	module, action, _ := strings.Cut(op.ID, ".")
-	if !slices.Contains([]string{"wireless", "swtele", "fabric", "baseline"}, module) ||
-		(op.Effect != "collect" && op.Effect != "watch") ||
-		slices.Contains([]string{"cache.import", "ledger.build", "ledger.backfill"}, action) {
+	if !slices.Contains([]string{"wireless", "swtele", "fabric", "baseline", "firemon", "netops"}, module) ||
+		(op.Effect != "collect" && op.Effect != "watch" && op.Effect != "collect+plan") ||
+		slices.Contains([]string{"cache.import", "hits.import", "ledger.build", "ledger.backfill"}, action) {
 		return op.InputSchema
 	}
 	raw, err := json.Marshal(op.InputSchema)
@@ -132,6 +132,7 @@ func expectedStdioInput(t *testing.T, op operator.Operation) map[string]any {
 	if !ok {
 		return schema
 	}
+	delete(props, "cloud-target")
 	if n, _ := sel["minItems"].(float64); n < 1 {
 		sel["minItems"] = 1
 	}

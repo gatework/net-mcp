@@ -62,7 +62,7 @@ def setup(directory, source, live=False):
     work.mkdir(parents=True)
     (work / "trial.yml").write_text(POLICY + "    disable: [service.telnet]\n")
     (work / "retired.yml").write_text(POLICY + "text_rules: [{dialect: comware, rules: [{id: retired, title: retired, require: ['^synthetic retired statement$']}]}]\n")
-    (work / "candidate.yml").write_text("parallel: 2\n")
+    (work / "candidate.yml").write_text("change: {max_devices: 2}\n")
     if not live:
         cfg = f"{HOST}-{IP}.txt"
         for index, label in enumerate(("before", "after", "missing")):

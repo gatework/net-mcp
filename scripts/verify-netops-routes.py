@@ -14,7 +14,6 @@ import threading
 import time
 
 import lab_layout
-import stdio_client
 
 ROOT = Path(__file__).resolve().parents[1]
 common = runpy.run_path(str(ROOT / "scripts/verify-firemon.py"))
@@ -49,30 +48,10 @@ def handoffs(client, tools):
                 f"{name}: handoff dropped input")
 
 
-def watch_controls(client, directory, args):
-    # The switch lab deliberately has no controller. A foreign ID must be
-    # refused before a job is created, even with the personal collect grant.
-    require("swtele_watch" not in client.stdio.session.catalog, "SWTele exposed a watch job")
-    request = {"rounds": 1, "select": ["id=ac1"]}
-    client.denied("wireless_watch", request)
-    fixture = directory / "controller"
-    env = tele["setup"](fixture, ("127.0.0.1",))
-    config = lab_layout.config(fixture)
-    (config / "devices.yml").write_text("devices:\n  - {id: ac1, name: AC-1, mgmt: 127.0.0.1, platform: h3c_wireless}\n")
-    capture = fixture / "capture"
-    capture.mkdir()
-    (capture / "clients.json").write_text(json.dumps({"command": "display wlan client verbose"}))
-    (capture / "clients.txt").write_text("Total number of clients: 0\n")
-    # Keep the SSH endpoint, host key and job controls bound to one
-    # independent controller installation and stdio session.
-    with tele["switch"](fixture, args.ssh, capture, env, mode="--wireless"), \
-            stdio_client.service(args.net_mcp, fixture, env, "collect") as (url, token):
-        controller = MCP(url.removesuffix("firemon") + "netops", token)
-        ticket = controller.call("wireless_watch", request)["result"]
-        key = {"id": ticket["id"]}
-        stopped = controller.call("netops_watch_cancel", key)["result"]
-        observed = controller.call("netops_watch_status", key)["result"]
-        require(stopped["id"] == observed["id"] == ticket["id"], "job control crossed sessions")
+def watch_controls(client):
+    forbidden = {"wireless_watch", "swtele_watch", "netops_watch_cancel", "netops_watch_status"}
+    require(forbidden.isdisjoint(client.stdio.session.catalog),
+            "personal collection exposed a watch or a session control")
 
 
 def check_inspection_privacy(directory, *documents):
@@ -289,6 +268,8 @@ def exercise(args, directory):
                     else:
                         require(actual.get(field) == expected.get(field), f"{key}: native and HTTP differ on {field}")
                 require(actual["evidence"], key + ": lost stored evidence")
+                if key == "locate":
+                    edge_key = actual["result"][0]["device_key"]
                 if key == "check":
                     require(any(r.get("rule") == "fixture.crc" for r in actual["result"]) and actual["issues"], "check lost its finding or missing controller coverage")
                 if key == "diagnose":
@@ -297,6 +278,46 @@ def exercise(args, directory):
                 if key == "path":
                     require("swtele-fixture" in [r["collection_id"] for r in actual["result"]["collections"]],
                             "path ignored fixed collection")
+            sample_id = "c" * 32
+            receipt = dict(id=sample_id, environment="lab", module="swtele", digest="a"*64,
+                           started_at="2025-01-02T10:00:00Z", deadline="2025-01-02T10:15:00Z",
+                           state="cancelled", slots=[dict(scheduled_at="2025-01-02T10:00:00Z",
+                                                         state="collected", collection_id="swtele-fixture")])
+            samples = data / "jobs/netops/samples"
+            samples.mkdir(parents=True, exist_ok=True, mode=0o700)
+            sample = samples / (sample_id+".json")
+            sample.write_text(json.dumps(receipt))
+            sample.chmod(0o600)
+            require({tool for tool in tools if tool.startswith("netops_schedule_")} == {"netops_schedule_sample_status"},
+                    "sample execution or preparation reachable from MCP")
+            status = client.call("netops_schedule_sample_status", {"id":sample_id})
+            expected = cli(args.cli, directory, env, "schedule", "sample", "status", "--id", sample_id)
+            require(status["result"] == expected["result"] == receipt, "sample evidence differs")
+            for name in ("settings_explain", "jobs_status"):
+                doc = client.call("netops_" + name, {"module": "swtele"})
+                expected = cli(args.cli, directory, env, *name.split("_"), "--module", "swtele")
+                if name == "settings_explain":
+                    # The MCP host adds a per-process worker cap of eight.
+                    row, = expected["result"]["modules"]
+                    require(row["refresh_mode"] == "offline" and row["config_versions"] == 3
+                            and (row["fast"], row["runtime"], row["running_config"]) == ("30m0s","2h0m0s","48h0m0s"),
+                            "unexpected defaults")
+                    if row["effective"] > 8:
+                        row.update(effective=8, limits=["host"])
+                require(doc["result"] == expected["result"] and doc["result"] is not None,
+                        f"{name}: service and CLI differ")
+            for name in ("access", "clock", "port", "uplink"):
+                fields = {"device_key": edge_key, "runtime_id": "swtele-fixture"}
+                if name != "clock":
+                    fields["port"] = "Ethernet1/7"
+                if name == "uplink":
+                    fields["previous_id"] = "swtele-before"
+                else:
+                    fields["configuration_id"] = "missing-config"
+                doc = client.call("netops_" + name + "_check", fields)
+                require(doc["status"] == "partial" and doc["result"]["device_key"] == edge_key
+                        and doc["result"]["runtime_id"] == "swtele-fixture" and doc["issues"],
+                        f"{name}: missing input should preserve device identity and evidence gap")
             retention = client.call("netops_history_status", {})["result"]
             require(retention["policy"]["full_days"] == 7 and retention["policy"]["daily_days"] == 30,
                     "unexpected evidence retention policy")
@@ -319,7 +340,7 @@ def exercise(args, directory):
                     and report["baseline_counts"] == {}, "unavailable sources must leave a pinned compliance gap")
             check_port(client, args, directory, env, data, token)
             if client.stdio:
-                watch_controls(client, directory, args)
+                watch_controls(client)
             handoffs(client, tools)
             fixed = {"select": ["id=LAB-EDGE"]}
             for name, fields in [("settings_show", {}), ("settings_validate", {}), ("settings_defaults", {}),

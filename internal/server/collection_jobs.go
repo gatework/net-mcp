@@ -15,7 +15,6 @@ import (
 	"time"
 
 	fabric "github.com/gatework/fabric/operator"
-	"github.com/gatework/netops/v2/budget"
 	"github.com/gatework/netops/v2/collection"
 	"github.com/gatework/netops/v2/device"
 	"github.com/gatework/netops/v2/evidence"
@@ -93,6 +92,9 @@ func (m *Managed) collectionOperations(ops []operator.Operation) ([]operator.Ope
 	}
 	if len(pair) != 2 {
 		return nil, nil
+	}
+	if m.limits == nil || m.limits.bindWorker == nil {
+		return nil, errors.New("managed collection requires shared session limits")
 	}
 	native, err := operator.NewRegistry(pair)
 	if err != nil {
@@ -495,11 +497,13 @@ func (q *collectionQueue) collect(ctx context.Context, who Identity, in map[stri
 			args["parallel"] = rec.Retry.Parallel
 		}
 	}
-	b, err := budget.New(budget.Limits{})
+	// Never inherit the submitter's context or allocate a private pool.
+	// The service's Local binder preserves the worker timeout and cancellation.
+	ctx, err = q.m.limits.bindWorker(ctx)
 	if err != nil {
 		return "", false, err
 	}
-	ctx = operator.WithParallelLimit(budget.WithContext(ctx, b), maxParallel)
+	ctx = operator.WithParallelLimit(ctx, maxParallel)
 	ctx = q.guardBatch(ctx, who, group)
 	ctx, committed := evidence.TrackCollection(ctx, q.m.module)
 	name := q.m.module + ".collection.submit"

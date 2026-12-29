@@ -9,6 +9,7 @@ import stdio_client
 
 LOCAL_ACTIONS = {"swtele_" + name for name in (
     "cache_import", "collect", "watch", "ledger_build", "ledger_backfill",
+    "evidence_list", "evidence_show", "evidence_verify", "evidence_rebuild",
 )}
 MCP_ACTION_COUNT = 66
 MCP_ONLY = {"swtele_" + name for name in (
@@ -118,6 +119,9 @@ def verify_actions(client, cli, env, records, actions=None):
         native = command(cli, env, *name.split("_"), *args, "--offline")
         resp = client.call("swtele_"+name, fields)
         got = resp["result"]
+        if name == "cache_status":
+            lab_layout.stable_windows(got)
+            lab_layout.stable_windows(native)
         if got != native:
             raise AssertionError(f"{name}: MCP {str(got)[:450]} differs from CLI {str(native)[:450]}")
         outcomes[name] = resp["status"]

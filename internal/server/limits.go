@@ -34,6 +34,9 @@ type targetBudget struct {
 
 // Limits shares target admission across all authenticated users and modules of one service.
 type Limits struct {
+	// Supplied once by the host. Each group gets a new byte budget and
+	// shares the same many-connection pool as foreground MCP requests.
+	bindWorker           func(context.Context) (context.Context, error)
 	mu                   sync.Mutex
 	global               *rate.Limiter
 	targets              map[string]*targetBudget
@@ -48,6 +51,14 @@ type Limits struct {
 // device. A write or an operation with unresolved targets requires exclusive use.
 func NewLimits() *Limits {
 	return &Limits{changes: map[string]chan struct{}{}, global: rate.NewLimiter(8, 64), targets: map[string]*targetBudget{}}
+}
+
+// NewLimitsWithWorkers enables background collections. The host supplies
+// its own session binder so no device adapter leaks into the MCP transport.
+func NewLimitsWithWorkers(bind func(context.Context) (context.Context, error)) *Limits {
+	limits := NewLimits()
+	limits.bindWorker = bind
+	return limits
 }
 
 func (l *Limits) acquire(ctx context.Context, keys []string, write bool, rounds int) (func(), error) {

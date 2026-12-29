@@ -1,14 +1,23 @@
 # 服务和客户端迁移
 
+## 升级到 v0.23.0
+
+请先阅读[本版权限差异](suite-delta.md)并按身份重新发现工具。精简目录保留 `netops_port_check`，跨域巡检需 SWTele 整域敏感读取。个人 stdio 不提供后台监控或会话控制。限时工单由人工 CLI 预览、确认、启动，MCP 只有 `netops.schedule.sample.status` 查询。BAM 多视图回执通过 `bam.host.status` 查看，要求相应环境的敏感读取。
+
+旧环境的历史索引可继续只读查询。升级前停止所有写入端、备份并在副本核对预览、引用和容量，禁止新旧写入端混用。参见[历史索引升级](https://github.com/gatework/netops/blob/v2.12.0/docs/layout-v4.md#配置历史索引升级)。普通查询不会启动定时采集或回收。
+
 ## 从 v0.18.0 迁移查询脚本
 
-- 三个查询入口的 `--help --json` 直接提供 `result.command`、`result.usage` 和 `result.flags`。例如 `zabbix host get --help --json | jq -r '.result.usage'`。移除旧脚本对 `usage` 的第二次 JSON 解析。过渡期显式使用 `--json-contract=v1 --json` 可保留旧外壳和旧退出码。
+- 三个查询入口的 `--help --json` 直接提供 `result.command`、`result.usage` 和 `result.flags`。例如 `zabbix host get --help --json | jq -r '.result.usage'`。移除旧脚本对 `usage` 的第二次 JSON 解析。移除旧的 `--json-contract` 选项，使用 `--json` 或 `--format=json`。
 - 对已匹配的命令，参数解析失败仍返回具体 `operation`。按 `issues[].reason`、`field` 定位已知参数，未知参数不会回显。命令名无法匹配时使用 `cli.query`。人读查询和默认 JSON 都按 `gatework.operation.v2` 退出，部分结果为 1，中断为 130。需要检查部分结果的脚本应先保存 stdout，再按状态处理。
 - 联合比较的告警数可能为 `null`，不要用零填充。按[证据与返回值](observations.md#证据与返回值)处理判定不足、顺序错误和离线回读。切回旧程序前暂停依赖这些语义的自动判断，保留历史批次和绑定文件。
 
-## 已使用目录布局 v3 的环境
+## 从目录布局 v3 切换到 v4
 
-保留可验证的批次、引用、私有证据和未决任务。暂停旧写入和历史维护，制作包含服务状态与配置的一致备份，在隔离副本核验当前值、固定批次、最新失败和正式引用，演练升级与回滚。现有 v3 环境无需重建数据库。所有读取端升级后才可添加可选的 `history` 配置。全部写入端切换并核清未决任务后，重新获取 `retention-v4` 预览再启用回收。回退前停写并停用回收，移除旧版无法识别的 `history` 配置，按[套件回滚说明](suite-contracts.md)核对备份和切换后的新增批次。
+1. 暂停旧写入、自动任务和历史维护，核清尚未完成的任务与回执。保持 v3 安装和旧资料只读，不要修改版本号原地升级。
+2. 用新的私有 `GATEWORK_HOME` 初始化 v4 环境。分别为运维 CLI、服务账户配置独立目录、清单和权限。根目录管理采集默认值，环境文件限制总并发及模块例外。模块文件中的公共并发字段应删除。
+3. 重新采集或从可验证的原始证据重建。运行时查询先固定采集 ID。无法核验的旧资料仅供人工核对，不得发布成当前证据。
+4. 在隔离环境核验查询和补采边界，重取工具目录及凭据。回退时先停用新任务、另存 v4 回执，再整体切回旧程序与只读安装。未经人工对账不得重发未决任务。
 
 ## 从 v0.15.0 升级到 v0.16.0
 
@@ -40,17 +49,16 @@ SWTele、Baseline、Fabric、Wireless 和通用 NetOps 的设备下发仅由运�
 
 ## 查询命令与 MCP 结果
 
-`netdisco`、`zabbix` 及 `net-mcp query`、`diagnose`、`evidence`、`config` 现在以 `gatework.operation.v2` 返回 JSON。帮助、版本、配置错误和参数错误同样返回单份文档。托管查询保留服务端的 `request_id`，旧版服务的六字段响应通过身份、版本、错误标记及结构校验后补齐请求标识。管理命令和审计导出沿用各自的契约。
+`netdisco`、`zabbix` 及 `net-mcp query`、`diagnose`、`evidence`、`config` 现在以 `gatework.operation.v2` 返回 JSON。帮助、版本、配置错误和参数错误同样返回单份文档。托管查询保留服务端的 `request_id`，旧版服务的六字段响应不再接收，请先同步升级服务端与查询程序。管理命令和审计导出沿用各自的契约。
 
 ```sh
 # 新脚本按 operation 和 result_version 选择解析器
 netdisco device get --device 192.0.2.10 --json
-zabbix host get --host-id 10624 --profile noc --format=json --json-contract=v2
-# 原脚本在当前迁移周期内可显式使用旧格式
-net-mcp query netdisco device get --device 192.0.2.10 --json --json-contract=v1
+zabbix host get --host-id 10624 --profile noc --format=json
+net-mcp query netdisco device get --device 192.0.2.10 --json
 ```
 
-将 `schema == "netdisco.device.get.v1"` 的判断改为同时校验 `schema == "gatework.operation.v2"`、`operation == "netdisco.device.get"` 和 `result_version == 1`。记录 `request_id`，按 `status` 处理结果。v2 的 `partial` 退出码为 1，仍可读取已核验结果与缺口。旧格式保留六字段、错误状态 `error` 及 `partial` 退出码 4。使用 `--json-contract=v1` 可单独回退脚本，无需回退环境库。
+将 `schema == "netdisco.device.get.v1"` 的判断改为同时校验 `schema == "gatework.operation.v2"`、`operation == "netdisco.device.get"` 和 `result_version == 1`。记录 `request_id`，按 `status` 处理结果。v2 的 `partial` 退出码为 1，仍可读取已核验结果与缺口。旧格式和旧退出码已停用。
 
 ### 托管采集与 Fabric 升级
 

@@ -50,15 +50,12 @@ func New(version string, operations []operator.Operation, grants string) (*mcp.S
 	return server, nil
 }
 
-// Personal sessions use native grants, including collect for watches.
+// Personal sessions use native grants. Watches are excluded from their catalog.
 // Catalog assembly also checks sensitive reads and Baseline permissions.
 func personalPermission(op operator.Operation) string {
 	permission, _ := op.ManagedAccess()
 	if permission == "sensitive_read" || permission != "" && strings.HasPrefix(op.ID, "baseline.") {
 		return permission
-	}
-	if op.Effect == "watch" {
-		return "collect"
 	}
 	return op.Effect
 }
@@ -276,6 +273,12 @@ func personalDescriptors(ops []operator.Operation, allowed operator.Grants) ([]o
 	var visible []operator.Operation
 	allFields := !slices.ContainsFunc(operator.IdentityFields(), func(f string) bool { return !allowed[f] })
 	for _, op := range ops {
+		// A personal collect grant permits a bounded synchronous refresh.
+		// Long-running work belongs to operators or a separately authorized
+		// managed watch. Never expose orphaned session controls either.
+		if op.Effect == "watch" || strings.HasPrefix(op.ID, "netops.watch.") {
+			continue
+		}
 		permitted, err := allowed.Permits(op.Effect)
 		if err != nil {
 			return nil, err
