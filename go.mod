@@ -9,10 +9,10 @@ require (
 	github.com/gatework/firemon v0.35.0
 	github.com/gatework/go-netdisco v0.5.1
 	github.com/gatework/go-zabbix v0.11.1
-	github.com/gatework/netops-cli v0.23.0
+	github.com/gatework/netops-cli v0.24.0
 	github.com/gatework/netops/v2 v2.12.0
 	github.com/gatework/swtele v0.28.0
-	github.com/gatework/wireless v0.30.0
+	github.com/gatework/wireless v0.31.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
