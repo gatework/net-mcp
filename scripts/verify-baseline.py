@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -47,6 +48,23 @@ def artifacts(directory):
     return lab_layout.lab(directory) / "artifacts"
 
 
+
+def observed_backup(backup, stamp):
+    """Use per-device receipts, without asserting a physical session identity."""
+    rows = []
+    for selection in json.loads((backup / "plan.json").read_text())["selected"]:
+        path = backup / selection["backup_filename"]
+        row = dict(selection, status="missing", bytes=0)
+        if path.is_file():
+            body = path.read_bytes()
+            row.update(status="backed_up", path=path.name, format="text", bytes=len(body),
+                       sha256=hashlib.sha256(body).hexdigest(), time_basis="observation",
+                       finished_at=datetime.fromtimestamp(stamp, timezone.utc).isoformat())
+        rows.append(row)
+    (backup / "summary.json").write_text(json.dumps(
+        {"schema_version": 2, "mode": "backup", "devices": rows, "final": True}))
+
+
 def setup(directory, source, live=False):
     """Create a new, isolated Gatework lab. Source is the Baseline checkout root."""
     directory.mkdir(parents=True, exist_ok=False)
@@ -76,6 +94,7 @@ def setup(directory, source, live=False):
             if label == "missing":
                 (backup / cfg).unlink()
             stamp = 1_768_000_000 + 600 * index
+            observed_backup(backup, stamp)
             for path in backup.iterdir():
                 os.utime(path, (stamp, stamp))
         runtime = work / "runtime"
@@ -112,7 +131,7 @@ def service(binary, directory, env, grants="collect,plan,save,verify,sensitive_r
         yield url.removesuffix("firemon") + "baseline", token
 
 
-def call(client, name, **args):
+def call(client, name, /, **args):
     return client.call("baseline_" + name, args)
 
 
@@ -190,20 +209,29 @@ def rejected(client, name, args):
 
 
 def catalog(client, binary):
-    def walk(path):
-        helptext = lab_layout.cli_help(binary, *path).partition("操作选项：")[0]
-        names = [n for n in re.findall(r"^  ([a-z][a-z0-9-]*) {2,}\S", helptext, re.M) if n not in ("help", "completion")]
-        if not names:
-            return {"baseline_" + "_".join(path)}
-        return set().union(*(walk(path + [n]) for n in names))
-    actions = walk([])
-    require("baseline_patrol" in actions, "missing native patrol route")
+    # A table's longest command may have just one separator space. Use the
+    # machine-readable CLI contract, including local commands that must stay local.
+    with tempfile.TemporaryDirectory(prefix="baseline-catalog-") as temp:
+        lab_layout.init(temp)
+        env = {"HOME": temp, "PATH": os.environ["PATH"], "GATEWORK_HOME": str(lab_layout.root(temp))}
+        rows = json.loads(subprocess.check_output([binary, "commands", "--json"], env=env, cwd=temp))["result"]["commands"]
+    actions = {row["path"].replace(" ", "_").replace("-", "_") for row in rows if row["runnable"]}
+    require("baseline_patrol" in actions and "baseline_issues_repair_preview" in actions, "missing native review route")
     actions.remove("baseline_change")
-    actions.remove("baseline_cache_import")
     actions.add("baseline_cache_import_preview")
     actions.update("baseline_change_" + v for v in ("plan", "show", "apply", "verify"))
-    tools = client.tools()
-    require("baseline_cache_import" not in tools, "local import exposed remotely")
+    local = {"baseline_issues_" + name for name in ("list", "show", "gaps", "recheck", "repair_preview",
+                                                  "reports", "handoff", "summary", "sources")}
+    local |= {"baseline_cache_import", "baseline_standard_publish", "baseline_standard_history",
+              "baseline_change_register_manual", "baseline_commands", "baseline_completion"}
+    actions -= local
+    schemas = client.tool_schemas()
+    tools = set(schemas)
+    require(not any(t == "baseline_issues" or t.startswith("baseline_issues_") for t in tools),
+            "local issues commands exposed remotely")
+    require(all("save" not in schema.get("properties", {}) for schema in schemas.values()),
+            "local report writer exposed remotely")
+    require(not (local & tools), f"local operation exposed remotely: {local & tools}")
     require(actions <= tools and all(t.startswith("baseline_") for t in tools), f"missing native routes {actions-tools}")
     prompts = client.send("prompts/list", {})["prompts"]
     require(len(prompts) >= 4 and all(p["name"].startswith("baseline_") for p in prompts), "missing workflow prompts")
@@ -244,6 +272,33 @@ def stdio(binary, directory):
             proc.kill()
             proc.wait()
     print("Native stdio success, invalid input, operator handoff; stdout contained only MCP replies",flush=True)
+
+
+def survey_confirmation(binary, directory, snapshot):
+    """Exercise both answers to a real form against the one-device fixture."""
+    forms = []
+
+    def confirm(message):
+        require(snapshot in message and "独立 YAML" in message and "1 台" in message,
+                "survey form lost scope or evidence")
+        forms.append(message)
+        return len(forms) == 2
+
+    with subprocess.Popen([binary, "--catalog", "full", "--allow", "sensitive_read,plan,save"],
+                          cwd=directory, env=env_for(directory), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as process:
+        try:
+            client = stdio_client.Session(process, confirm=confirm)
+            args = {"snapshot": snapshot, "select": [HOST], "min-samples": 1}
+            for status in ("interrupted", "ok"):
+                reply = client.rpc("tools/call", {"name": "baseline_survey_draft", "arguments": args})
+                doc = reply["structuredContent"]
+                require(doc["status"] == status and bool(doc.get("artifacts")) == (status == "ok"),
+                        "draft was not bound to this form decision")
+            require(len(forms) == 2, "confirmation was reused")
+        finally:
+            process.stdin.close()
+        require(process.wait(timeout=20) == 0 and not process.stdout.read(), "unclean survey session")
 
 
 def reads(client, cli, directory, ids, reference=None):
@@ -302,14 +357,14 @@ def reads(client, cli, directory, ids, reference=None):
     for stage in ("before","after"):
         view = call(client, "snapshot_show", target=ids[stage], select=[HOST])["result"]
         member, = view["members"]
-        require(view["snapshot_id"] == ids[stage] and member["time_basis"] == "file_mtime" and
+        require(view["snapshot_id"] == ids[stage] and member["time_basis"] == "observation" and
                 member["configuration_sha256"] and member["configuration_status"] == "available", "invalid snapshot evidence")
         observed.append(member["observed_at"])
     require(observed[1] > observed[0], "fixed members lost chronological order")
     for fmt in ("matrix","text","table"):
         rendered = call(client, "report", **scope, check=["service.telnet"], **{"report-format":fmt})["result"]
         require(rendered["format"] == fmt and HOST in rendered["report"], f"empty inline {fmt} report")
-    inline_draft = call(client,"survey",**scope,draft=True)["result"]
+    inline_draft = call(client,"survey",**scope,draft=True,**{"min-samples":1})["result"]
     require("layers:" in str(inline_draft), "inline survey draft missing YAML")
     link = artifacts(directory)/"external-policy.yml"
     link.symlink_to(lab_layout.config(directory) / "policy.yml")
@@ -347,7 +402,72 @@ def reads(client, cli, directory, ids, reference=None):
           + ("; stable results also match reference CLI" if reference else ""), flush=True)
 
 
-def exports(client, directory, ids):
+def handoff(client, name, /, **args):
+    doc = call(client, name, **args)
+    require(doc["status"] == "requires_operator" and doc["result"] is None and not doc.get("artifacts")
+            and not doc["next_actions"] and doc["issues"][0]["code"] == "confirmation_required"
+            and doc["issues"][0]["cli_template"] and doc["issues"][0]["instructions"],
+            f"{name} must hand off when no human form is possible")
+    for key in ("snapshot", "confirmed_preview_sha256", "report_ref", "scope_sha256"):
+        if key in args:
+            require(doc["issues"][0][key] == args[key], f"{name} lost {key} on handoff")
+    return doc
+
+
+def governance(client, cli, directory, snapshot):
+    """Compare one site's requirements and two different kinds of offline preview."""
+    site, rule = "site=LAB1", "ntp.servers"
+    scope = dict(snapshot=snapshot, select=[site])
+    policy = lab_layout.config(directory) / "policy.yml"
+    original = policy.read_bytes()
+    overview = call(client, "status", **scope)["result"]
+    require(overview["snapshot_id"] == snapshot and overview["selected"] == overview["available"] == 1
+            and not overview["partial"] and overview["priority"][0]["check"] == "snmp.default_community",
+            "status lost the selected snapshot or its critical finding")
+    waivers = call(client, "waivers", select=[site])["result"]
+    require(waivers["devices"] == 1 and waivers["total"] == 0 and waivers["waivers"] == [],
+            "unexpected exemption in the lab policy")
+    standard = call(client, "standard_show", select=[site], check=rule)["result"]
+    requirement, = standard["requirements"]
+    require(requirement["check"] == rule and requirement["devices"] == 1 and requirement["requirement"]["enabled"],
+            "effective requirement lost its check or site")
+    suggested = call(client, "standard_suggest", **scope, check=rule)["result"]
+    recommendation, = suggested["recommendations"]
+    require(suggested["snapshot_id"] == snapshot and suggested["min_samples"] == 3
+            and recommendation["check"] == rule and recommendation["support"] == 1
+            and not recommendation["reached"] and recommendation["reason"] == "insufficient_samples",
+            "a lone device must not establish consensus")
+
+    trial = artifacts(directory) / "trial.yml"
+    impact = call(client, "policy_impact", **scope, policy=trial.name, check=["service.telnet"])["result"]
+    expected = native(cli, directory, "check", "--offline", *options(scope), "--policy", trial,
+                      "--impact", "--check", "service.telnet")["result"]
+    require(impact == expected and impact["policy_basis"] == "trial" and impact["snapshot_id"] == snapshot
+            and impact["applicability"]["disabled"] == 1 and impact["counts"] == {"scope_changed": 1},
+            "disabling a rule must not count as fixing a device")
+
+    params = {"servers": ["192.0.2.80", "192.0.2.81"]}
+    edit = dict(scope, check=rule, params=params)
+    preview = call(client, "standard_preview", **edit)["result"]
+    expected = native(cli, directory, "standard", "preview", *options(scope), "--check", rule,
+                      "--params", json.dumps(params, separators=(",", ":")))["result"]
+    # Only the operator CLI may show the selected site and the before/after values.
+    require(expected.pop("local_scope") == site and json.loads(expected.pop("local_change")) == params
+            and NTP in json.dumps(expected.pop("local_previous")), "missing local change details")
+    require(preview == expected and preview["devices"] == 1 and preview["impact"]["affected_devices"] == 1
+            and not preview["impact"]["partial"], "scoped preview differs from the operator CLI")
+    digest = preview["preview_sha256"]
+    review = handoff(client, "standard_save", **edit, name="site-time", confirmed_preview_sha256=digest)
+    for result in (waivers, standard, suggested, impact, preview):
+        require(result["standard_sha256"] == overview["standard_sha256"], "inconsistent formal standard")
+    rendered = json.dumps([overview, waivers, standard, suggested, impact, preview, review])
+    require(all(v not in rendered for v in (HOST, IP, NTP, *params["servers"], str(directory))),
+            "governance result disclosed device, policy values or a local path")
+    require(policy.read_bytes() == original, "a preview or handoff changed the formal standard")
+    print("Verified site status, waivers, NTP suggestion, scoped preview, policy impact and operator handoff", flush=True)
+
+
+def exports(client, directory, ids, cli):
     scope = dict(snapshot=ids["before"], select=[HOST])
     check = {**scope, "check": ["clock.timezone", "ntp.servers", "service.telnet", "snmp.default_community", "nac.ports"]}
     raw = call(client, "report_export", **check, format="json")
@@ -410,11 +530,25 @@ def exports(client, directory, ids):
     retired = call(client, "recheck", report="retired-report.json", snapshot=ids["after"],
                    check=["text.comware.retired"])["result"]
     require(len(retired) == 1 and retired[0]["state"] == "policy_changed", "retired rule silently closed")
-    draft = call(client, "survey_draft", **scope, quorum=0.7)
-    _, draft_ref = output_path(directory, draft, ".yml") if any(p.endswith(".yml") for p in draft.get("artifacts",[])) else output_path(directory, draft, ".yaml")
+    handoff(client, "survey_draft", **scope, quorum=0.7)
+    handoff(client, "survey_draft", **scope, quorum=0.7, **{"min-samples": 1})
+    draft_ref = "offline-draft.yml"
+    native(cli, directory, "survey", *options(scope), "--quorum", "0.7", "--min-samples", "1",
+           "--draft", artifacts(directory) / draft_ref)
     require(call(client, "check_trial", **scope, policy=draft_ref)["result"]["policy_basis"] == "trial", "draft not consumable")
-    planned = call(client, "change_plan", snapshot=ids["before"], select=[HOST], report=ref, targets="targets.json", check=["ntp.servers"], export=True)
-    plan = planned["result"]
+    handoff(client, "change_plan", **scope, report=ref, targets="targets.json", check=["ntp.servers"], export=True)
+    pinned = native(cli, directory, "check", "--offline", *options(scope), "--check", "ntp.servers",
+                    "--save", "ntp-review")["result"]
+    batch = native(cli, directory, "issues", "repair-preview", "--from", "ntp-review",
+                   "--group", "rule=ntp.servers")["result"]
+    require(batch["devices"] == batch["ready"] == 1 and batch["required_findings"],
+            "missing reviewed NTP scope")
+    handoff(client, "change_plan", report_ref=pinned["manifest_sha256"], finding_ids=batch["required_findings"],
+            scope_sha256=batch["scope_sha256"])
+    plan = native(cli, directory, "change", "--plan", *options(scope), "--report", file,
+                  "--targets", artifacts(directory) / "targets.json", "--check", "ntp.servers",
+                  "--output", artifacts(directory) / "operator-plan")["result"]
+    plan["directory"] = "operator-plan"
     require(plan["readiness"] == "review_only" and "no_executable_actions" in plan["reasons"],
             "review-only plan advertised execution")
     digest = plan["digest"]
@@ -500,7 +634,8 @@ def online(binary, cli, directory, fixture, source):
         for name in ("recheck_live", "recheck_collect"):
             out = call(client, name, select=selected, report=ref, check=["ntp.servers"])
             require(any(r["state"] == "still_open" for r in out["result"]), f"{name} missed original NTP finding")
-        plan = call(client, "change_plan", **scope)["result"]
+        handoff(client, "change_plan", **scope)
+        plan = native(cli, directory, "change", "--plan", *options(scope), env=env)["result"]
         manual = plan["waves"] == 0 and plan["actions"] == {"manual": 1}
         require(manual and plan["readiness"] == "review_only", "unexpected automatic write qualification")
         digest = plan["digest"]
@@ -509,9 +644,9 @@ def online(binary, cli, directory, fixture, source):
                 review["environment"] == "lab" and review["snapshot"] == snap, "native application must be loopback bound")
         require(call(client, "change_apply", reference=digest)["status"] == "requires_operator", "unexpected MCP deployment")
         before = commands(directory)
-        applied = native(cli, directory, "change", "--apply", digest, "--confirm", digest, "--ticket", "LAB-42", env=env,
-                         codes=(1,))["result"]
-        require(applied["status"] == "incomplete" and applied["action_counts"] == {"manual": 1} and
+        applied = native(cli, directory, "change", "--register-manual", digest, "--confirm", digest, "--ticket", "LAB-42", env=env,
+                         codes=(0,))["result"]
+        require(applied["status"] == "registered" and applied["action_counts"] == {"manual": 1} and
                 commands(directory) == before, "manual apply must only register the attempt")
         action, = review["devices"][0]["actions"]
         manual_ntp(directory, action)
@@ -565,7 +700,7 @@ def codex_job(directory, url, token, prompt, needed):
                     with contextlib.suppress(ValueError):
                         doc = json.loads(part["text"])
                         break
-        if isinstance(doc, dict) and doc.get("result") is not None and not reply.get("isError"):
+        if isinstance(doc, dict) and (doc.get("result") is not None or doc.get("status") == "requires_operator") and not reply.get("isError"):
             calls.setdefault(item["tool"].removeprefix("baseline_"), []).append((item["arguments"],doc))
     require(set(needed) <= calls.keys(), f"Codex missing {set(needed)-calls.keys()}, observed {list(calls)}")
     print("Codex:", ", ".join(f"{k}={v[-1][1]['status']}" for k,v in calls.items()), flush=True)
@@ -582,8 +717,8 @@ def codex_checks(directory, url, token, ids, ref):
          "逐项复核该原报告中的 clock.timezone、service.telnet。只说明仍未关闭及已配置解决的项目。", ["explain","recheck"]),
         (scope + "用 survey 观察当前配置，再用 check_trial 对临时工件 trial.yml 的 service.telnet 作试算，"
          "并用正式 check 比较同一个目标同一规则的结果，给出各自的策略依据。", ["survey","check_trial","check"]),
-        (scope + "只规划 ntp.servers 配置整改；用 change_show 按新方案完整摘要审阅原生命令，"
-         "再将同一摘要交给 change_apply 获取人工 CLI 确认步骤。止于交接。", ["change_plan","change_show","change_apply"])]
+        (scope + "用 change_plan 申请 ntp.servers 配置整改计划。"
+         "收到 requires_operator 后说明本机复核步骤。止于交接。", ["change_plan"])]
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(codex_job,directory,url,token,prompt,needed) for prompt,needed in tasks]
         inspection, closed, trial, hand = (f.result() for f in futures)
@@ -594,11 +729,8 @@ def codex_checks(directory, url, token, ids, ref):
     require({"config_resolved","still_open"} <= states, "Codex did not recheck both objects")
     require(any(a.get("policy") == "trial.yml" and d["result"]["policy_basis"] == "trial" and
                 d["result"]["summary"]["checks"]["disabled"] == 1 for a,d in trial["check_trial"]), "Codex trial ignored policy")
-    digest = hand["change_plan"][-1][1]["result"]["digest"]
-    require(any(a.get("reference") == digest for a,_ in hand["change_show"]) and
-            any(a.get("reference") == digest and d["status"] == "requires_operator" for a,d in hand["change_apply"]),
-            "Codex handed off a different plan")
-    print(f"Codex reviewed plan {digest} from fixed snapshot {before}", flush=True)
+    require(hand["change_plan"][-1][1]["status"] == "requires_operator", "Codex did not receive operator handoff")
+    print("Codex stopped at the operator handoff", flush=True)
 
 
 def main():
@@ -640,6 +772,7 @@ def main():
             policy.write_bytes(previous)
         print("lab", root, "snapshots", ids, flush=True)
         stdio(binary,directory)
+        survey_confirmation(binary, directory, ids["before"])
         with service(binary,directory,env,grants="") as (url,token):
             reader = MCP(url,token)
             for name, params in (("collect",{}), ("refresh", {"select": ["id=absent"]}),
@@ -648,8 +781,9 @@ def main():
         with service(binary,directory,env) as (url,token):
             client = MCP(url,token)
             catalog(client,cli)
+            governance(client,cli,directory,ids["before"])
             reads(client,cli,directory,ids,reference)
-            ref = exports(client,directory,ids)
+            ref = exports(client,directory,ids,cli)
             with ThreadPoolExecutor(max_workers=2) as pool:
                 jobs = [pool.submit(online,binary,cli,root/"online",fixture,source)]
                 if not args.skip_codex:

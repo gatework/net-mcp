@@ -37,7 +37,7 @@ func (m *Managed) projectSuggestion(ctx context.Context, id Identity, row map[st
 	if target == nil || target.environment != m.environment || id.Policy.Environment() != m.environment || id.Token.Environment != m.environment {
 		return false
 	}
-	op, ok := target.registry.Lookup(operation)
+	op, ok := target.registry.suggestion(operation)
 	if !ok || !target.visible(id, op) {
 		return false
 	}
@@ -116,7 +116,7 @@ func suggestionArgs(row map[string]any, environment, operation, path string) (bo
 // An action embedded in evidence must be callable in this projected session.
 func (r *catalogRegistry) stdioSuggestion(grants operator.Grants, row map[string]any) bool {
 	id, _ := row["operation"].(string)
-	op, ok := r.Lookup(id)
+	op, ok := r.suggestion(id)
 	if !ok {
 		return false
 	}

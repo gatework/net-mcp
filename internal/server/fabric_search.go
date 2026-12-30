@@ -113,6 +113,11 @@ func (q fabricText) has(words ...string) bool {
 // Mutation, explicit collection and specialist requests keep their normal
 // routes. A pre-maintenance risk question is still a read.
 func (q fabricText) specialist() bool {
+	// “离线检查” describes the evidence source, not a switch outage.
+	// Likewise, the 区 in 时区 is not a request for regional health.
+	if q.has("基线", "时区", "ntp", "时间源", "授时") && !fabricContext.MatchString(string(q)) {
+		return true
+	}
 	if q.has("执行", "下发", "新增", "删除", "申请", "分配", "回滚", "提交", "预览", "配置基线", "合规", "模板", "采集质量", "证据缺口", "采集批次") {
 		return true
 	}

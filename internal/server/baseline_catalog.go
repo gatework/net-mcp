@@ -11,9 +11,9 @@ import (
 // The only apply operation formats an operator handoff.
 func BaselineReview(op operator.Operation) bool {
 	switch op.ID {
-	case "baseline.capabilities", "baseline.change.show":
+	case "baseline.status", "baseline.waivers", "baseline.standard.show", "baseline.standard.suggest", "baseline.standard.preview", "baseline.policy.impact", "baseline.capabilities", "baseline.change.show":
 		return op.Effect == "read"
-	case "baseline.change.plan", "baseline.change.export", "baseline.check.export", "baseline.report.export":
+	case "baseline.standard.save", "baseline.change.plan", "baseline.change.export", "baseline.check.export", "baseline.report.export":
 		return op.Effect == "plan"
 	case "baseline.change.apply":
 		return op.Effect == "operator_cli"

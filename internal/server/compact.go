@@ -121,7 +121,7 @@ func compactServer(version string, entries []catalogEntry, audit catalogAudit) *
 	advertised[searchTool] = true
 	instructions := "已列出的工具与问题直接匹配时可立即调用。专项目标应选择对应的专用操作。指引中的点分名称是原生操作 ID。其他操作先用 netops_operation_search 查中文意图或完整 ID，按返回的 tool 和参数调用。默认查已有证据；缺证时报告范围。仅在用户明确要求实时查询或操作时执行相应工具。设备筛选写作 select=[\"site=campus\"]。定位结果应注明设备及接口。来源、对象或两端不明确且影响选择时只问一个必要问题。复查时沿用同一 snapshot、batch、collection 或 receipt。"
 	srv := mcp.NewServer(&mcp.Implementation{Name: "net-mcp", Version: version}, &mcp.ServerOptions{
-		Instructions: instructions + index.guide(routingGuidance(available)), Capabilities: serverCapabilities(),
+		Instructions: instructions + index.guide(routingGuidance(available)+index.runtimeGuidance()), Capabilities: serverCapabilities(),
 	})
 	dir := directory{}
 	for _, e := range entries {
@@ -245,6 +245,34 @@ func decodeControl(raw json.RawMessage, dst any, keys ...string) bool {
 	return json.Unmarshal(raw, dst) == nil
 }
 
+// Keep whole instructions under explicit tool dependencies. Sentence splitting
+// would discard sentences about provenance, paging and consent.
+func baselineInstructions(available map[string]bool) string {
+	var out strings.Builder
+	if available["baseline_rules"] {
+		out.WriteString(" 用 baseline_rules 查检查项，续页保持筛选不变，传回 revision 和 next_offset 作为 offset。")
+	}
+	for _, block := range []string{baselineSources, baselineAIRouting, baselineShift, baselineGovernance} {
+		if !slices.ContainsFunc(promptTool.FindAllString(block, -1), func(name string) bool { return !available[name] }) {
+			out.WriteString(block)
+		}
+	}
+	if available["baseline_refresh_one"] {
+		out.WriteString(" 只有用户对具体单台设备明确授权后，才可用 baseline_refresh_one 补采。")
+	}
+	return out.String()
+}
+
+func (idx *operationIndex) runtimeGuidance() string {
+	var out strings.Builder
+	for _, id := range []string{"netops.port.check", "netops.access.check"} {
+		if e, ok := idx.byID[id]; ok {
+			out.WriteString(runtimeHint(e.op))
+		}
+	}
+	return out.String()
+}
+
 func routingGuidance(available map[string]bool) string {
 	var out strings.Builder
 	for _, guide := range guides {
@@ -253,7 +281,7 @@ func routingGuidance(available map[string]bool) string {
 		}
 		out.WriteString(visibleSentences(guide.routing, available))
 	}
-	return out.String()
+	return out.String() + baselineInstructions(available)
 }
 
 func visibleSentences(text string, available map[string]bool) string {
@@ -283,6 +311,12 @@ func registerVisiblePrompts(srv *mcp.Server, available map[string]bool, transfor
 		for _, p := range guide.workflows {
 			names := promptTool.FindAllString(p.workflow, -1)
 			if available[nativeName(guide.anchor)] && !slices.ContainsFunc(names, func(n string) bool { return !available[n] }) {
+				if p.name == "baseline_inspect_configuration" {
+					p.workflow = baselineInstructions(available)
+				}
+				if p.name == "baseline_verify_configuration" && available["baseline_sources"] && available["baseline_device_resolve"] {
+					p.workflow = baselineSources + baselineProof
+				}
 				if transform != nil {
 					p.workflow = transform(p.workflow)
 				}

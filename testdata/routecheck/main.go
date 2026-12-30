@@ -1,5 +1,5 @@
 // Command routecheck verifies captured MCP responses against the advertised
-// public JSON Schemas. By default every advertised tool must have a business result.
+// public JSON Schemas. Every advertised tool needs a result or a verified human handoff by default.
 package main
 
 import (
@@ -112,7 +112,14 @@ func check(domain, path string, required []string) error {
 				return fmt.Errorf("%s: %s", row.Tool, issue["code"])
 			}
 		}
-		if slices.Contains([]string{"ok", "partial", "findings", "needs_review", "requires_operator"}, status) && row.Document["result"] != nil {
+		if needsConfirmation(row.Tool) && (status == "requires_operator" || row.Document["result"] != nil) {
+			// Neither of the two route clients supports an interactive form.
+			// A write here would be a regression, even after a valid handoff.
+			if !confirmationHandoff(row, issues) {
+				return fmt.Errorf("%s: expected a confirmation handoff without side effects", row.Tool)
+			}
+			success[row.Tool] = true
+		} else if slices.Contains([]string{"ok", "partial", "findings", "needs_review", "requires_operator"}, status) && row.Document["result"] != nil {
 			success[row.Tool] = true
 		}
 	}
@@ -132,8 +139,43 @@ func check(domain, path string, required []string) error {
 	}
 	slices.Sort(missing)
 	if len(missing) > 0 {
-		return fmt.Errorf("%s: %d/%d tools returned a business result, missing %s", domain, len(success), len(names), strings.Join(missing, ", "))
+		return fmt.Errorf("%s: %d/%d tools returned a business result or verified handoff, missing %s", domain, len(success), len(names), strings.Join(missing, ", "))
 	}
 	fmt.Printf("%s: %d/%d tools exercised, %d responses validated\n", domain, len(success), len(names), responses)
 	return nil
+}
+
+func needsConfirmation(tool string) bool {
+	switch tool {
+	case "baseline_standard_save", "baseline_survey_draft", "baseline_change_plan":
+		return true
+	}
+	return false
+}
+
+func confirmationHandoff(row entry, issues []any) bool {
+	doc := row.Document
+	result, found := doc["result"]
+	if !found || result != nil || doc["status"] != "requires_operator" || len(issues) != 1 {
+		return false
+	}
+	op, _ := doc["operation"].(string)
+	if strings.ReplaceAll(op, ".", "_") != row.Tool {
+		return false
+	}
+	for _, key := range []string{"artifacts", "next_actions"} {
+		if doc[key] != nil {
+			if list, ok := doc[key].([]any); !ok || len(list) != 0 {
+				return false
+			}
+		}
+	}
+	issue, _ := issues[0].(map[string]any)
+	for _, key := range []string{"message", "instructions", "cli_template"} {
+		text, _ := issue[key].(string)
+		if strings.TrimSpace(text) == "" {
+			return false
+		}
+	}
+	return issue["code"] == "confirmation_required"
 }

@@ -14,7 +14,7 @@ import (
 
 func TestBaselineReviewEffects(t *testing.T) {
 	t.Parallel()
-	for _, id := range []string{"baseline.capabilities", "baseline.change.plan", "baseline.change.show", "baseline.change.export", "baseline.change.apply", "baseline.check.export", "baseline.report.export"} {
+	for _, id := range []string{"baseline.status", "baseline.waivers", "baseline.standard.preview", "baseline.standard.suggest", "baseline.standard.show", "baseline.standard.save", "baseline.policy.impact", "baseline.capabilities", "baseline.change.plan", "baseline.change.show", "baseline.change.export", "baseline.change.apply", "baseline.check.export", "baseline.report.export"} {
 		for _, effect := range []string{"deploy", "collect", "collect+plan", "verify"} {
 			if BaselineReview(operator.Operation{ID: id, Effect: effect}) {
 				t.Errorf("unexpected effect %s %s", id, effect)
@@ -40,13 +40,16 @@ func TestManagedBaselineDirectory(t *testing.T) {
 		sampleOperation("baseline.assess", "read"),
 		sampleOperation("baseline.capabilities", "read"),
 		sampleOperation("baseline.report.export", "plan"),
+		sampleOperation("baseline.standard.preview", "read"), sampleOperation("baseline.standard.save", "plan"),
 		handoff,
 	}, []operator.AccessGroup{
 		{Effect: "read", Permission: "read", Scope: "environment", Names: "assess capabilities"},
 		{Effect: "plan", Permission: "plan+save", Scope: "environment", Names: "report.export"},
+		{Effect: "read", Permission: "sensitive_read", Scope: "environment", Names: "standard.preview"},
+		{Effect: "plan", Permission: "plan+save+sensitive_read", Scope: "environment", Names: "standard.save"},
 		{Effect: "operator_cli", Permission: "operator_cli", Scope: "environment", Names: "change.apply"},
 	})
-	m, err := NewManaged("baseline", "test", "", path, ops, map[string]bool{"read": true, "save": true, "plan": true, "operator_cli": true}, nil, slog.New(slog.DiscardHandler), NewLimits())
+	m, err := NewManaged("baseline", "test", "", path, ops, map[string]bool{"read": true, "sensitive_read": true, "save": true, "plan": true, "operator_cli": true}, nil, slog.New(slog.DiscardHandler), NewLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +61,7 @@ func TestManagedBaselineDirectory(t *testing.T) {
 		t.Fatal(got)
 	}
 	u := NewUnified(map[string]*Managed{"/mcp/baseline": m})
-	for _, permissions := range [][]string{nil, {"read", "plan"}, {"read", "operator_cli"}} {
+	for _, permissions := range [][]string{nil, {"read", "plan"}, {"read", "operator_cli"}, {"read", "plan", "save"}, {"read", "sensitive_read"}, {"read", "sensitive_read", "save"}, {"read", "plan", "save", "sensitive_read"}} {
 		id.Token.Limits.Permissions = permissions
 		v, err := u.View(t.Context(), id)
 		if err != nil {
@@ -68,8 +71,14 @@ func TestManagedBaselineDirectory(t *testing.T) {
 		has := func(name, tool string) bool {
 			return slices.ContainsFunc(got, func(c capability) bool { return c.Operation == name && c.Tool == tool })
 		}
-		if !has("baseline.capabilities", readTool) || has("baseline.report.export", runTool) != (permissions == nil) ||
-			has("baseline.change.apply", runTool) != (permissions == nil || slices.Contains(permissions, "operator_cli")) {
+		permits := func(permission string) bool {
+			return permissions == nil || slices.Contains(permissions, permission)
+		}
+		canExport := permits("plan") && permits("save")
+		if !has("baseline.capabilities", readTool) || has("baseline.report.export", runTool) != canExport ||
+			has("baseline.standard.save", runTool) != (canExport && permits("sensitive_read")) ||
+			has("baseline.standard.preview", readTool) != permits("sensitive_read") ||
+			has("baseline.change.apply", runTool) != permits("operator_cli") {
 			t.Fatalf("grants %v, directory %+v", permissions, got)
 		}
 	}
@@ -139,5 +148,42 @@ actors:
 				t.Fatalf("actor %s, directory %+v", actor, dir)
 			}
 		}
+	}
+}
+
+func TestBaselineWireFailureEnvelope(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		id                string
+		version, branches int
+	}{
+		{"baseline.example", 1, 1}, {"baseline.example", 2, 2}, {"other.example", 1, 2},
+	} {
+		op := operator.Operation{ID: tc.id, OutputSchema: operator.ResultSchemaFor[struct{}]()}.WithResultVersions(tc.version)
+		choices, _ := wireSchema(op.OutputSchema)["anyOf"].([]any)
+		if len(choices) != tc.branches {
+			t.Fatalf("%s v%d branches: %d", tc.id, tc.version, len(choices))
+		}
+	}
+}
+
+func TestBaselineWireBatchFailure(t *testing.T) {
+	t.Parallel()
+	op := operator.Operation{ID: "baseline.example", OutputSchema: operator.ResultSchemaFor[struct{}]()}.WithResultVersions(1)
+	fields, _ := op.OutputSchema["properties"].(map[string]any)
+	result, _ := fields["result"].(map[string]any)
+	item := map[string]any{"type": "object"}
+	batch := map[string]any{"type": "array"}
+	result["anyOf"] = []any{item, map[string]any{"type": "null"}, batch}
+	if !includesBaselineFailure(op.OutputSchema) {
+		t.Fatal("nullable batch result should include transport failures")
+	}
+	result["anyOf"] = []any{item, batch, map[string]any{"type": "null", "not": map[string]any{}}}
+	if includesBaselineFailure(op.OutputSchema) {
+		t.Fatal("constrained null branch cannot guarantee a transport failure")
+	}
+	result["anyOf"] = []any{item, batch}
+	if includesBaselineFailure(op.OutputSchema) {
+		t.Fatal("non-nullable batch requires an explicit failure envelope")
 	}
 }

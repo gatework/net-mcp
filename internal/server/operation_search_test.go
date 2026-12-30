@@ -334,3 +334,18 @@ func TestPatrolAndTargetedSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossDomainAssessmentDiscovery(t *testing.T) {
+	t.Parallel()
+	var entries []catalogEntry
+	for _, id := range []string{"netops.check", "netops.locate", "netops.path", "baseline.check", "wireless.risk.summary", "swtele.situation"} {
+		entries = append(entries, catalogEntry{op: sampleOperation(id, "read")})
+	}
+	idx := newOperationIndex(entries)
+	for _, query := range []string{"跨系统检查有哪些异常", "跨模块巡检异常汇总"} {
+		got := idx.search(query, 3)
+		if got.Clarification != "" || len(got.Matches) == 0 || got.Matches[0].Operation != "netops.check" {
+			t.Errorf("assessment query %q: %v", query, got)
+		}
+	}
+}

@@ -35,3 +35,32 @@ func TestCheckRejectsContractDrift(t *testing.T) {
 		})
 	}
 }
+
+func TestNoFormRequiresVerifiedHandoff(t *testing.T) {
+	const advertised = `{"tool":"baseline_change_plan","session":"one","profile":"planner","transport":"http","input_schema":{"type":"object"},"schema":{"type":"object"}}`
+	const called = `{"tool":"baseline_change_plan","session":"one","profile":"planner","transport":"http","arguments":{},"document":{"operation":"baseline.change.plan","status":"requires_operator","result":null,"issues":[{"code":"confirmation_required","message":"未保存","cli_template":"baseline change --plan","instructions":"请核对范围"}],"next_actions":[]}}`
+	for _, tc := range []struct {
+		name, from, to string
+		ok             bool
+	}{
+		{"handoff", "", "", true},
+		{"unrelated", "baseline_change_plan", "baseline_read", false},
+		{"wrong operation", "baseline.change.plan", "baseline.survey.draft", false},
+		{"wrong reason", "confirmation_required", "missing_grant", false},
+		{"no instructions", "请核对范围", "", false},
+		{"automatic followup", `"next_actions":[]`, `"next_actions":[{}]`, false},
+		{"wrote file", `"next_actions":[]`, `"artifacts":[{}]`, false},
+		{"reported success", `"requires_operator","result":null`, `"ok","result":{}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "trace")
+			data := strings.ReplaceAll(advertised+called, tc.from, tc.to)
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := check("baseline", path, nil); (err == nil) != tc.ok {
+				t.Fatalf("unexpected validation: %v", err)
+			}
+		})
+	}
+}

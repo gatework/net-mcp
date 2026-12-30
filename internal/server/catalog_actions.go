@@ -39,33 +39,7 @@ func operationFailure(ctx context.Context, op operator.Operation, code string) *
 
 func validationFailure(ctx context.Context, op operator.Operation, err error, inputs ...map[string]any) *mcp.CallToolResult {
 	properties, _ := op.InputSchema["properties"].(map[string]any)
-	field, reason := "", "constraint"
-	var native interface{ ArgumentIssue() (string, string) }
-	if errors.As(err, &native) {
-		field, reason = native.ArgumentIssue()
-		if _, declared := properties[field]; !declared {
-			field = ""
-		}
-		if !slices.Contains([]string{"unknown_field", "required", "invalid_value", "constraint", "unknown"}, reason) {
-			reason = "constraint"
-		}
-	} else if len(inputs) != 0 {
-		for key := range inputs[0] {
-			if _, ok := properties[key]; !ok {
-				reason = "unknown_field"
-				break
-			}
-		}
-		required, _ := op.InputSchema["required"].([]string)
-		if reason != "unknown_field" {
-			for _, key := range required {
-				if _, found := inputs[0][key]; !found {
-					field, reason = key, "required"
-					break
-				}
-			}
-		}
-	}
+	field, reason := validationReason(op, properties, err, inputs)
 	issue := map[string]any{"code": "invalid_arguments", "reason": reason, "allowed_fields": slices.Sorted(maps.Keys(properties))}
 	// Keep the safe restart signal for versioned pages. Never forward
 	// provider error text, arbitrary issue codes, or the supplied cursor.
@@ -80,6 +54,14 @@ func validationFailure(ctx context.Context, op operator.Operation, err error, in
 	}
 	if field != "" {
 		issue["field"] = field
+		if reason == "required" {
+			issue["required_inputs"] = []string{field}
+		}
+		if prop, ok := properties[field].(map[string]any); ok {
+			if hint, ok := prop["description"].(string); ok && hint != "" {
+				issue["field_description"] = hint
+			}
+		}
 	}
 	if required := op.InputSchema["required"]; required != nil {
 		issue["required"] = required
@@ -166,4 +148,33 @@ func (e catalogEntry) followup(row, original map[string]any) (catalogAction, boo
 		args = map[string]any{"operation": e.op.ID, "arguments": args}
 	}
 	return catalogAction{Tool: tool, Arguments: args, Effect: e.op.Effect}, true
+}
+
+func validationReason(op operator.Operation, properties map[string]any, err error, inputs []map[string]any) (string, string) {
+	field, reason := "", "constraint"
+	var native interface{ ArgumentIssue() (string, string) }
+	if errors.As(err, &native) {
+		field, reason = native.ArgumentIssue()
+		if _, declared := properties[field]; !declared {
+			field = ""
+		}
+		if !slices.Contains([]string{"unknown_field", "required", "invalid_value", "constraint", "unknown"}, reason) {
+			reason = "constraint"
+		}
+		return field, reason
+	}
+	if len(inputs) != 0 {
+		for key := range inputs[0] {
+			if _, ok := properties[key]; !ok {
+				return "", "unknown_field"
+			}
+		}
+		required, _ := op.InputSchema["required"].([]string)
+		for _, key := range required {
+			if _, found := inputs[0][key]; !found {
+				return key, "required"
+			}
+		}
+	}
+	return field, reason
 }

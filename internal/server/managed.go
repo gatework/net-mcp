@@ -112,7 +112,8 @@ var promptTool = regexp.MustCompile(`(?:netops|fabric|baseline|firemon|wireless|
 func (m *Managed) view(p *projection) *mcp.Server {
 	visible, available := m.directOperations(p)
 	v := mcp.NewServer(&mcp.Implementation{Name: "net-mcp", Version: m.version}, &mcp.ServerOptions{
-		Instructions: "使用当前目录中的工具。查询结果须注明证据范围。配置下发须在管理主机确认具体计划。" + routingGuidance(available),
+		Instructions: "使用当前目录中的工具。查询结果须注明证据范围。配置下发须在管理主机确认具体计划。" + routingGuidance(available) + runtimeGuidance(visible),
+		PageSize:     baselinePageSize(visible),
 		Capabilities: serverCapabilities(),
 	})
 	dir := directory{}
@@ -399,6 +400,10 @@ func allowedSuggestion(v any, allow func(map[string]any) bool) bool {
 }
 
 func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[string]any, visible []operator.Operation) (map[string]any, error) {
+	// Managed HTTP is stateless. This runs after authorization and inside audit.
+	if requiresBaselineConsent(op.ID) {
+		return operatorReview(ctx, op.ID, args), nil
+	}
 	if needsScopedCaller(op.ID) {
 		id, ok := caller(ctx)
 		_, scope := op.ManagedAccess()

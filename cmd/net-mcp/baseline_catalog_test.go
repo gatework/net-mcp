@@ -10,7 +10,7 @@ import (
 
 func TestBaselineReviewDiscovery(t *testing.T) {
 	for _, tc := range []struct{ profile, grants string }{
-		{"", ""}, {"", "plan"}, {"compact", "sensitive_read"}, {"compact", "plan,save"},
+		{"", ""}, {"", "plan"}, {"compact", "sensitive_read"}, {"compact", "plan,save"}, {"compact", "sensitive_read,plan,save"},
 	} {
 		t.Run(tc.profile+"-"+tc.grants, func(t *testing.T) {
 			ctx, client, _ := dialCatalog(t, tc.grants, tc.profile)
@@ -28,6 +28,10 @@ func TestBaselineReviewDiscovery(t *testing.T) {
 			}{
 				{"baseline.capabilities", "netops_operation_read", ""},
 				{"baseline.change.show", "netops_operation_read", "sensitive_read"},
+				{"baseline.standard.preview", "netops_operation_read", "sensitive_read"},
+				{"baseline.standard.save", "netops_operation_run", "sensitive_read+plan+save"},
+				{"baseline.standard.publish", "", ""},
+				{"baseline.change.register_manual", "", ""},
 				{"baseline.change.apply", "netops_operation_run", ""},
 				{"baseline.change.plan", "netops_operation_run", "plan"},
 				{"baseline.change.export", "netops_operation_run", "save"},
@@ -38,7 +42,10 @@ func TestBaselineReviewDiscovery(t *testing.T) {
 				{"baseline.collect", "", ""},
 			} {
 				found := call("netops_operation_search", map[string]any{"query": test.id})["matches"].([]any)
-				if test.tool == "" || test.permission != "" && !slices.Contains(strings.Split(tc.grants, ","), test.permission) {
+				missing := slices.ContainsFunc(strings.Split(test.permission, "+"), func(required string) bool {
+					return required != "" && !slices.Contains(strings.Split(tc.grants, ","), required)
+				})
+				if test.tool == "" || missing {
 					if len(found) > 0 {
 						t.Errorf("unexpected operation %s", test.id)
 					}

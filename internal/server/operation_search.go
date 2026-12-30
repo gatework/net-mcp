@@ -37,7 +37,7 @@ var domainNames = map[string][]string{
 	"baseline":  {"baseline", "基线", "合规", "加固", "检查项"},
 	"fabric":    {"fabric", "布线", "接线", "数据中心", "交换拓扑", "vni资源"},
 	"firemon":   {"firemon", "防火墙", "防火墙策略", "nat转换"},
-	"netops":    {"netops", "综合巡检", "跨域", "跨模块", "跨来源", "资产登记"},
+	"netops":    {"netops", "综合巡检", "跨域", "跨模块", "跨来源", "跨系统", "资产登记"},
 	"swtele":    {"swtele", "交换遥测", "交换台账", "台账", "光模块", "光功率", "收光", "上下线", "端口抖动"},
 	"wireless":  {"wireless", "无线", "wlan", "wifi", "接入点", "射频", "漫游", "802.1x"},
 }
@@ -111,61 +111,77 @@ var taskTerms = map[string]string{
 	"fabric.diagnose":             "VXLAN 诊断 故障 证据缺口 最小补采",
 	"fabric.change.preview":       "预览变更 变更影响 网关增量",
 
-	"assurance.port.observe":    "联合诊断 端口状态 交换机 监控告警 一致性",
-	"assurance.endpoint.locate": "联合定位 终端接入 IP MAC 接在哪 端口告警",
-	"assurance.port.traffic":    "端口流量 带宽 收发 峰值",
-	"assurance.compare":         "比对两个批次 历史差异",
-	"assurance.binding.check":   "核验绑定 接口索引 ifIndex",
-	"zabbix.traffic":            "监控流量 峰值 带宽 速率曲线",
-	"zabbix.problem.list":       "未恢复告警 未解决问题 活跃告警",
-	"zabbix.event.list":         "历史事件 告警记录",
-	"netdisco.node.locate":      "终端定位 接入口 终端位置 接在哪 IP MAC 地址 交换机",
-	"netdisco.device.search":    "按厂商 型号 名称 搜索 查设备 查资产",
-	"netdisco.device.get":       "最近发现时间 数据新鲜度 设备详情 MAC 采集 ARP 采集",
-	"netdisco.port.get":         "端口 接口 状态 双工 速率 VLAN 成员 PVID",
-	"netdisco.port.nodes":       "列出端口活跃终端 查看全部 MAC 列表",
-	"netdisco.port.issues":      "接口异常 错误禁用 errdisable STP 阻塞 VLAN 不一致 双工不匹配",
-	"netdisco.change.prepare":   "重新发现 单设备发现 准备发现作业",
-	"netdisco.change.verify":    "核对发现作业 查看发现结果 队列",
-	"bam.ip":                    "地址归属 地址登记 地址分配 分给了谁 分配记录 地址管理 占用 IP MAC",
-	"bam.dns.lookup":            "域名解析 正向解析 反向解析 视图 域名",
-	"baseline.capabilities":     "基线整改支持能力 权限边界 设备型号 支持写入",
-	"baseline.change.plan":      "基线整改设计 整改计划 修复计划",
-	"baseline.change.show":      "基线整改计划审阅 检查变更计划",
-	"baseline.change.export":    "基线整改脚本导出 导出设备命令",
-	"baseline.report.export":    "导出基线巡检报告 工件",
-	"baseline.check.export":     "导出基线检查结果 工件",
-	"baseline.change.apply":     "基线整改人工交接 现场确认",
-	"baseline.assess":           "按配置执行单设备基线巡检 逐项检查",
-	"baseline.rules":            "检查项 规则清单 依据",
-	"baseline.findings":         "风险排序 豁免 未结问题 违规 偏差",
-	"baseline.diagnose":         "解释单项偏差 诊断 依据 行号",
-	"baseline.gaps":             "基线覆盖 缺证 覆盖率 缺档 证据不足",
-	"baseline.finding.recheck":  "配置复验 销项 原报告",
-	"baseline.compare":          "前后对比 差异 配置变化",
-	"baseline.check":            "正式巡检 配置合规 逐项检查 符合基线 Telnet SNMP NTP SSH",
-	"baseline.checks":           "规则清单 检查项列表 支持哪些规则",
-	"baseline.recheck":          "销项 整改复验 原报告",
-	"fabric.impact":             "维护影响 计划维护 影响范围 下线交换机 故障影响 下电 停机 波及",
-	"fabric.locate":             "交换网络 端点定位 物理接入",
-	"fabric.port.free":          "空闲端口 可用端口 空口",
-	"firemon.search":            "访问排障 为什么被拒绝 是否放行 允许访问 访问策略 策略匹配 源目的",
-	"firemon.order.verify":      "复核整单 工单复核",
-	"netops.locate":             "跨模块定位 历史观测 IP MAC 综合定位 两边位置证据",
-	"netops.clock.check":        "NTP 时钟同步 时间源 配置核对 时钟偏移 stratum clock offset",
-	"netops.access.check":       "有线准入 接入口认证 授权会话 802.1X dot1x MAB 接入认证",
-	"netops.uplink.check":       "上联口质量 上联差错 两批次 输入错误增量 邻居 聚合变化 计数器清零",
-	"netops.port.check":         "端口运行状态 基线配置 shutdown 管理状态 链路断开 单接口观测",
-	"netops.diagnose":           "终端接入排障 认证失败 授权 VLAN 无线关联 接口故障 基线诊断",
-	"netops.path":               "跨域路径 两端路径 端到端路径 跨模块路径",
-	"netops.check":              "环境巡检 综合巡检 跨模块巡检 采集检查结果",
-	"netops.inventory.list":     "环境设备清单 列出资产 设备列表 资产登记 管理地址",
-	"swtele.ledger.list":        "已发布批次 最新台账 历史台账 台账列表 交换机台账",
-	"swtele.ledger.diff":        "比较批次 接口变化 台账对比",
-	"swtele.errors":             "CRC FCS 丢包 丢弃 错包 接口错误 误码 输入错误 输出错误 收发错误 差错 错误计数 帧错误",
-	"wireless.model":            "固定批次 控制器概览 AP 状态 射频利用率 实测利用率下限 最小实测利用率 弱信号阈值 精确 MAC IP ap_key",
-	"wireless.current":          "无线采集 最新观测 维度来源 缺测",
-	"wireless.refresh":          "定向补采无线数据 按维度补采 限定控制器",
+	"assurance.port.observe":          "联合诊断 端口状态 交换机 监控告警 一致性",
+	"assurance.endpoint.locate":       "联合定位 终端接入 IP MAC 接在哪 端口告警",
+	"assurance.port.traffic":          "端口流量 带宽 收发 峰值",
+	"assurance.compare":               "比对两个批次 历史差异",
+	"assurance.binding.check":         "核验绑定 接口索引 ifIndex",
+	"zabbix.traffic":                  "监控流量 峰值 带宽 速率曲线",
+	"zabbix.problem.list":             "未恢复告警 未解决问题 活跃告警",
+	"zabbix.event.list":               "历史事件 告警记录",
+	"netdisco.node.locate":            "终端定位 接入口 终端位置 接在哪 IP MAC 地址 交换机",
+	"netdisco.device.search":          "按厂商 型号 名称 搜索 查设备 查资产",
+	"netdisco.device.get":             "最近发现时间 数据新鲜度 设备详情 MAC 采集 ARP 采集",
+	"netdisco.port.get":               "端口 接口 状态 双工 速率 VLAN 成员 PVID",
+	"netdisco.port.nodes":             "列出端口活跃终端 查看全部 MAC 列表",
+	"netdisco.port.issues":            "接口异常 错误禁用 errdisable STP 阻塞 VLAN 不一致 双工不匹配",
+	"netdisco.change.prepare":         "重新发现 单设备发现 准备发现作业",
+	"netdisco.change.verify":          "核对发现作业 查看发现结果 队列",
+	"bam.ip":                          "地址归属 地址登记 地址分配 分给了谁 分配记录 地址管理 占用 IP MAC",
+	"bam.dns.lookup":                  "域名解析 正向解析 反向解析 视图 域名",
+	"baseline.capabilities":           "基线整改支持能力 权限边界 设备型号 支持写入",
+	"baseline.change.plan":            "基线整改设计 整改计划 修复计划",
+	"baseline.change.show":            "基线整改计划审阅 检查变更计划",
+	"baseline.change.export":          "基线整改脚本导出 导出设备命令",
+	"baseline.report.export":          "导出基线巡检报告 工件",
+	"baseline.check.export":           "导出基线检查结果 工件",
+	"baseline.change.apply":           "基线整改人工交接 现场确认",
+	"baseline.report.list":            "配置基线报告 正式巡检报告 清单 巡检历史 选择报告",
+	"baseline.risk.compare":           "基线交接班 问题变化 两份报告 前后差异 新增 持续 已通过",
+	"baseline.current":                "当前观测 最新尝试 采集失败 回退",
+	"baseline.model":                  "配置回放 认证绑定 当时的事实",
+	"baseline.members":                "批次成员 快照包含设备",
+	"baseline.device.resolve":         "按设备名 资产编号 管理地址 定位单台设备 获取设备键",
+	"baseline.sources":                "选择已有配置 最新快照 查找正式报告 可复验证据 采集记录",
+	"baseline.assess":                 "按配置执行单设备基线巡检 逐项检查",
+	"baseline.rules":                  "检查项 规则清单 依据",
+	"baseline.findings":               "风险排序 豁免 未结问题 违规 偏差",
+	"baseline.status":                 "基线概览 基线概况 基线总览 优先问题",
+	"baseline.waivers":                "基线豁免清单 到期 未命中 豁免续期",
+	"baseline.standard.show":          "正式标准 当前标准 站点标准",
+	"baseline.standard.suggest":       "建议标准 生成标准建议 现网共识 推荐基线",
+	"baseline.standard.preview":       "改标准 调整站点标准 修改基线标准 试算局部标准",
+	"baseline.standard.save":          "确认保存标准草案 保存基线候选",
+	"baseline.policy.impact":          "候选策略影响试算 标准变更 放宽 影响范围",
+	"baseline.standard.explain":       "生效标准 参数来源 覆盖层 策略来源 标准要求",
+	"baseline.finding.repair_preview": "整改评估 预览 如何改 关联影响 牵连 回退 阻塞 关联端口",
+	"baseline.diagnose":               "解释单项偏差 诊断 依据 行号",
+	"baseline.gaps":                   "基线覆盖 缺证 覆盖率 缺档 证据不足",
+	"baseline.finding.recheck":        "配置复验 销项 原报告",
+	"baseline.compare":                "前后对比 差异 配置变化",
+	"baseline.check":                  "正式巡检 配置合规 逐项检查 符合基线 Telnet SNMP NTP SSH",
+	"baseline.checks":                 "规则清单 检查项列表 支持哪些规则",
+	"baseline.recheck":                "销项 整改复验 原报告",
+	"fabric.impact":                   "维护影响 计划维护 影响范围 下线交换机 故障影响 下电 停机 波及",
+	"fabric.locate":                   "交换网络 端点定位 物理接入",
+	"fabric.port.free":                "空闲端口 可用端口 空口",
+	"firemon.search":                  "访问排障 为什么被拒绝 是否放行 允许访问 访问策略 策略匹配 源目的",
+	"firemon.order.verify":            "复核整单 工单复核",
+	"netops.locate":                   "跨模块定位 历史观测 IP MAC 综合定位 两边位置证据",
+	"netops.clock.check":              "NTP 时钟同步 时间源 配置核对 时钟偏移 stratum clock offset",
+	"netops.access.check":             "有线准入 接入口认证 授权会话 802.1X dot1x MAB 接入认证",
+	"netops.uplink.check":             "上联口质量 上联差错 两批次 输入错误增量 邻居 聚合变化 计数器清零",
+	"netops.port.check":               "端口运行状态 基线配置 shutdown 管理状态 链路断开 单接口观测",
+	"netops.diagnose":                 "终端接入排障 认证失败 授权 VLAN 无线关联 接口故障 基线诊断",
+	"netops.path":                     "跨域路径 两端路径 端到端路径 跨模块路径",
+	"netops.check":                    "环境巡检 综合巡检 跨模块巡检 跨系统检查 异常汇总 采集检查结果",
+	"netops.inventory.list":           "环境设备清单 列出资产 设备列表 资产登记 管理地址",
+	"swtele.ledger.list":              "已发布批次 最新台账 历史台账 台账列表 交换机台账",
+	"swtele.ledger.diff":              "比较批次 接口变化 台账对比",
+	"swtele.errors":                   "CRC FCS 丢包 丢弃 错包 接口错误 误码 输入错误 输出错误 收发错误 差错 错误计数 帧错误",
+	"wireless.model":                  "固定批次 控制器概览 AP 状态 射频利用率 实测利用率下限 最小实测利用率 弱信号阈值 精确 MAC IP ap_key",
+	"wireless.current":                "无线采集 最新观测 维度来源 缺测",
+	"wireless.refresh":                "定向补采无线数据 按维度补采 限定控制器",
 
 	"wireless.collection.resolve":  "无线 选择采集批次 推荐批次 可用批次 哪个采集批次 排障选批 同一批次 覆盖时间",
 	"wireless.controller.list":     "查询无线控制器 AC 清单 管理IP 管理地址 mgmt_ip 维度 最近尝试",
@@ -336,6 +352,10 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 	if _, qualified := domainNames[module]; qualified && fullOperationName.MatchString(q) {
 		return result
 	}
+	if question := unclearBaseline(q); question != "" {
+		result.Clarification = question
+		return result
+	}
 	if result, routed := idx.routeSwitch(q); routed {
 		return result
 	}
@@ -368,7 +388,9 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 	for _, r := range ranks[:min(limit, len(ranks))] {
 		result.Matches = append(result.Matches, idx.byID[r.id].hit())
 	}
-	if missingContext.MatchString(q) {
+	if domains["baseline"] && domains["wireless"] && strings.Contains(q, "报告") && (strings.Contains(q, "或") || strings.Contains(q, "一个")) {
+		result.Clarification = "需要查看基线报告还是无线报告？"
+	} else if missingContext.MatchString(q) {
 		result.Clarification = "请补充目标设备、地址或操作范围。复核变更时请提供所属系统和工单或回执编号。"
 	} else if len(ranks) == 0 {
 		result.Clarification = "要查询哪个设备、数据来源或运维事项？"
@@ -387,12 +409,14 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 // Explicitly missing input overrides a confident vocabulary match. A device
 // missing from the evidence, in contrast, is often the subject of the query.
 var missingContext = regexp.MustCompile(
-	`先(请|帮我)?确认(范围|对象|目标)|` +
+	`(有台|某台|某个|某条|那几个|那几台).*(怎么回事|怎么样|什么情况|查一下|有问题)|` +
+		`^(请|帮我|我想|我要)?(查|查一下|看|选|选择)(个|一下|一个)?(设备|环境|系统|对象|范围)[？?。]?$|` +
+		`先(请|帮我)?确认(范围|对象|目标)|没说(是)?(系统|范围|哪套)|` +
 		`(我|地址|目标|范围|系统名|设备名|工单号|回执号)(还|尚)?(没|未)(有)?(告诉|提供|说明|给出|说清)|(还|尚)(没|未)(有)?告诉|` +
 		`(都|我|还|尚)(没|未)(有)?(说|设备名|系统名|交换机名|接口号|工单号|回执号)`)
 
 func explicitlyOffline(q string) bool {
-	for _, phrase := range []string{"离线查询", "离线查看", "离线复查", "离线回放", "固定批次", "只看历史", "仅用已有", "不要刷新", "不要采集", "不要联网", "不访问设备", "不联网"} {
+	for _, phrase := range []string{"离线查询", "离线查看", "离线复查", "离线回放", "固定批次", "只看历史", "仅用已有", "不要刷新", "不要补采", "不补采", "不要采集", "不要联网", "不访问设备", "不联网"} {
 		if strings.Contains(q, phrase) {
 			return true
 		}
@@ -525,5 +549,6 @@ func (idx *operationIndex) weightIntent(q string, scores map[string]float64) map
 			scores[id] *= 0.7
 		}
 	}
+	idx.prioritizeBaseline(q, domains, scores)
 	return domains
 }
