@@ -1,5 +1,45 @@
 # 托管访问契约逐项审查
 
+## v0.28.0 基线标准与设备整改
+
+与主分支合入 #27 后的目录相比，本版依赖 Baseline v0.28.0、netops-cli v0.28.0 和 netops v2.16.0。本次未移除既有托管操作，既有权限与范围声明保持不变。全量托管目录和独立 Baseline AI 目录分别校验。个人 stdio 的数字按无附加授权统计。
+
+| 目录 | 操作数（旧版 → 本版） | 已有操作的指纹变化数 |
+|---|---|---|
+| 托管 | 521 → 528 | 33 |
+| Baseline AI 托管 | 13 → 19 | 10 |
+| CLI | 529 → 542 | 42 |
+| 默认 stdio | 293 → 293 | 8 |
+| 完整 stdio | 298 → 298 | 7 |
+| Baseline AI stdio | 4 → 4 | 2 |
+
+- 基线总览、豁免、正式标准查询、建议、预览和策略影响试算要求 `sensitive_read`。保存标准候选还需 `plan` 和 `save`。三种需确认的请求只在本机表单逐次同意后办理。拒绝、缺少确认或通过无状态 HTTP 调用均不产生工件。
+- 独立 Baseline AI 新增设备定位、证据来源、正式报告目录、风险对比、标准溯源和整组整改预览。均需要当前环境的 `sensitive_read`，不授予保存或执行能力。
+- 客户端应重新读取完整目录和参数声明，按[基线操作指南](baseline-coverage.md)核对用户意图、报告和范围。新计划不能代替审批或设备执行回执。
+
+### 托管目录新增项
+
+| 操作 | 权限 | 作用域 |
+|---|---|---|
+| `baseline.policy.impact` | `sensitive_read` | `environment` |
+| `baseline.standard.preview` | `sensitive_read` | `environment` |
+| `baseline.standard.save` | `plan+save+sensitive_read` | `environment` |
+| `baseline.standard.show` | `sensitive_read` | `environment` |
+| `baseline.standard.suggest` | `sensitive_read` | `environment` |
+| `baseline.status` | `sensitive_read` | `environment` |
+| `baseline.waivers` | `sensitive_read` | `environment` |
+
+### 独立 Baseline AI 新增项
+
+| 操作 | 权限 | 作用域 |
+|---|---|---|
+| `baseline.device.resolve` | `sensitive_read` | `environment` |
+| `baseline.finding.repair_preview` | `sensitive_read` | `environment` |
+| `baseline.report.list` | `sensitive_read` | `environment` |
+| `baseline.risk.compare` | `sensitive_read` | `environment` |
+| `baseline.sources` | `sensitive_read` | `environment` |
+| `baseline.standard.explain` | `sensitive_read` | `environment` |
+
 ## v0.27.0 Fabric 工作流与资源确认
 
 相对 v0.26.0，CLI 操作从 525 增至 529，个人默认 stdio 目录从 291 增至 293，完整目录从 296 增至 298。两种个人目录各有 33 项既有操作的指纹变化。独立 Baseline AI 仍为 4 项。常规托管访问声明从 517 增至 521，61 项既有指纹更新，权限和作用域名称保持不变。

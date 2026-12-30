@@ -2,12 +2,25 @@
 
 ## Baseline 默认工作流
 
+同一环境下先按正式报告选择 `device_key`、`rule` 与 `finding_id`。有 `baseline_standard_explain` 时用 `report_ref` 解释历史来源，或用固定快照、批次解释当前标准。按 `baseline_diagnose` 的后续操作调用 `baseline_finding_repair_preview`。向用户列出所有 `required_findings` 和关联影响，等待逐项确认。预览不签发、不批准、不执行。若来自巡检，原样保留设备、规则、批次与 `patrol_ref`，核对失败时不可按第一条结果替代。
+
+统一目录允许检索 `baseline.policy.impact` 时，传入环境工件目录内的 `policy` 与固定 `snapshot`。以相同参数和 `revision` 分别使用 `offset`、`layer-offset` 续读对象和层。策略放宽造成的判定变化不能销项。受控的 `baseline.change.plan` 接受 `report_ref`、`finding_ids` 和可选的 `scope_sha256`，需要独立的计划权限。不得自动把建议范围当成批准。
+
+先读取本次连接已授权的 `tools/list`，一直跟随 `nextCursor` 到末页。按 `_meta["gatework.dev/operation"]` 解析 `next_actions[].operation` 的实际工具名。切换版本后不要复用旧映射。
+
+- 目录包含 `baseline_device_resolve` 时，可按设备名、资产 ID 或管理地址获取设备键，歧义时向用户确认。用 `baseline_sources` 查已有证据。只有用户指定最近可信观测才传 `latest=true`。单项复验筛选同时提供设备键、`report_ref` 和 `finding_id`。
+- 目录包含 `baseline_report_list` 时，值班人员可先列出报告。仅在用户明确要求最近两份且范围和顺序唯一时采用配对建议。用 `baseline_risk_compare` 传入 `before_ref`、`after_ref`，核对可比范围及缺证。生成时间只用于选择报告，不能判定修复。
+- 支持分组时，用 `group_by` 取得完整范围统计，再将 `group_ref` 和原 `report_ref` 一起交给问题或缺证查询。动态评估返回 `assessment_ref` 时后续步骤保持同一证据和规则，出现 `assessment_changed` 要重新评估。精简视图中的行可以共用结果级设备和证据引用。
+- 可用 `python3 -B scripts/verify-baseline-intent.py --net-mcp /path/to/net-mcp` 在配套候选上运行中文检索评测。它使用空白环境，只调用目录检索，分别统计首项、前三项命中和歧义追问，未调用外部模型。
+
+以下操作同时适用于旧原子目录。
+
 1. 从 `baseline_rules` 获取规则。用 `baseline_collections` 查已有批次。若已有离线快照，用 `baseline_members(snapshot_id)` 获取设备键。
 2. 向 `baseline_assess` 传 `device_key` 和 `snapshot_id` 或 `collection_id`。向 `baseline_findings`、`baseline_gaps` 传相同条件或正式报告 `report`。报告名相对当前环境的 `artifacts/`。分页续传 `next_offset` 为 `offset`，另带原 `revision`。
 3. 向 `baseline_diagnose` 传原输入、`device_key` 和 `finding_id`。只采用结构化依据。缺证时遵循 `next_actions`，不自动刷新。
 4. 以原报告和另一份固定证据做 `baseline_compare` 或 `baseline_recheck`。原子目录中后者绑定 `baseline.finding.recheck`。比较通过只表示一次观测。配置销项与服务恢复分开判断。
 
-默认读目录按身份过滤。个人 stdio 默认公开规则、批次、成员和当前证据 4 项。显式指定 `--allow sensitive_read` 后可读取 11 项，使用 `--allow sensitive_read,collect` 可以同时授权单设备采集。显式授予采集权限且允许采集配置后可见 `baseline_refresh_one`，只接受单个设备键，stdio 还可指定环境。下文通用批量刷新参数仅适用于显式兼容目录的 Baseline 或其他支持的模块。HTTP 批量使用受控采集任务。模式切换后应丢弃旧客户端缓存的工具参数。
+默认读目录按身份过滤。个人 stdio 默认公开规则、批次、成员和当前证据 4 项。显式指定 `--allow sensitive_read` 后开放证据、诊断和复验，使用 `--allow sensitive_read,collect` 可以同时授权单设备采集。显式授予采集权限且允许采集配置后可见 `baseline_refresh_one`，只接受单个设备键，stdio 还可指定环境。下文通用批量刷新参数仅适用于显式兼容目录的 Baseline 或其他支持的模块。HTTP 批量使用受控采集任务。模式切换后应丢弃旧客户端缓存的工具参数。
 
 默认 stdio 与 `--catalog compact` 均直接展示获权的原子工具。两者和 HTTP 统一入口 `/mcp` 另提供受控操作。先用 `netops_operation_search` 搜索操作 ID，再按返回的 `tool` 传入 `operation` 与 `arguments`。例如用 `netops_operation_read` 调用 `{"operation":"baseline.capabilities","arguments":{}}`。个人 `--catalog baseline-ai` 和默认 HTTP 模块入口 `/mcp/baseline` 只提供原子工具，批量任务需管理员单独启用。
 

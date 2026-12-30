@@ -38,9 +38,11 @@ class Trace:
 
 
 class Session:
-    def __init__(self, process):
+    def __init__(self, process, confirm=None):
+        self.confirm = confirm
+        capabilities = {} if confirm is None else {"elicitation": {"form": {}}}
         self.process, self.sequence = process, 0
-        self.rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+        self.rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": capabilities,
                                 "clientInfo": {"name": "route-acceptance", "version": "1"}})
         self.rpc("notifications/initialized", {}, notify=True)
         self.catalog = self.listed("tools")
@@ -65,6 +67,15 @@ class Session:
             if not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0":
                 raise RuntimeError("non-MCP message on stdio stdout")
             if "id" not in reply and isinstance(reply.get("method"), str) and reply["method"].startswith("notifications/"):
+                continue
+            if reply.get("method") == "elicitation/create" and self.confirm is not None:
+                form = reply["params"]
+                if form.get("mode") != "form" or form["requestedSchema"]["required"] != ["confirm"]:
+                    raise RuntimeError("unexpected confirmation form")
+                accepted = self.confirm(form["message"]) is True
+                result = {"action": "accept", "content": {"confirm": True}} if accepted else {"action": "decline"}
+                self.process.stdin.write(json.dumps(dict(jsonrpc="2.0", id=reply["id"], result=result)) + "\n")
+                self.process.stdin.flush()
                 continue
             if reply.get("id") != self.sequence or "result" not in reply:
                 raise RuntimeError(f"{method}: {reply.get('error', 'invalid MCP response')}")

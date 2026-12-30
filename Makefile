@@ -1,5 +1,9 @@
 include standard.mk
 
+# Race tests start real stdio clients and loopback services. The gateway
+# package can exceed the Go default on a shared runner.
+test: export GOFLAGS += -timeout=20m
+
 .PHONY: build build-local check-local
 build:
 	$(GO) build -trimpath -o bin/ ./cmd/net-mcp ./cmd/netdisco ./cmd/zabbix
@@ -14,6 +18,7 @@ check-local:
 
 .PHONY: verify-routes
 verify-routes:
+	$(GO) test -count=1 ./testdata/routecheck
 	python3 scripts/verify-routes.py
 
 .PHONY: verify-baseline-ai verify-baseline-ai-load

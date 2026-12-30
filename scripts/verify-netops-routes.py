@@ -127,7 +127,7 @@ def port_load(url, token, directory, cases):
         "workers": workers, "queries": len(times), **counts, "p95_ms": round(times[math.ceil(.95 * len(times)) - 1], 2)}}
 
 
-def check_port(client, args, directory, env, data, token):
+def check_port(client, args, directory, env, data, token, tools):
     key = subprocess.check_output([args.fixture, "port", data / "environment.sqlite"], text=True).strip()
     port = {"device_key": key, "port": "Gi1/0/1"}
 
@@ -140,6 +140,10 @@ def check_port(client, args, directory, env, data, token):
         expected = cli(args.cli, directory, env, name + "-check", *flags)
         reply = client.send("tools/call", {"name": f"netops_{name}_check", "arguments": fields})
         check_inspection_privacy(directory, expected, reply)
+        if "object_key" in fields:
+            wire = json.dumps((expected, reply))
+            require("Gi1/0/1" not in wire and "GigabitEthernet1/0/1" not in wire,
+                    f"{name}-check: exposed private interface name in object lookup")
         require(not reply.get("isError"), f"{name}-check: MCP failed")
         doc = reply["structuredContent"]
         require(doc["operation"] == f"netops.{name}.check", f"{name}-check: wrong operation")
@@ -185,6 +189,23 @@ def check_port(client, args, directory, env, data, token):
             and a["runtime"]["dot1x_authorized"] == 1
             and a["configuration"]["object_key"] == r["configuration"]["object_key"],
             "incorrect authorization or port identity")
+
+    # Pinned releases without object resolution still support explicit port names.
+    resolvers = {name for name in ("port", "access", "clock", "uplink")
+                 if "object_key" in tools[f"netops_{name}_check"]["inputSchema"]["properties"]}
+    if resolvers:
+        require(resolvers == {"port", "access"}, "inconsistent object lookup catalog")
+        for name, named in (("port", expected), ("access", access)):
+            selector = {"device_key": key, "object_key": r["configuration"]["object_key"],
+                        "configuration_id": "port-config", "runtime_id": named["result"]["runtime_id"]}
+            resolved = compare(name, selector)
+            require(all(resolved.get(k) == named.get(k) for k in ("status", "result", "issues", "evidence")),
+                    f"{name}-check: object and named lookups disagree")
+            unknown = compare(name, {**selector, "object_key": "a" * 64})
+            require(unknown["status"] == "partial" and unknown["issues"][0]["code"] == "baseline.interface_not_found"
+                    and unknown["result"]["next_step"] == "verify_interface_mapping"
+                    and not unknown["result"].get("runtime") and not unknown.get("evidence"),
+                    f"{name}-check: mismatched object reached runtime")
 
     # A different dimension on the right device is not a substitute for missing evidence.
     for name, scope, wrong, gap, verdict in (
@@ -364,7 +385,7 @@ def exercise(args, directory):
                     and report["baseline"] == {"module": "baseline", "collection_id": "missing-baseline"}
                     and report["subject_id"] == "device-ref" and report["same_configuration"] is False
                     and report["baseline_counts"] == {}, "unavailable sources must leave a pinned compliance gap")
-            check_port(client, args, directory, env, data, token)
+            check_port(client, args, directory, env, data, token, tools)
             if client.stdio:
                 watch_controls(client)
             handoffs(client, tools)

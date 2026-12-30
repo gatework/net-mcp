@@ -143,7 +143,12 @@ def outcomes(name, trace):
                     or not isinstance(doc["request_id"], str) or not doc["request_id"].strip()
                     or type(doc["result_version"]) is not int or doc["result_version"] < 1):
                 raise RuntimeError(f"{tool}: invalid operation identity or version")
-            if doc["result"] is not None and doc["status"] in ("ok", "partial", "findings", "needs_review", "requires_operator"):
+            # routecheck has already verified the explicit consent issue, CLI
+            # instructions and absence of artifacts or automatic follow-ups.
+            handoff = (tool in {"baseline_standard_save", "baseline_survey_draft", "baseline_change_plan"}
+                       and doc["status"] == "requires_operator" and doc["result"] is None)
+            if handoff or (doc["result"] is not None and doc["status"] in (
+                    "ok", "partial", "findings", "needs_review", "requires_operator")):
                 results.setdefault(tool, []).append({"schema": doc["schema"], "status": doc["status"],
                                                      "operation": doc["operation"], "result_version": doc["result_version"],
                                                      "arguments": row["arguments"]})

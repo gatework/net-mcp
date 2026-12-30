@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -25,9 +26,14 @@ RULE = "clock.timezone"
 HOST, IP = fixture["HOST"], fixture["IP"]
 KEY = hashlib.sha256("\0".join([HOST, IP, "h3c", ""]).encode()).hexdigest()
 UNKNOWN = "f" * 64
+HISTORY = {"legacy": "config_resolved", "unbound": "insufficient_evidence",
+           "claimed": "insufficient_evidence", "relabeled": "insufficient_evidence"}
 TOOLS = {"baseline_" + suffix for suffix in (
     "assess", "collections", "compare", "current", "diagnose", "findings", "gaps",
     "members", "model", "patrol", "recheck", "refresh_one", "rules")}
+GOVERNANCE = {"baseline_standard_explain", "baseline_finding_repair_preview"}
+DISCOVERY = {"baseline_device_resolve", "baseline_sources"}
+REPORTS = {"baseline_report_list", "baseline_risk_compare"}
 FORBIDDEN = [HOST, IP, fixture["NTP"], "sysname ", "snmp-agent community", "clock timezone ",
              "07:00:00", "08:00:00", "policy.yml", "devices.yml", "report-00000.part"]
 
@@ -42,7 +48,7 @@ def record(cases, name, condition):
     cases.append(name)
 
 
-def prepare(binary, directory):
+def prepare(binary, directory, time_basis):
     """Build two independent observations and an inventory with a missing member."""
     cases = []
     ids = fixture["seed"](binary, directory)
@@ -72,6 +78,40 @@ def prepare(binary, directory):
            and current["object_key"] == previous["object_key"] and before["snapshot_id"] == ids["before"]
            and after["snapshot_id"] == ids["after"] and before["observed_at"] < after["observed_at"]
            and before["policy_digest"] == after["policy_digest"] and digest(after["policy_digest"]))
+
+    if time_basis:
+        # A copied, newer file contains the fix but proves no independent observation.
+        copy = work / "mtime"
+        shutil.copytree(work / "after", copy, ignore=shutil.ignore_patterns("summary.json"))
+        for path in copy.glob("*.txt"):
+            os.utime(path, (1_768_001_800, 1_768_001_800))
+        ids["mtime"] = native("cache", "import", copy)["snapshot"]
+        weak = recheck("mtime")
+        record(cases, "cli_file_time_unverified", weak["state"] == "insufficient_evidence"
+               and weak["reason"] == "observation_time_unverified"
+               and weak["after_evidence"]["time_basis"] == "file_mtime"
+               and weak["after_evidence"]["observed_at"] > after["observed_at"]
+               and before["time_basis"] == after["time_basis"] == "observation")
+
+        # Same original bytes and timestamp, but from an independent file-only
+        # import. Relabeling its report must not manufacture a valid receipt.
+        early = work / "plain"
+        shutil.copytree(work / "before", early, ignore=shutil.ignore_patterns("summary.json"))
+        plain = native("cache", "import", early)["snapshot"]
+        legacy = json.loads((bundle / "report-00000.part").read_bytes())
+        src = legacy["result"]["devices"][0]["source"]
+        del src["time_basis"]
+        for name, state in HISTORY.items():
+            if name == "unbound":
+                src["snapshot_id"] = UNKNOWN
+            if name in ("claimed", "relabeled"):
+                src["time_basis"] = "observation"
+                src["snapshot_id"] = UNKNOWN if name == "claimed" else plain
+            path = work / (name + ".json")
+            original = json.dumps(legacy).encode()
+            path.write_bytes(original)
+            row, = native("recheck", "--report", path, "--check", RULE, "--snapshot", ids["after"])
+            record(cases, "cli_" + name + "_v6", row["state"] == state and path.read_bytes() == original)
 
     output = work / "review"
     plan = native("change", "--plan", "--snapshot", ids["before"], "--select", HOST,
@@ -115,15 +155,30 @@ def protected(reply, directory):
     return doc, size
 
 
-def exercise(send, schemas, directory, ids, native, personal):
+def exercise(send, schemas, directory, ids, native, personal, tools):
     cases, answers, sizes = [], {}, []
+    aliases, params = {}, {}
+    while True:
+        listed = send("tools/list", params)
+        if REPORTS <= tools:
+            require(len(json.dumps(listed, separators=(",", ":"), ensure_ascii=False).encode()) < 64 * 1024,
+                    "oversized discovery page")
+        for tool in listed["tools"]:
+            operation = tool["_meta"]["gatework.dev/operation"]
+            require(operation not in aliases, "duplicate operation")
+            aliases[operation] = tool["name"]
+        if not listed.get("nextCursor"):
+            break
+        params = {"cursor": listed["nextCursor"]}
+    require(set(aliases.values()) == tools, "directory mismatch")
     props = schemas["baseline_refresh_one"]["properties"]
     expected = {"device_key", "environment"} if personal else {"device_key"}
-    record(cases, "restricted_catalog", set(schemas) == TOOLS and set(props) == expected
+    record(cases, "restricted_catalog", set(schemas) == tools and set(props) == expected
            and schemas["baseline_refresh_one"]["required"] == ["device_key"])
 
-    def call(name, *, reject=False, **args):
-        reply = send("tools/call", {"name": "baseline_" + name, "arguments": args})
+    def call(name, *, reject=False, operation=None, **args):
+        wire_name = aliases[operation] if operation else "baseline_" + name
+        reply = send("tools/call", {"name": wire_name, "arguments": args})
         doc, size = protected(reply, directory)
         sizes.append(size)
         if reject:
@@ -132,6 +187,9 @@ def exercise(send, schemas, directory, ids, native, personal):
             return doc["issues"][0]["code"]
         require(not reply.get("isError") and doc["status"] in {"ok", "findings", "partial"},
                 name + " unexpected status " + str(doc.get("status")))
+        if operation:
+            require(doc["operation"] == operation, "action returned a different operation")
+            answers[len(answers)] = (doc["status"], doc["result"], doc["evidence"], doc["issues"], doc["next_actions"])
         return doc
 
     def page(name, **args):
@@ -153,6 +211,55 @@ def exercise(send, schemas, directory, ids, native, personal):
            and not report["comparable"] and not patrol["result"]["changes"]
            and "regular_pair_unverified" in report["gaps"])
     answers[len(answers)] = (patrol["status"], report, patrol["evidence"])
+    if DISCOVERY <= tools:
+        def follow(doc, name):
+            action = next(a for a in doc["next_actions"] if a["operation"] == "baseline." + name)
+            return call(name, operation=action["operation"], **action["arguments"])
+
+        # Start with a user-facing name. All other references come from
+        # prior results, never from the fixture's file names or ID constants.
+        resolved = call("device_resolve", target=HOST)
+        key = resolved["result"]["device_key"]
+        sources = follow(resolved, "sources")
+        rows = sources["result"]["rows"]
+        report_ref, = {c["report_ref"] for c in rows if c["kind"] == "report"}
+        record(cases, "resolve_and_discover", digest(key) and digest(report_ref)
+               and all(c["device_key"] == key for c in rows) and "audit" not in json.dumps(sources))
+        initial = min((c for c in rows if c["eligible"]), key=lambda c: c["observed_at"])
+        assessment = call("assess", device_key=key, snapshot_id=initial["snapshot_id"], rule=RULE)
+        risks = follow(assessment, "findings")
+        detail = follow(risks, "diagnose")
+        record(cases, "five_read_diagnosis", detail["result"]["rows"][0]["finding"] == risks["result"]["rows"][0]
+               and assessment["result"]["summary"]["coverage"]["assessed"] == 1)
+        missing = call("device_resolve", target="UNLISTED-DEVICE")
+        record(cases, "unresolved_device", missing["status"] == "partial" and not missing["next_actions"]
+               and "UNLISTED-DEVICE" not in json.dumps(missing) and not missing["result"].get("device_key"))
+        grouped = call("findings", report_ref=report_ref, group_by="rule", rule=RULE)
+        row, = grouped["result"]["rows"]
+        explanation = follow(grouped, "diagnose")
+        record(cases, "grouped_diagnosis", row["affected_devices"] == row["open_objects"] == 1
+               and row["finding_id"] == explanation["result"]["rows"][0]["finding"]["finding_id"])
+        if GOVERNANCE <= tools:
+            standard = page("standard_explain", device_key=key, report_ref=report_ref, rule=RULE)["rows"][0]
+            record(cases, "standard_origin", standard["basis"] == "recorded"
+                   and standard["requirement"] == explanation["result"]["rows"][0]["requirement"])
+            preview = follow(explanation, "finding.repair_preview")["result"]["rows"][0]
+            record(cases, "scoped_preview", preview["finding_id"] == row["finding_id"]
+                   and not preview["write_qualified"] and preview["state"] == "manual_design")
+            record(cases, "preview_requires_pinned_report",
+                   invalid("finding_repair_preview", device_key=key, finding_id=row["finding_id"], snapshot_id=ids["before"]))
+        next_sources = follow(explanation, "sources")
+        receipt = follow(next_sources, "finding.recheck")
+        record(cases, "discovered_recheck", receipt["result"]["rows"][0]["state"] == "config_resolved"
+               and receipt["result"]["rows"][0]["service_recovery"] == "not_verified")
+        record(cases, "wrong_manifest", invalid("findings", report_ref=UNKNOWN)
+               and invalid("findings", report_ref=report_ref, report="audit"))
+        record(cases, "trusted_latest", page("sources", device_key=key, latest=True)["rows"][0]["snapshot_id"] == ids["after"])
+        first_group = call("findings", report_ref=report_ref, group_by="site", limit=1)
+        record(cases, "stable_grouping", first_group["result"]["rows"][0]["group_by"] == "site"
+               and invalid("findings", report_ref=report_ref, group_by="device",
+                           revision=first_group["result"]["revision"], offset=1))
+
     first = page("rules", limit=1)
     record(cases, "rule_discovery", first["total"] > 1 and first["next_offset"] == 1
            and first["rows"][0]["requires"])
@@ -204,9 +311,13 @@ def exercise(send, schemas, directory, ids, native, personal):
            and all(r["device_key"] == KEY and digest(r["object_key"]) and digest(r["finding_id"]) for r in all_rows))
     risk, = page("findings", report="audit", rule=RULE)["rows"]
     record(cases, "artifact_snapshot_agreement", risk in all_rows and risk["open"] and digest(risk["evidence_ref"]))
-    gaps = page("gaps", report="audit")
-    record(cases, "explicit_coverage_gaps", gaps["summary"]["gaps"] == gaps["total"] > 0
-           and all(r["reason_code"] and r["next_step"] for r in gaps["rows"]))
+    # A fully supported report can have no gaps. Check its accounting and
+    # force a real evidence gap with the snapshot missing this exact device.
+    archived = page("gaps", report="audit")
+    gaps = page("gaps", device_key=KEY, snapshot_id=ids["missing"], rule=RULE)
+    record(cases, "explicit_coverage_gaps", archived["summary"]["gaps"] == archived["total"]
+           and gaps["summary"]["gaps"] == gaps["total"] > 0 and gaps["rows"]
+           and all(r["reason_code"] and r["next_step"] for r in archived["rows"] + gaps["rows"]))
     find = {"report": "audit", "finding_id": risk["finding_id"], "device_key": KEY}
     detail, = page("diagnose", **find)["rows"]
     record(cases, "diagnosis_provenance", detail["finding"] == risk and detail["evidence_complete"]
@@ -225,6 +336,15 @@ def exercise(send, schemas, directory, ids, native, personal):
            and new["service_recovery"] == "not_verified" and new["object_key"] == risk["object_key"]
            and new["finding_id"] == risk["finding_id"] and new["before_policy"] == new["after_policy"]
            and new["after_policy"] == native["after_evidence"]["policy_digest"])
+    if "mtime" in ids:
+        weak, = page("recheck", **find, snapshot_id=ids["mtime"])["rows"]
+        record(cases, "file_copy_cannot_close", weak["state"] == "insufficient_evidence"
+               and weak["reason_code"] == "observation_time_unverified"
+               and weak["service_recovery"] == "not_verified")
+        for name, state in HISTORY.items():
+            query = dict(find, report=name + ".json")
+            row, = page("recheck", **query, snapshot_id=ids["after"])["rows"]
+            record(cases, name + "_v6", row["state"] == state and row["service_recovery"] == "not_verified")
     record(cases, "recheck_requires_observation", invalid("recheck", **find))
     # No valid collection request ever reaches the provider.
     record(cases, "unknown_refresh_target", call("refresh_one", reject=True, device_key=UNKNOWN) == "permission_denied")
@@ -237,19 +357,26 @@ def exercise(send, schemas, directory, ids, native, personal):
     return cases, answers, max(sizes)
 
 
-def benchmark(url, token, directory, ids):
-    """Measure 40 checked queries on eight independent local HTTP sessions."""
-    count, rounds = 8, 5
+def benchmark(url, token, directory, ids, rounds):
+    """Measure checked queries on eight independent local HTTP sessions."""
+    count = 8
+    # The real server admits eight calls per actor and 30 requests/s. Preserve
+    # the short burst test. Pace sustained trials before timing each request.
+    interval = 0.30 if rounds > 5 else 0.0
     barrier = threading.Barrier(count, timeout=60)
 
     def worker(_):
         client = common["MCP"](url, token)
         barrier.wait()
         times = []
+        ready = time.perf_counter()
         for i in range(rounds):
+            if (delay := ready - time.perf_counter()) > 0:
+                time.sleep(delay)
             source, want = ("before", "fail") if i % 2 == 0 else ("after", "pass")
             params = {"device_key": KEY, "snapshot_id": ids[source], "rule": RULE}
             start = time.perf_counter()
+            ready = start + interval
             reply = client.send("tools/call", {"name": "baseline_assess", "arguments": params})
             times.append((time.perf_counter() - start) * 1000)
             doc, _ = protected(reply, directory)
@@ -257,9 +384,14 @@ def benchmark(url, token, directory, ids):
                     "unexpected concurrent assessment")
         return times
 
+    started = time.perf_counter()
     with ThreadPoolExecutor(max_workers=count) as pool:
         samples = sorted(ms for group in pool.map(worker, range(count)) for ms in group)
-    return {"workers": count, "queries": len(samples), "p95_ms": round(samples[math.ceil(.95 * len(samples)) - 1], 2)}
+    return {"workers": count, "queries": len(samples), "interval_per_client_ms": int(interval * 1000),
+            "wall_seconds": round(time.perf_counter() - started, 3),
+            "p50_ms": round(samples[math.ceil(.50 * len(samples)) - 1], 2),
+            "p95_ms": round(samples[math.ceil(.95 * len(samples)) - 1], 2),
+            "p99_ms": round(samples[math.ceil(.99 * len(samples)) - 1], 2)}
 
 
 def main():
@@ -268,31 +400,41 @@ def main():
     parser.add_argument("--baseline", type=Path, default=ROOT.parent / "bin/baseline")
     parser.add_argument("--baseline-source", type=Path, default=ROOT.parent / "baseline")
     parser.add_argument("--load", action="store_true", help="time eight concurrent HTTP clients")
+    parser.add_argument("--rounds", type=int, default=5, help="queries per HTTP client with --load")
+    parser.add_argument("--check-time-basis", action="store_true",
+                        help="require independent device timestamps and pinned v6 history recovery")
     args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
     os.environ.pop("GATEWORK_VERIFY_TRANSPORT", None)
     os.environ.pop("GATEWORK_VERIFY_TRACE", None)
     mcp = args.net_mcp.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="bai-", dir="/tmp") as temp:
         directory = Path(temp).resolve() / "lab"
         env = fixture["setup"](directory, args.baseline_source.resolve(strict=True))
-        cases, ids, native = prepare(args.baseline.resolve(strict=True), directory)
+        cases, ids, native = prepare(args.baseline.resolve(strict=True), directory, args.check_time_basis)
+        tools = TOOLS | DISCOVERY if args.check_time_basis or (args.baseline_source / "operator/atomic_discovery.go").is_file() else TOOLS
+        if (args.baseline_source / "operator/atomic_reports.go").is_file():
+            tools = tools | REPORTS
+        if (args.baseline_source / "operator/atomic_governance.go").is_file():
+            tools = tools | GOVERNANCE
         public = {"baseline_rules", "baseline_current", "baseline_collections", "baseline_members"}
-        for grants, expected in (("", public), ("sensitive_read", TOOLS - {"baseline_refresh_one"})):
+        for grants, expected in (("", public), ("sensitive_read", tools - {"baseline_refresh_one"})):
             with stdio(mcp, directory, env, grants=grants) as (_, schemas):
                 require(set(schemas) == expected, "unexpected personal Baseline grants")
         with stdio(mcp, directory, env) as (send, schemas):
-            names, answers, max_stdio = exercise(send, schemas, directory, ids, native, True)
+            names, answers, max_stdio = exercise(send, schemas, directory, ids, native, True, tools)
         with common["server"](mcp, directory, env, module="baseline") as (address, token):
             url = address.removesuffix("firemon") + "baseline"
             client = common["MCP"](url, token)
-            again, actual, max_http = exercise(client.send, client.tool_schemas(), directory, ids, native, False)
+            again, actual, max_http = exercise(client.send, client.tool_schemas(), directory, ids, native, False, tools)
             require(names == again and answers == actual, "HTTP and stdio business results diverged")
             cases.extend(names)
-            require(len(cases) == 31, "business case inventory changed")
+            require(len(cases) == (41 if args.check_time_basis else 31) + (8 if DISCOVERY <= tools else 0) + (3 if GOVERNANCE <= tools else 0), f"business case inventory changed: {len(cases)}")
             result = {"status": "ok", "passed": len(cases), "cases": cases, "transports": ["cli", "stdio", "http"],
                       "max_structured_bytes": max(max_stdio, max_http)}
             if args.load:
-                result["http"] = benchmark(url, token, directory, ids)
+                result["http"] = benchmark(url, token, directory, ids, args.rounds)
             print(json.dumps(result, separators=(",", ":")))
 
 

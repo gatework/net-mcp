@@ -4,13 +4,28 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/gatework/netops/v2/operator"
 )
 
 // catalogRegistry adds transport-specific defaults and suggestion filtering.
 // The operation registry owns both validation and execution.
-type catalogRegistry struct{ *operator.Registry }
+type catalogRegistry struct {
+	*operator.Registry
+	suggestions map[string]func() operator.Operation
+}
+
+// suggestion returns a private, read-only descriptor. The registry still
+// validates every argument and the transport rechecks the caller's grants.
+// Neither identity nor projected fields belong in this index.
+func (r *catalogRegistry) suggestion(id string) (operator.Operation, bool) {
+	get, ok := r.suggestions[id]
+	if !ok {
+		return operator.Operation{}, false
+	}
+	return get(), true
+}
 
 func newCatalogRegistry(ops []operator.Operation) (*catalogRegistry, error) {
 	ops = slices.Clone(ops)
@@ -38,5 +53,16 @@ func newCatalogRegistry(ops []operator.Operation) (*catalogRegistry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &catalogRegistry{Registry: r}, nil
+	// Lookup deep-copies both schemas. Do that at most once per registered
+	// action used in a continuation, never once per row or untrusted ID.
+	index := make(map[string]func() operator.Operation, len(ops))
+	for i := range ops {
+		id := ops[i].ID
+		index[id] = sync.OnceValue(func() operator.Operation {
+			op, _ := r.Lookup(id)
+			op.Invoke, op.OutputSchema = nil, nil
+			return op
+		})
+	}
+	return &catalogRegistry{Registry: r, suggestions: index}, nil
 }

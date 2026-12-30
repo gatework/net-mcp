@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -37,7 +38,8 @@ func New(version string, operations []operator.Operation, grants string) (*mcp.S
 		available[nativeName(op.ID)] = true
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "net-mcp", Version: version}, &mcp.ServerOptions{
-		Instructions: "查询以本地资料为准。设备写入由运维人员在 CLI 执行。" + routingGuidance(available),
+		Instructions: "查询以本地资料为准。设备写入由运维人员在 CLI 执行。" + routingGuidance(available) + runtimeGuidance(operations),
+		PageSize:     baselinePageSize(operations),
 		Capabilities: serverCapabilities(),
 	})
 	dir := directory{}
@@ -85,7 +87,7 @@ func stdioHandler(registry *catalogRegistry, op operator.Operation, grants opera
 		}
 		reply, _ := isolateOperation(ctx, op.ID, func() (*mcp.CallToolResult, string) {
 			ctx, progress := observeWork(ctx, req, op, false)
-			result, err := registry.Call(ctx, op.ID, args, grants)
+			result, err := registry.callPersonal(ctx, req, op.ID, args, grants)
 			if err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
 				return progress.interrupted(ctx, op.ID), "interrupted"
 			}
@@ -128,6 +130,29 @@ func isolated[T, U any](run func() (T, U)) (result T, detail U, returned bool) {
 	return result, detail, returned
 }
 
+func baselinePageSize(ops []operator.Operation) int {
+	if atomicBaseline(ops) && !slices.ContainsFunc(ops, func(op operator.Operation) bool { return !strings.HasPrefix(op.ID, "baseline.") }) {
+		return 6
+	}
+	return 0
+}
+
+func runtimeHint(op operator.Operation) string {
+	props, _ := op.InputSchema["properties"].(map[string]any)
+	if (op.ID == "netops.port.check" || op.ID == "netops.access.check") && props["object_key"] != nil {
+		return " " + nativeName(op.ID) + " 可用 object_key 代替 port，二者互斥。使用对象键须同时提供 configuration_id 和 runtime_id，不得使用 current。"
+	}
+	return ""
+}
+
+func runtimeGuidance(ops []operator.Operation) string {
+	var out strings.Builder
+	for _, op := range ops {
+		out.WriteString(runtimeHint(op))
+	}
+	return out.String()
+}
+
 func toolDefinition(op operator.Operation, allowed bool) *mcp.Tool {
 	name := nativeName(op.ID)
 	return &mcp.Tool{
@@ -140,11 +165,43 @@ func toolDefinition(op operator.Operation, allowed bool) *mcp.Tool {
 
 // Tool invocation errors may precede a domain result (e.g. a rejected
 // argument). Advertise their structured representation as well.
+// Standard v1 Baseline operations already allow every transport failure:
+// same operation ID, v1 result, standard status and a nullable result. Do not
+// advertise the full envelope twice for each tool. Fail closed to the general
+// wire schema if a provider changes or constrains any part of the envelope.
+func includesBaselineFailure(domain map[string]any) bool {
+	fields, _ := domain["properties"].(map[string]any)
+	operation, _ := fields["operation"].(map[string]any)
+	id, _ := operation["const"].(string)
+	if !strings.HasPrefix(id, "baseline.") {
+		return false
+	}
+	result, _ := fields["result"].(map[string]any)
+	choices, _ := result["anyOf"].([]any)
+	// A result may have several success shapes (e.g. one finding or a
+	// group). An unconditional null branch admits the same failures.
+	if len(result) != 1 || !slices.ContainsFunc(choices, func(choice any) bool {
+		return reflect.DeepEqual(choice, map[string]any{"type": "null"})
+	}) {
+		return false
+	}
+	expected := operator.Operation{ID: id, OutputSchema: operator.ResultSchema()}.WithResultVersions(1).OutputSchema
+	props, _ := expected["properties"].(map[string]any)
+	props["result"] = result
+	if defs, ok := domain["$defs"]; ok {
+		expected["$defs"] = defs
+	}
+	return reflect.DeepEqual(expected, domain)
+}
+
 func wireSchema(domain map[string]any) map[string]any {
 	errSchema := map[string]any{"allOf": []any{operator.ResultSchema(), map[string]any{"properties": map[string]any{
 		"status": map[string]any{"enum": []string{"invalid", "denied", "failed", "interrupted"}}, "result": map[string]string{"type": "null"},
 	}}}}
 	wire := map[string]any{"type": "object", "anyOf": []any{domain, errSchema}}
+	if includesBaselineFailure(domain) {
+		wire["anyOf"] = []any{domain}
+	}
 	if defs, ok := domain["$defs"]; ok {
 		wire["$defs"] = defs
 	}
