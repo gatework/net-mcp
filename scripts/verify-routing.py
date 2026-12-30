@@ -250,8 +250,12 @@ def routing_regressions(client, audit, batches):
         ("无线控制器 IP 地址冲突记录", "wireless.conflicts"),
         ("交换遥测接口 CRC 错误计数器", "swtele.errors"),
         ("交换遥测光模块接收功率", "swtele.optics"),
+        ("检修 SW01 的 GE1/0/1 会影响哪些设备", "swtele.impact"),
+        ("SW01 聚合口还剩几条链路", "swtele.redundancy"),
+        ("SW01 的上游是哪台", "swtele.dependencies"),
         ("基线覆盖率 哪些证据缺失", "baseline.coverage"),
     ]:
+        time.sleep(0.04)  # Leave room for the evidence reads in the same actor budget.
         matches = client.call("netops_operation_search", {"query": query})["matches"]
         require(matches and matches[0]["operation"] == operation and matches[0]["tool"] == "netops_operation_read",
                 f"expected {operation} first for {query}: {[r['operation'] for r in matches]}")
@@ -266,11 +270,33 @@ def routing_regressions(client, audit, batches):
     def read(operation, **args):
         return client.call("netops_operation_read", {"operation": operation, "arguments": args})
     require(len(batches) == 2 and batches[0] != batches[1], "expected distinct historical and current ledgers")
+    keys = set()
     for batch, crc, power in zip(batches, (7, 33), (-12.5, -11.5)):
         ports = read("swtele.errors", batch=batch)["result"]
         optics = read("swtele.optics", batch=batch)["result"]
         require(len(ports) == 1 and ports[0]["crc"] == crc and ports[0]["port"] == "Ethernet1/7", "wrong CRC batch")
         require(len(optics) == 1 and optics[0]["optic"]["lanes"][0]["rx_dbm"]["value"] == power, "wrong optics batch")
+        keys.add(ports[0]["device_key"])
+        refs = ports[0]["observations"]
+        require({r["dimension"] for r in refs} == {"interfaces", "counters"}
+                and all(r["batch"] == batch and r["device_key"] == ports[0]["device_key"]
+                        and r["coverage"] == "complete" for r in refs)
+                and "127.0.0.1" not in json.dumps(ports), "wrong or unredacted port evidence")
+    require(len(keys) == 1, "switch identity changed between ledger reads")
+    target = {"device-key": keys.pop(), "batch": batches[1], "port": "Ethernet1/7"}
+    measurement = read("swtele.measurement", **target, compare=batches[0], metric="crc")["result"]
+    require(measurement["delta"] == 26 and measurement["elapsed_seconds"] == 3600
+            and measurement["previous"]["batch"] == batches[0] and measurement["current"]["batch"] == batches[1]
+            and "127.0.0.1" not in json.dumps(measurement), "counter comparison lost its evidence scope")
+    forecast = read("swtele.impact", **target, maintenance=True, vlan=171)
+    detail, = forecast["next_actions"]
+    require(forecast["result"]["maintenance"]["service_verified"] is False and
+            detail == {"operation": "swtele.impact", "arguments": {**target, "maintenance": True, "detail": True, "vlan": 171}},
+            "maintenance made a service claim or lost its target")
+    checked = read(detail["operation"], **detail["arguments"])["result"]
+    require(checked["batch"] == target["batch"] and checked["device_key"] == target["device-key"]
+            and checked["maintenance"]["service_verified"] is False and "127.0.0.1" not in json.dumps(checked),
+            "maintenance detail changed scope")
     require(read("baseline.coverage")["result"]["rows"], "missing baseline coverage assessment")
     # The fixture contains one unavailable controller and no usable conflict rows.
     response = client.send("tools/call", {"name": "netops_operation_read", "arguments": {
@@ -292,9 +318,10 @@ def routing_regressions(client, audit, batches):
     require(any(r["rule"] == "fixture.crc" for r in observed["result"]), "valid selector lost matching evidence")
     started = collections.Counter(e["operation"] for e in audit() if e["decision"] == "started")
     checks = started.pop("netops.check", 0)
-    require(checks in (1, 2) and started == {"swtele.errors": 2, "swtele.optics": 2, "baseline.coverage": 1,
+    require(checks in (1, 2) and started == {"swtele.errors": 2, "swtele.optics": 2,
+                        "swtele.measurement": 1, "swtele.impact": 2, "baseline.coverage": 1,
                         "wireless.conflicts": 1}, "unexpected native admissions: " + str(started))
-    return {"pinned_batches": len(batches), "specialized_queries": 4, "evidence_queries": 12, "valid_and_invalid_selectors": True}
+    return {"pinned_batches": len(batches), "specialized_queries": 7, "evidence_queries": 12, "valid_and_invalid_selectors": True}
 
 
 def check_inspections(args, seed, tmp):

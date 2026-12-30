@@ -38,7 +38,7 @@ var domainNames = map[string][]string{
 	"fabric":    {"fabric", "布线", "接线", "数据中心", "交换拓扑", "vni资源"},
 	"firemon":   {"firemon", "防火墙", "防火墙策略", "nat转换"},
 	"netops":    {"netops", "综合巡检", "跨域", "跨模块", "跨来源", "资产登记"},
-	"swtele":    {"swtele", "交换遥测", "交换台账", "台账", "光模块", "上下线", "端口抖动"},
+	"swtele":    {"swtele", "交换遥测", "交换台账", "台账", "光模块", "光功率", "收光", "上下线", "端口抖动"},
 	"wireless":  {"wireless", "无线", "wlan", "wifi", "接入点", "射频", "漫游", "802.1x"},
 }
 
@@ -52,8 +52,8 @@ var actionTerms = map[string]string{
 	"snapshot.show": "快照详情 快照成员 观测时间",
 	"capacity":      "容量 剩余资源 剩余多少 利用率 用满",
 	"topology":      "拓扑 物理连接 连接关系",
-	"flap":          "端口抖动 端口反复 上下线 接口上下线",
-	"optics":        "收发功率 接收功率 光模块异常 光衰",
+	"flap":          "端口抖动 端口反复 上下线 接口上下线 频繁掉线 链路抖动 反复断开 闪断",
+	"optics":        "收发功率 接收功率 光模块异常 光功率 收光功率 发光功率 光衰",
 	"summary":       "数量 分布 总览 总数 概况",
 	"nat":           "地址转换 NAT映射 转换关系",
 	"usage":         "对象使用 使用情况 未使用 长期闲置",
@@ -63,6 +63,8 @@ var actionTerms = map[string]string{
 }
 
 var taskTerms = map[string]string{
+	"fabric.topology":             "机房布线 接线图 设备互联 怎么连",
+	"swtele.capacity":             "端口容量 接口容量 端口余量 空口",
 	"fabric.reference.list":       "审核版本 历史依据 基线版本 意图版本",
 	"fabric.baseline.evaluate":    "设备基线 固定批次 检查 配置合规",
 	"fabric.baseline.explain":     "配置基线 偏离 依据 期望",
@@ -144,7 +146,7 @@ var taskTerms = map[string]string{
 	"baseline.check":            "正式巡检 配置合规 逐项检查 符合基线 Telnet SNMP NTP SSH",
 	"baseline.checks":           "规则清单 检查项列表 支持哪些规则",
 	"baseline.recheck":          "销项 整改复验 原报告",
-	"fabric.impact":             "维护影响 计划维护 影响范围 下线交换机 故障影响",
+	"fabric.impact":             "维护影响 计划维护 影响范围 下线交换机 故障影响 下电 停机 波及",
 	"fabric.locate":             "交换网络 端点定位 物理接入",
 	"fabric.port.free":          "空闲端口 可用端口 空口",
 	"firemon.search":            "访问排障 为什么被拒绝 是否放行 允许访问 访问策略 策略匹配 源目的",
@@ -158,9 +160,9 @@ var taskTerms = map[string]string{
 	"netops.path":               "跨域路径 两端路径 端到端路径 跨模块路径",
 	"netops.check":              "环境巡检 综合巡检 跨模块巡检 采集检查结果",
 	"netops.inventory.list":     "环境设备清单 列出资产 设备列表 资产登记 管理地址",
-	"swtele.ledger.list":        "已发布批次 最新台账",
+	"swtele.ledger.list":        "已发布批次 最新台账 历史台账 台账列表 交换机台账",
 	"swtele.ledger.diff":        "比较批次 接口变化 台账对比",
-	"swtele.errors":             "CRC FCS 丢包 丢弃 错包 接口错误 误码 输入错误 输出错误 收发错误",
+	"swtele.errors":             "CRC FCS 丢包 丢弃 错包 接口错误 误码 输入错误 输出错误 收发错误 差错 错误计数 帧错误",
 	"wireless.model":            "固定批次 控制器概览 AP 状态 射频利用率 实测利用率下限 最小实测利用率 弱信号阈值 精确 MAC IP ap_key",
 	"wireless.current":          "无线采集 最新观测 维度来源 缺测",
 	"wireless.refresh":          "定向补采无线数据 按维度补采 限定控制器",
@@ -334,6 +336,9 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 	if _, qualified := domainNames[module]; qualified && fullOperationName.MatchString(q) {
 		return result
 	}
+	if result, routed := idx.routeSwitch(q); routed {
+		return result
+	}
 	scores := map[string]float64{}
 	for _, term := range searchTerms(q) {
 		rows := idx.postings[term]
@@ -481,6 +486,13 @@ func (idx *operationIndex) weightIntent(q string, scores map[string]float64) map
 	if mixed {
 		domains = map[string]bool{"netops": true}
 	}
+	// A switch ledger cannot stand in for a Fabric wiring snapshot.
+	if domains["fabric"] && !domains["swtele"] {
+		delete(scores, "swtele.impact")
+	}
+	// An unqualified request for reviews need not concern the switch network.
+	// Explicit switch questions and exact IDs were already handled above.
+	delete(scores, switchReview)
 	offline, online := evidenceSourceIntent(q, domains["wireless"])
 	// The environment-wide RF report cannot accept a collection ID.
 	// Use measured radio rows for a pinned or device-scoped RF question.

@@ -21,6 +21,12 @@ func fabricQuery(id string) bool {
 	return strings.HasPrefix(id, "fabric.") && (id == "fabric.patrol" || fabric.IsAtomic(id) || id == "fabric.collect.preview" || id == "fabric.collections")
 }
 
+// A review binds subject keys and subsequent pages to its caller. It does
+// not belong to the Fabric resource catalog.
+func needsScopedCaller(id string) bool {
+	return usesFabricIdentity(id) || id == switchReview
+}
+
 func usesFabricIdentity(id string) bool {
 	return id == overviewID || fabricQuery(id) || id == fabricCompliance
 }
@@ -49,7 +55,7 @@ func fabricFields(allowed func(string) bool) map[string]bool {
 }
 
 func personalIdentity(ops []operator.Operation, grants operator.Grants) error {
-	if !slices.ContainsFunc(ops, func(op operator.Operation) bool { return usesFabricIdentity(op.ID) }) {
+	if !slices.ContainsFunc(ops, func(op operator.Operation) bool { return needsScopedCaller(op.ID) }) {
 		return nil
 	}
 	var root []byte
@@ -74,13 +80,18 @@ func personalIdentity(ops []operator.Operation, grants operator.Grants) error {
 		SensitiveRead: grants["sensitive_read"],
 	}
 	for i, item := range ops {
-		if !usesFabricIdentity(item.ID) {
+		if !needsScopedCaller(item.ID) {
 			continue
 		}
 		ops[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
 			caller := base
 			home, _ := os.UserHomeDir()
-			env := bootstrap.Env{App: "fabric", Home: home, Environ: bootstrap.Environ(os.Environ())}
+			app := "fabric"
+			if item.ID == switchReview {
+				app = "swtele"
+				caller.Fields, caller.SensitiveRead = nil, false
+			}
+			env := bootstrap.Env{App: app, Home: home, Environ: bootstrap.Environ(os.Environ())}
 			name, _ := args["environment"].(string)
 			resolved, _, _, err := env.ApplicationEnvironment(ctx, name)
 			if err != nil {
@@ -101,10 +112,15 @@ func personalIdentity(ops []operator.Operation, grants operator.Grants) error {
 }
 
 func (m *Managed) withFabricIdentity(ctx context.Context, id Identity) (context.Context, error) {
-	key := id.Policy.CatalogAccess(id.Token)
-	return m.store.WithCaller(ctx, operator.Caller{
+	caller := operator.Caller{
 		Actor: id.Token.Actor, TokenID: id.Token.ID, Environment: id.Token.Environment,
-		PolicyDigest: id.Policy.Digest(), Managed: true, Fields: fabricFields(func(name string) bool { return m.ceiling[name] && key.Field(name) }),
-		SensitiveRead: m.ceiling["sensitive_read"] && key.Allows("fabric", "sensitive_read", true),
-	})
+		PolicyDigest: id.Policy.Digest(), Managed: true,
+	}
+	// SWTele review needs only a caller-bound identity for its subject keys.
+	if m.module != "swtele" {
+		key := id.Policy.CatalogAccess(id.Token)
+		caller.Fields = fabricFields(func(name string) bool { return m.ceiling[name] && key.Field(name) })
+		caller.SensitiveRead = m.ceiling["sensitive_read"] && key.Allows("fabric", "sensitive_read", true)
+	}
+	return m.store.WithCaller(ctx, caller)
 }

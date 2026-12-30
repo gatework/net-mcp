@@ -340,22 +340,11 @@ func cleanSuggestions(value any, allow func(map[string]any) bool) (projected boo
 			}
 		}
 	case map[string]any:
+		projected = cleanActionList(node, allow)
 		for k, v := range node {
-			switch k {
-			case "next_actions":
-				a, ok := v.([]any)
-				if !ok && v != nil {
-					delete(node, k)
-					projected = true
-					continue
-				}
-				if len(a) != 0 {
-					// The projector may also rewrite rows that it allows.
-					projected = true
-					v = slices.DeleteFunc(a, func(x any) bool { return !allowedSuggestion(x, allow) })
-					node[k] = v
-				}
-			case "next_action":
+			// A duty candidate carries its own action. Other evidence may
+			// contain unrelated action strings (e.g. forwarding decisions).
+			if k == "next_action" || (k == "action" && operationAction(v)) {
 				projected = true
 				if !allowedSuggestion(v, allow) {
 					delete(node, k)
@@ -370,13 +359,34 @@ func cleanSuggestions(value any, allow func(map[string]any) bool) (projected boo
 	return projected
 }
 
+func cleanActionList(node map[string]any, allow func(map[string]any) bool) bool {
+	value := node["next_actions"]
+	if value == nil {
+		return false
+	}
+	rows, ok := value.([]any)
+	if !ok {
+		delete(node, "next_actions")
+		return true
+	}
+	// The projector may also rewrite rows that it allows.
+	node["next_actions"] = slices.DeleteFunc(rows, func(x any) bool { return !allowedSuggestion(x, allow) })
+	return len(rows) != 0
+}
+
+func operationAction(value any) bool {
+	row, _ := value.(map[string]any)
+	_, ok := row["operation"]
+	return ok
+}
+
 func allowedSuggestion(v any, allow func(map[string]any) bool) bool {
 	row, ok := v.(map[string]any)
 	return ok && allow(row)
 }
 
 func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[string]any, visible []operator.Operation) (map[string]any, error) {
-	if usesFabricIdentity(op.ID) {
+	if needsScopedCaller(op.ID) {
 		id, ok := caller(ctx)
 		_, scope := op.ManagedAccess()
 		if !ok || m.store == nil || (scope == "device_filter" && operator.DeviceAuthorization(ctx) == nil) {
@@ -407,6 +417,13 @@ func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[st
 	grants := operator.Grants{"collect": true, "plan": true, "verify": true, "deploy": !localDeviceWrites(op.ID)}
 	if id, ok := caller(ctx); ok {
 		grants["save"] = m.argumentGrants(id).export
+		// Sensitive reads use the normal read transport. Recheck the bound
+		// declaration, host ceiling and whole-environment grant for this caller.
+		permission, scope := op.ManagedAccess()
+		if m.module == "swtele" && op.Effect == "read" && permission == "sensitive_read" && scope == "environment" &&
+			m.access[op.ID] == (access{permission, scope}) && m.visible(id, op) {
+			grants[permission] = true
+		}
 	}
 	return m.registry.Call(ctx, op.ID, args, grants)
 }

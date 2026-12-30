@@ -125,7 +125,7 @@ func registerJSON(server *mcp.Server, uri, name, description string, value any) 
 // the typed page, envelope and every field name in tools/list. Serve the full
 // wire schema only for an operation in this authorized compact projection.
 func compactFabricSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation) {
-	isPatrol := strings.HasSuffix(op.ID, ".patrol")
+	isPatrol := strings.HasSuffix(op.ID, ".patrol") || op.ID == switchReview
 	if !isPatrol && !fabricoperator.IsAtomic(op.ID) {
 		return
 	}
