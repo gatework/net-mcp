@@ -1,5 +1,9 @@
 include standard.mk
 
+# The race-enabled gateway tests start real stdio processes. Go's default
+# ten minutes covers the entire package, including all of those startups.
+test: GOFLAGS += -timeout=20m
+
 .PHONY: build build-local check-local
 build:
 	$(GO) build -trimpath -o bin/ ./cmd/net-mcp ./cmd/netdisco ./cmd/zabbix
