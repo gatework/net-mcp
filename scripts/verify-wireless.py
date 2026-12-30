@@ -29,7 +29,8 @@ MCP, server, require = (common[k] for k in ("MCP", "server", "require"))
 FILES = ("clients", "dot1x", "mac", "aps", "bss", "conflicts", "blocked", "config")
 AC1, AC2 = "198.51.100.1", "198.51.100.2"
 SCOPE = {"select": ["id=ac1"]}
-ATOMIC = {
+DUTY_READS = {"coverage", "redundancy"}
+ATOMIC = DUTY_READS | {
     "collection_resolve", "controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "ap_peers",
     "radio_list", "bss_list", "assessment_list", "risk_summary", "risk_list", "risk_compare",
     "client_list", "client_associations", "auth_sessions", "client_diagnose",
@@ -174,9 +175,9 @@ def catalog(client, binary):
             return {"_".join(path)}
         return set().union(*(cli([*path, child]) for child in children))
     paths = cli([])
-    inspect = {name.removeprefix("inspect_") for name in paths if name.startswith("inspect_")}
+    inspect = (paths & DUTY_READS) | {name.removeprefix("inspect_") for name in paths if name.startswith("inspect_")}
     require(inspect == ATOMIC, f"incomplete inspect directory: {sorted(inspect ^ ATOMIC)}")
-    actions = {name for name in paths if not name.startswith("inspect_")}
+    actions = {name for name in paths if not name.startswith("inspect_")} - DUTY_READS
     require("patrol" in actions, "missing native patrol route")
     actions.remove("change")
     actions |= {"lookup", "change_plan", "change_show", "change_apply", "change_verify"}
@@ -191,7 +192,7 @@ def catalog(client, binary):
     prompts = client.send("prompts/list", {})["prompts"]
     expected_prompts = {"wireless_" + name for name in ("evidence", "station", "radio", "health_watch", "station_change")}
     expected_prompts |= {"wireless_station_evidence", "wireless_ap_evidence", "wireless_risk_review"}
-    expected_prompts |= {"wireless_collection_selection", "wireless_ap_redundancy", "wireless_risk_triage"}
+    expected_prompts |= {"wireless_collection_selection", "wireless_ap_redundancy", "wireless_risk_triage", "wireless_shift_review"}
     if client.stdio:
         expected_prompts.discard("wireless_health_watch")
     require({p["name"] for p in prompts} == expected_prompts, "unexpected Wireless prompt catalog")
@@ -417,6 +418,29 @@ def stdio_smoke(binary, directory, env):
     print("Stdio: watch denied, invalid arguments and operator handoff verified", flush=True)
 
 
+def verify_station_handoff(netops, directory, batch):
+    # Run only the exact expected read. A suggestion is never shell input.
+    def hint(args, label, expected):
+        proc = subprocess.run([netops, *args], cwd=directory, env=env_for(directory),
+                              capture_output=True, text=True, timeout=60)
+        lines = [line for line in proc.stdout.splitlines() if line.startswith(label + "  ")]
+        require(proc.returncode in (0, 1, 3) and len(lines) == 1, f"missing {label} in {proc.stdout[:500]}")
+        command = shlex.split(lines[0].split("  ", 1)[1])
+        require(command == [str(netops), *expected], f"handoff drifted: {command}")
+        return command[1:]
+
+    args = hint(["locate", IP, "--environment", "lab", "--collection", batch], "复核同批无线接入",
+                ["diagnose", IP, "--environment", "lab", "--collection", "wireless=" + batch])
+    args = hint(args, "查看同批无线诊断",
+                ["wireless", "inspect", "client", "diagnose", "--target", IP,
+                 "--environment", "lab", "--collection-id", batch])
+    result = subprocess.run([netops, *args, "--json"], cwd=directory, env=env_for(directory),
+                            capture_output=True, text=True, timeout=60)
+    require(result.returncode in (0, 1), f"same-batch inspection failed: {result.stderr[:300]}")
+    page = json.loads(result.stdout)["result"]
+    require(page["scope"]["collection_id"] == batch and page["rows"], "station evidence was lost")
+
+
 def verify_atomic(client, binary, netops, directory, earlier, later):
     # Every read is local. Compare the result with the CLI in the same environment.
     capture = commands(directory)
@@ -443,7 +467,7 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
             require(result["operation"] == operation and result["status"] in ("ok", "partial"),
                     f"{action}: rejected follow-up to {operation}")
         flags = json_args({k.replace("_", "-"): v for k, v in args.items()})
-        commands_to_check = [(binary, ["inspect", *action.split(".")])]
+        commands_to_check = [(binary, [action] if action in DUTY_READS else ["inspect", *action.split(".")])]
         if netops:
             commands_to_check.append((netops, ["evidence", doc["operation"]]))
         for executable, argv in commands_to_check:
@@ -466,9 +490,59 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
             and report["source"] == "wireless_assessment" and report["checked"] == 1
             and report["before"] == earlier and report["after"] == later,
             f"unverified wireless patrol: {report}")
+    require("latest" not in report["coverage"] and "reference" not in report["coverage"],
+            "pinned comparison discovered unrequested history")
+    automatic = call(client, "patrol")
+    private_projection(automatic)
+    current, = automatic["result"]["reports"]
+    require(current["coverage"]["latest"]["members"] == current["coverage"]["selected"] == 1,
+            "patrol counted controllers outside the authorized fixture")
+    for focus in ("ap", "redundancy"):
+        focused = call(client, "patrol", {"focus": focus, "before": earlier, "after": later})
+        private_projection(focused)
+        result = focused["result"]
+        selected, = result["reports"]
+        require(all(result[k] == patrol["result"][k] for k in ("failures", "needs_verification", "total"))
+                and "latest" not in selected["coverage"] and "reference" not in selected["coverage"],
+                "focus changed global counts or escaped the comparison")
+        if focus == "redundancy":
+            require(selected["next_action"]["arguments"]["collection_id"] == later
+                    and selected["next_action"]["operation"] == "wireless.redundancy",
+                    "redundancy focus switched batches")
+        if netops:
+            native_result = native(netops, directory, ["patrol", "--module", "wireless", "--focus", focus,
+                                                        "--before", earlier, "--after", later])["result"]
+            require(native_result["matched"] == result["matched"] and
+                    native_result["reports"][0].get("breakdown") == selected.get("breakdown"),
+                    "focus differs between suite and MCP")
+    checked = set()
+    for result in (patrol, automatic):
+        page = result["result"]
+        require(0 <= page["needs_verification"] <= page["failures"], "inconsistent verification count")
+        actions = [*result["next_actions"], *(i["next_action"] for i in page["items"] if "next_action" in i)]
+        for link in actions:
+            operation, args = link["operation"], link["arguments"]
+            follow = operation.removeprefix("wireless.").replace(".", "_")
+            require(link["purpose"] and operation.startswith("wireless.") and follow in ATOMIC, "not an atomic read")
+            require(args.get("environment") == ("lab" if client.stdio else None), "incorrect patrol environment")
+            if follow == "risk_compare":
+                require((args["before"], args["after"]) == (earlier, later), "comparison drift")
+            elif follow not in ("controller_list", "coverage"):
+                require(args["collection_id"] == page["reports"][0]["after"], "changed observation")
+            if follow not in checked:
+                reply = call(client, follow, args)
+                require(reply["operation"] == operation and reply["status"] in ("ok", "partial"), "patrol replay failed")
+                checked.add(follow)
+    require(checked, "no permitted patrol follow-up survived projection")
     controllers = read("controller.list")
     controller, = controllers["rows"]
     key = controller["device_key"]
+    coverage, = read("coverage", device_key=key)["rows"]
+    require(coverage["device_key"] == key and len(coverage["dimensions"]) == 8,
+            "missing coverage dimensions")
+    redundancy, = read("redundancy", collection_id=later)["rows"]
+    require(redundancy["selected"] == redundancy["members"] == 1 and redundancy["historical"],
+            "incorrect pinned redundancy scope")
     require(any(d.get("collection_id") == later for d in controller["dimensions"]), "new evidence was not discoverable")
     require(read("controller.list", mgmt_ip="127.0.0.1")["rows"] == [controller], "management IP selection failed")
     choice, = read("collection.resolve", operation="ap.list", device_key=key)["rows"]
@@ -483,6 +557,8 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
     second = read("ap.list", **scope, limit=1, offset=page["next_offset"])
     require(page["total"] == 2 and second["rows"] != page["rows"] and not second.get("next_offset"),
             "AP pagination repeated or lost an object")
+    if netops:
+        verify_station_handoff(netops, directory, earlier)
     station, = read("client.list", **scope, target=IP)["rows"]
     obj = station["object"]
     require(obj["mac"] == "02:00:5e:10:00:01" and obj["device_key"] == key, "wrong station")

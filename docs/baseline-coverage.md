@@ -2,6 +2,8 @@
 
 `/mcp/baseline` 绑定当前环境的清单、策略和工件目录。默认使用[原子工具](atomic-evidence.md)。个人 stdio 未授额外权限时有 4 个基线工具，`--allow sensitive_read` 增加诊断与复验能力，具体数量以完整分页目录为准，再授予 `collect` 可补采指定单台。下表对应 `net-mcp --catalog full` 和 `net-mcp serve --baseline-catalog full` 的兼容目录。正式复查使用版本 6 的正式报告和观测时间更晚的独立配置证据。历史报告仅可解释。人工下发时必须提供经批准的工单。受管 HTTP 上保存、导出自举草案、签发计划三类请求均止于本机人工交接。实际可用项由服务、角色和调用范围决定。设备变更均止于人工交接。
 
+个人和托管的 Baseline AI 目录仅向有 `sensitive_read` 权限的会话提供 `baseline_patrol`。工具列表保留结果页字段和类型。需要完整输出契约时，使用当前工具的 `_meta["gatework.dev/output_schema"]` 地址读取资源。
+
 | 原生入口 | MCP 工具 | 使用方式 |
 | --- | --- | --- |
 | `status`、`waivers` | `status`、`waivers` | 查看离线概览、证据缺口和到期豁免。豁免声明按适用清单计算，即使未触发也能显示。 |

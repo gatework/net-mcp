@@ -48,6 +48,14 @@ def patrol_checks(client, binary, directory, env):
         require(actual["reports"] == [reports[module]] == [expected]
                 and expected["checked"] == 0 and expected["gaps"],
                 f"patrol drill-down changed evidence for {module}")
+    for focus in ("ap", "redundancy"):
+        scoped = client.call("netops_patrol", {"module": "wireless", "focus": focus})["result"]
+        comparison = cli(binary, directory, env, "patrol", "--module", "wireless", "--focus", focus)["result"]
+        require([r["module"] for r in scoped["reports"]] == ["wireless"]
+                and all(scoped[k] == comparison[k] for k in ("matched", "failures", "needs_verification")),
+                "wireless focus changed scope or counters")
+    invalid = client.send("tools/call", {"name": "netops_patrol", "arguments": {"focus": "ap"}})
+    require(invalid.get("isError"), "overview accepted wireless focus without wireless module")
     invalid = client.send("tools/call", {"name": "netops_patrol", "arguments":{"before": "unpaired"}})
     require(invalid.get("isError"), "overview accepted an unpaired batch")
 

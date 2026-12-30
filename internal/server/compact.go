@@ -129,7 +129,7 @@ func compactServer(version string, entries []catalogEntry, audit catalogAudit) *
 		dir.add(e.op, e.entrypoint(), permission)
 		if e.direct() {
 			tool := toolDefinition(e.op, true)
-			compactFabricSchema(srv, tool, e.op)
+			compactToolSchema(srv, tool, e.op)
 			tool.Description += index.directHint(e.op.ID)
 			tool.Meta["gatework.dev/permission"] = permission
 			srv.AddTool(tool, index.handler(e))

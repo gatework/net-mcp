@@ -120,8 +120,7 @@ func (m *Managed) view(p *projection) *mcp.Server {
 	for _, op := range visible {
 		a := m.access[op.ID]
 		dir.add(op, nativeName(op.ID), a.Permission)
-		tool := toolDefinition(op, true)
-		tool.Meta["gatework.dev/permission"] = a.Permission
+		tool := directTool(v, op, true, a.Permission, visible)
 		v.AddTool(tool, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return m.call(ctx, op, req, visible)
 		})

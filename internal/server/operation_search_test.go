@@ -97,7 +97,13 @@ func TestWirelessEvidenceRoutesInSuite(t *testing.T) {
 		{"无线 AP 主备隧道是否配对", "wireless.ap.peers"},
 		{"AP 主备对端", "wireless.ap.peers"},
 		{"AP 双隧道", "wireless.ap.peers"},
+		{"全网 AP 主备汇总", "wireless.redundancy"},
+		{"无线 AP 冗余概览", "wireless.redundancy"},
+		{"无线 AC 采集覆盖率", "wireless.coverage"},
+		{"无线哪些控制器缺采过期", "wireless.coverage"},
 		{"无线 AP 双主冲突", "wireless.ap.peers"},
+		{"查无线控制器上的 IP 冲突记录", "wireless.conflicts"},
+		{"无线终端同一 IP 被多台同时占用", "wireless.conflicts"},
 		{"无线巡检风险汇总", "wireless.risk.summary"},
 		{"无线待核实风险明细", "wireless.risk.list"},
 		{"无线已确认风险列表", "wireless.risk.list"},
@@ -148,6 +154,18 @@ func TestWirelessEvidenceRoutesInSuite(t *testing.T) {
 			if hit.Effect != "read" {
 				t.Errorf("%q: unexpected %s for %s", tc.query, hit.Effect, hit.Operation)
 			}
+		}
+	}
+}
+
+func TestWirelessCoverageReadIntent(t *testing.T) {
+	t.Parallel()
+	for _, q := range []string{"无线 AC 采集覆盖率", "无线 采集 覆盖", "无线最近采集时间", "无线缺采"} {
+		if offline, online := evidenceSourceIntent(q, true); !offline || online {
+			t.Errorf("not an offline read: %s", q)
+		}
+		if offline, online := evidenceSourceIntent(q+"，补采缺失数据", true); offline || !online {
+			t.Errorf("lost explicit collection: %s", q)
 		}
 	}
 }
@@ -318,8 +336,11 @@ func TestPatrolAndTargetedSearch(t *testing.T) {
 		{"防火墙关键流日常巡检", "firemon.patrol"},
 		{"Firemon 关注清单", "firemon.patrol"},
 		{"交接班全局巡检优先级", "netops.patrol"},
+		{"跨系统汇总各站点异常", "netops.check"},
+		{"跨系统核对 192.0.2.10 到 192.0.2.22 的路径", "netops.path"},
 		{"Fabric 日常巡检", "fabric.patrol"},
 		{"无线日常巡检", "wireless.patrol"},
+		{"无线接班待核实", "wireless.patrol"},
 		{"DNS 日常巡检", "bam.patrol"},
 		{"基线日常巡检", "baseline.patrol"},
 		{"交换机日常巡检", "swtele.patrol"},

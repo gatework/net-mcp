@@ -127,10 +127,10 @@ func registerJSON(server *mcp.Server, uri, name, description string, value any) 
 	})
 }
 
-// Direct Fabric tools share the same deeply nested evidence structures. Keep
+// Direct Fabric and patrol tools share nested evidence structures. Keep
 // the typed page, envelope and every field name in tools/list. Serve the full
-// wire schema only for an operation in this authorized compact projection.
-func compactFabricSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation) {
+// wire schema only for an operation visible in the current projection.
+func compactToolSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation) {
 	isPatrol := strings.HasSuffix(op.ID, ".patrol") || op.ID == switchReview
 	if !isPatrol && !fabricoperator.IsAtomic(op.ID) {
 		return
