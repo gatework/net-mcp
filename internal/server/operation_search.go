@@ -339,6 +339,9 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 	if result, routed := idx.routeSwitch(q); routed {
 		return result
 	}
+	if result, ok := idx.searchFabric(q, limit); ok {
+		return result
+	}
 	scores := map[string]float64{}
 	for _, term := range searchTerms(q) {
 		rows := idx.postings[term]

@@ -311,6 +311,16 @@ func managedResult(ctx context.Context, op operator.Operation, args, doc map[str
 
 func projectActions(id string, doc map[string]any, allow func(map[string]any) bool) bool {
 	projected := cleanSuggestions(doc, allow)
+	// A preview can describe a large roster, but the interactive transport
+	// cannot execute it. Keep the evidence and omit the unavailable action.
+	if id == "fabric.workflow.refresh.preview" {
+		result, _ := doc["result"].(map[string]any)
+		targets, _ := result["targets"].([]any)
+		if len(targets) > maxTargets {
+			doc["next_actions"] = []any{}
+			return true
+		}
+	}
 	if !fabricQuery(id) {
 		return projected
 	}
@@ -318,6 +328,9 @@ func projectActions(id string, doc map[string]any, allow func(map[string]any) bo
 	// envelope. Reuse the authorized list so a nested copy cannot bypass
 	// target checks or expose arguments removed from the public actions.
 	result, _ := doc["result"].(map[string]any)
+	if id == "fabric.workflow.refresh" {
+		result, _ = result["workflow"].(map[string]any)
+	}
 	if _, ok := result["actions"]; !ok {
 		return projected
 	}

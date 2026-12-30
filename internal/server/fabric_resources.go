@@ -58,6 +58,12 @@ func fabricExampleArgs(c capability) (map[string]any, bool) {
 	args := map[string]any{"collection_id": "collection-id"}
 	risk := false
 	switch c.Operation {
+	case "fabric.workflow.refresh.preview":
+		args = map[string]any{"context_ref": "context_ref_from_workflow"}
+	case "fabric.workflow.refresh":
+		args = map[string]any{"context_ref": "context_ref_from_workflow", "digest": strings.Repeat("a", 24)}
+	case "fabric.workflow":
+		args = map[string]any{"task": "status"}
 	case "fabric.endpoint.lookup":
 		if slices.Contains(c.Inputs, "ip") {
 			args["ip"] = "192.0.2.8"
@@ -137,7 +143,7 @@ func compactFabricSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation)
 	}
 	page, _ := variants[0].(map[string]any)
 	props, _ := page["properties"].(map[string]any)
-	if !isPatrol && (props["coverage"] == nil || props["gap_count"] == nil) {
+	if !isPatrol && !workflowLookupID(op.ID) && (props["coverage"] == nil || props["gap_count"] == nil) {
 		return
 	}
 	shape := maps.Clone(page)
@@ -145,6 +151,11 @@ func compactFabricSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation)
 	for key, value := range props {
 		node, _ := value.(map[string]any)
 		typ, ok := node["type"]
+		if !ok && workflowLookupID(op.ID) && key == "workflow" {
+			// The nested result is omitted before collection and on partial
+			// publication. Its full schema is available at the authorized URI.
+			typ, ok = []any{"object", "null"}, true
+		}
 		if !ok {
 			return
 		}
@@ -168,6 +179,14 @@ func compactFabricSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation)
 		// The standard envelope already permits null on a transport failure.
 		// Keep one copy of its common fields and publish the full schema by URI.
 		tool.OutputSchema = operator.WithResultSchema(shape)
+		return
+	}
+	// A failed dispatch has the same operation ID, a null result and
+	// result_version 1. The typed v1 envelope already covers that case.
+	// Older failure envelopes still need a separate branch on v2 routes.
+	version, _ := fields["result_version"].(map[string]any)
+	if version["const"] == 1 {
+		tool.OutputSchema = envelope
 		return
 	}
 	tool.OutputSchema = wireSchema(envelope)

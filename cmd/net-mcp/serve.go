@@ -225,6 +225,23 @@ func (m httpModule) catalog(environment, artifacts, profile string, bulk bool) [
 	return items
 }
 
+func (m httpModule) bindPathReplay(items []operator.Operation, runtime *observe.Runtime) {
+	if m.path != netopsEndpoint || runtime == nil {
+		return
+	}
+	replay := func(ctx context.Context, port suite.PathPort) (string, string) {
+		return runtime.PathPort(ctx, observe.PathBinding(port))
+	}
+	for i, op := range items {
+		if op.ID == "netops.path" {
+			items[i].Invoke = func(ctx context.Context, args map[string]any) (map[string]any, error) {
+				return op.Invoke(suite.WithPathMonitor(ctx, replay), args)
+			}
+			return
+		}
+	}
+}
+
 func (o serveOptions) catalogs(version, environment, artifacts string, profile *bootstrap.Environment, ceiling map[string]bool, store *security.Store, logger *slog.Logger) (map[string]*server.Managed, error) {
 	var inventory string
 	if profile != nil {
@@ -236,6 +253,7 @@ func (o serveOptions) catalogs(version, environment, artifacts string, profile *
 	for _, mod := range httpModules {
 		m := strings.TrimPrefix(mod.path, "/mcp/")
 		items := mod.catalog(environment, artifacts, o.baselineCatalog, ceiling["collect_bulk"])
+		mod.bindPathReplay(items, o.runtime)
 		endpoint, err := server.NewManaged(m, version, inventory, o.policy, items, ceiling, store, logger, limits, cancelWithHTTPRequest, bounds)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", m, err)
