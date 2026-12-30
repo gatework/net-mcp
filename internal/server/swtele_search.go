@@ -22,7 +22,7 @@ var (
 	switchContext     = regexp.MustCompile(`swtele|交换(机|网|侧|拓扑|遥测|台账)|园区网|接入层|聚合口|聚合链路|聚合成员|堆叠|上联口|下联口|物理端口|园区链路|lldp|cdp|lacp|irf|eth-trunk|bridge-aggregation`)
 	switchDevice      = regexp.MustCompile(`\b[a-z0-9_-]*(sw|core|dist|access|edge)[-_a-z]*[0-9]+[a-z0-9_-]*\b|设备(名|键|编号|id)?[ =：:]+[a-z0-9_-]+`)
 	switchPort        = regexp.MustCompile(`(x?ge|gi|te|eth|ethernet|gigabitethernet|xe-?)\s*[0-9]+(/[0-9]+)+|(eth-trunk|bridge-aggregation|port-channel|po|bag[g]?)\s*[0-9]+`)
-	otherNetwork      = regexp.MustCompile(`数据中心|机房布线|布线|spine|evpn|vxlan|vpc|无线|防火墙|基线|认证|准入|控制器|zabbix|netdisco|assurance|联合诊断|联合观测|ifindex|跨域|历史巡检|清单|批次列表|上下线|反复掉线|实测管理状态|接线图|租户|802[.]1x|有线无线|跨模块`)
+	otherNetwork      = regexp.MustCompile(`数据中心|机房布线|布线|spine|evpn|vxlan|vpc|无线|防火墙|基线|认证|准入|控制器|zabbix|netdisco|assurance|联合诊断|联合观测|ifindex|跨域|历史巡检|批次列表|上下线|反复掉线|实测管理状态|接线图|租户|802[.]1x|有线无线|跨模块`)
 	maintenanceIntent = regexp.MustCompile(`检修|维护|割接|停机|断电|下线|下电|重启前|拔掉|拔一|拔出|拔线|关停|停掉|摘掉|maintenance|准备停|能不能停|能否停`)
 	impactIntent      = regexp.MustCompile(`影响|波及|受损|中断范围|停哪些|impact`)
 	redundancyIntent  = regexp.MustCompile(`冗余|单点|单链路|单归|双归|还剩|剩余(链路|容量|带宽)|活动成员|冗备`)
@@ -40,6 +40,9 @@ func (idx *operationIndex) routeSwitch(q string) (searchResult, bool) {
 	if switchPatrol.MatchString(q) {
 		return result, false
 	}
+	if strings.Contains(q, "清单") && !(maintenanceIntent.MatchString(q) && switchContext.MatchString(q)) {
+		return result, false
+	}
 	if explicitFabric.MatchString(q) || otherNetwork.MatchString(q) || mutatingIntent.MatchString(q) {
 		return result, false
 	}
@@ -48,7 +51,7 @@ func (idx *operationIndex) routeSwitch(q string) (searchResult, bool) {
 	}
 	maintenance := maintenanceIntent.MatchString(q)
 	action := switchAction(q, maintenance, port)
-	if action == "" {
+	if action == "" || preferFabricQuery(q, action, device, port) {
 		return result, false
 	}
 	entry, ok := idx.byID["swtele."+action]

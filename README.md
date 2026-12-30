@@ -183,7 +183,7 @@ net-mcp audit export --change CHANGE_ID
 | “取下发命令；下发完成后检查回执” | `firemon_change_apply` 提供人工命令，`firemon_change_verify` 按原执行回执回读 |
 | “核查端点路径，说明哪段缺证据” | `fabric_locate`、`fabric_path`、`fabric_topology` |
 | “数据中心布线中下线这台 Leaf 会影响什么” | `fabric_switch_show`、`fabric_impact` |
-| “为服务器预览接线并登记确认的端口” | `fabric_port_free`、`fabric_assign`；按保存请求用 `fabric_assign_save` 传入预览返回的 `revision` |
+| “为服务器预览接线并登记确认的端口” | `fabric_port_free`、`fabric_assign`；按保存请求用 `fabric_assign_save` 传入原 `revision`、`snapshot` 和 `confirm` |
 | “根据原回执规划恢复” | `fabric_change_rollback_plan`，需要同时启用 `verify,plan,save`；`fabric_change_show` 审阅，`fabric_change_apply` 交接 |
 | “在 lab 最新无线快照定位 192.0.2.10，核对接入和授权 VLAN” | `wireless_snapshot_list`、`wireless_snapshot_show` 按成员观测时间选取快照，再以同一 ID 调用 `wireless_find`、`wireless_client` 和 `wireless_auth` |
 | “仅设计封禁这个终端，并说明如何恢复” | `wireless_change_plan`、`wireless_change_show` 给出处置步骤、依赖和逆向命令。人工执行后用 `wireless_change_verify` 按执行 ID 回读 |
@@ -199,7 +199,7 @@ net-mcp audit export --change CHANGE_ID
 
 服务按当前身份展示得到授权的查询和操作。需采集、设计或回读时在部署上限和用户策略中授权。工具结果保留快照、判定前提、问题和下一步操作。客户端可通过 `prompts/list` 和 `prompts/get` 使用证据准备、访问排障、变更、整单复核、审计和迁移六组 Firemon 中文模板。Fabric 端点支持[固定批次的八类查询和诊断](docs/fabric-coverage.md)。补采预览需要读取权限，内存变更预览需要 `plan`。HTTP 明文字段要同时加入部署 `--allow`、策略 `fields` 和令牌 `--field`。固定证据、维护和独立复验提示词按可用操作展示。可通过 `resources/templates/list` 查看结果回读入口。组合效果 `verify+plan` 需要两项授权，如 `--allow verify,plan`。
 
-保存 Fabric 资源或接线时，传入对应预览返回的 `result.revision`，服务会核对正式意图的 SHA-256。收到 `intent_changed` 时先核对当前意图和上次保存结果，由操作者决定如何处理，以免重复分配资源。
+保存 Fabric 资源或接线时，沿用正式意图预览的业务参数和快照，将 `result.revision` 传给 `revision`，将 `result.preview_digest` 传给 `confirm`。确认回执包含 `confirmed` 和原摘要。`owner_unconfirmed` 须先补齐或拆分执行归属，`preview_changed` 须重新预览并确认。收到 `intent_changed` 时先核对当前意图和上次保存结果，由操作者决定如何处理，以免重复分配资源。
 
 Wireless 支持[按设备授权的 18 项固定证据查询](docs/wireless-coverage.md)。保留原有五组提示词，另有按固定批次排查终端、AP 和风险的三组提示词。个人 stdio 的 Fabric 字段许可不改变无线敏感字段的授权范围。HTTP 的 `wireless_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；需要多轮时指定正整数 `rounds`，自定义 `interval` 至少为 30 秒。取消请求会停止采样。
 

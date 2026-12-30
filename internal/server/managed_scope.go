@@ -78,6 +78,13 @@ func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.O
 	// Reserve and freeze its targets before any provider sees the request.
 	if interactiveOperation(op) {
 		switch {
+		case op.ID == "fabric.workflow.refresh" && rule.Scope == "device_filter" && rule.Permission == "collect":
+			scoped, err := m.withFabricIdentity(ctx, id)
+			if err != nil {
+				return ctx, "permission_denied"
+			}
+			scoped = m.withDeviceFilter(scoped, id, op, "read")
+			return m.boundCollectionTargets(scoped, id, "collect", op.ID, args)
 		case op.ID == "fabric.refresh.one" && rule.Scope == "device_filter" && rule.Permission == "collect":
 			return m.authorizeFabricRefresh(ctx, id, op, args)
 		case rule.Scope == "inventory" && rule.Permission == "collect", (rule.Scope == "inventory" || rule.Scope == "device_filter") && rule.Permission == "online_read":
@@ -115,6 +122,12 @@ func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.O
 	case "receipt":
 		ref, _ := args["reference"].(string)
 		return m.authorizeReceipt(ctx, id, op, ref)
+	case "path_sources":
+		ctx = m.pathScope(ctx, id, op)
+		if pathPolicyDenied(ctx, args) {
+			return ctx, "permission_denied"
+		}
+		return ctx, ""
 	case "device_filter":
 		return m.authorizeDeviceFilter(ctx, id, op, rule.Permission), ""
 	}

@@ -103,8 +103,11 @@ func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) str
 			Arguments       map[string]any
 		}
 	}
-	if err := json.Unmarshal([]byte(read("gatework://fabric/examples")), &guides); err != nil || len(guides.Examples) != 35 {
+	if err := json.Unmarshal([]byte(read("gatework://fabric/examples")), &guides); err != nil || len(guides.Examples) != 37 {
 		t.Fatalf("examples: %v count=%d", err, len(guides.Examples))
+	}
+	if !slices.Contains(names, "fabric_workflow_refresh_preview") || slices.Contains(names, "fabric_workflow_refresh") {
+		t.Fatal("read-only projection must separate task preview and collection")
 	}
 	schemas := map[string]map[string]any{}
 	for tool, err := range s.Tools(t.Context(), nil) {
@@ -152,7 +155,7 @@ func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) str
 	if !maintenance || workflows != 7 {
 		t.Errorf("%d authorized workflows", workflows)
 	}
-	for _, name := range []string{"fabric_region_evaluate", "fabric_baseline_evaluate", "fabric_risk_recheck", "fabric_path_trace", "fabric_collection_quality", "fabric_retry_review"} {
+	for _, name := range []string{"fabric_workflow", "fabric_region_evaluate", "fabric_baseline_evaluate", "fabric_risk_recheck", "fabric_path_trace", "fabric_collection_quality", "fabric_retry_review"} {
 		r, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
 		if err != nil || r == nil || !r.IsError {
 			t.Errorf("%s missing argument accepted: %v", name, err)

@@ -230,8 +230,7 @@ def compact_stdio(binary, root, check):
             handoff = call("netops_operation_run", operation="fabric.change.apply", arguments={"environment": "lab", "reference": digest})
             document = handoff["structuredContent"]
             require(not handoff.get("isError") and document["status"] == "requires_operator"
-                    and stdio_client.cli_environment(document["result"]["cli"]) == ["fabric", "change", "--apply", digest,
-                        "--confirm", digest, "--environment", "lab"], "compact stdio changed native operator handoff")
+                    and stdio_client.cli_environment(document["result"]["cli"]) == ["fabric", "change", "--show", digest, "--environment", "lab"], "compact stdio changed native operator handoff")
             validated = wire_contract(session.rpc, session.catalog, check, root.parent / "stdio.jsonl")
             proc.stdin.close()
             require(proc.wait(timeout=20) == 0 and proc.stdout.read() == "", "unexpected compact stdout after MCP response")

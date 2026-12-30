@@ -102,8 +102,8 @@ HTTP 将随机根密钥保存在本环境的私有授权库。关联 ID 绑定�
 | `snapshot list`、`snapshot show` | `snapshot_list`、`snapshot_show` | 对照 CLI 的快照列表与逐成员完整性回执 |
 | `adopt`、`baseline derive`、`switch day0` | `adopt`、`baseline_derive`、`switch_day0` | 分别导出意图草稿、基线 YAML、原生配置，逐字节与 CLI 对照 |
 | `template`、`assign` | `template_list`、`template`、`assign`、`assign_save` | 对照样式列表、YAML 模板，实际导出 XLSX。两份等价的 YAML/XLSX 申请必须给出相同接线和逐台命令。HTTP 实际保存申请，并核对正式意图。回环执行使用原生 CLI 保存的一端口计划 |
-| `network add/remove`、`tenant add` | `network_add`、`network_remove`、`tenant_add`，各有 `_save` | Codex 核对 VLAN 402 预览、L2VNI 10402、意图文件 revision、正式登记与原始 `.bak`。重放旧 revision 须返回 `intent_changed`。七种资源与接线登记均逐项对照原生预览、保存正式意图、检查新的 `.bak`，有设备变更时复阅计划摘要 |
-| `port free/assign/release`、`switch add/remove` | `port_free`、`port_assign`、`port_release`、`switch_add`、`switch_remove`，后四项各有 `_save` | `port_free` 的结果与 CLI 对照。实际预览并保存分配/回收同一端口、登记/移除同一台模拟设备 |
+| `network add/remove`、`tenant add` | `network_add`、`network_remove`、`tenant_add`，各有 `_save` | Codex 核对 VLAN 402 预览、L2VNI 10402、意图文件 revision、预览摘要 confirm、正式登记与原始 `.bak`。同一请求原样重试须返回原保存回执，用新键提交旧 revision 须返回 `intent_changed`。七种资源与接线登记均逐项对照原生预览、保存正式意图、检查新的 `.bak`，有设备变更时复阅计划摘要 |
+| `port free/release`、`switch add/remove` | `port_free`、`port_release`、`switch_add`、`switch_remove`，后三项各有 `_save` | `port_free` 的结果与 CLI 对照。实际预览并保存分配/回收同一端口、登记/移除同一台模拟设备 |
 | `change --plan/--show/--apply` | `change_plan`、`change_show`、`change_apply` | Codex 生成计划，以同一 64 位摘要审阅并取得人工执行命令。脚本再从原生 CLI 审阅同一份计划，逐字对照执行回执的 Markdown 复盘 |
 | `change --verify`、`change --plan --rollback-from` | `change_verify`、`change_rollback_plan` | 真实 CLI 对回环模拟端口执行后产生执行 ID 和 checkpoint。HTTP 复核回读配置和邻接，生成独立恢复计划，检查 SSH 命令轨迹。模拟器离线后，同一 ID 得到 `unconfirmed` |
 | `settings show/validate/import` | `settings_show`、`settings_validate`、`settings_import_preview`、`settings_import` | 对照 CLI 的设置来源和校验结果，并检查正式导入返回人工交接。已安装正式设置时，使用 `replace` 预览替换并核验原文件完整 |

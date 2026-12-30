@@ -60,6 +60,9 @@ func (m *Managed) boundTargets(ctx context.Context, id Identity, permission stri
 func (m *Managed) boundCollectionTargets(ctx context.Context, id Identity, permission, operation string, args map[string]any) (context.Context, string) {
 	request := targetRequest{operation: operation, args: args}
 	return freezeTargets(ctx, request, &m.inventoryCache, m.inventory, func(actual []device.Device, dims []string) bool {
+		if operation == "fabric.workflow.refresh" && !id.Policy.Permits(id.Token, "fabric", "read", actual) {
+			return false
+		}
 		if !m.permitsTargets(id, permission, actual, dims) {
 			return false
 		}
@@ -69,7 +72,7 @@ func (m *Managed) boundCollectionTargets(ctx context.Context, id Identity, permi
 		defer cancel()
 		current := id
 		current.Policy = m.collectionPolicy(check, id)
-		return current.Policy != nil && m.permitsTargets(current, permission, actual, dims)
+		return current.Policy != nil && (operation != "fabric.workflow.refresh" || current.Policy.Permits(current.Token, "fabric", "read", actual)) && m.permitsTargets(current, permission, actual, dims)
 	})
 }
 
@@ -100,6 +103,9 @@ func (r targetRequest) selection(ctx context.Context, cache *targets.Cache, path
 	inv, err := cache.Read(ctx, path)
 	if err != nil {
 		return nil, nil, "permission_denied"
+	}
+	if r.operation == "fabric.workflow.refresh" {
+		return r.workflowSelection(ctx, inv)
 	}
 	if r.operation == "fabric.refresh.one" {
 		return r.fabricSelection(ctx, inv)
@@ -310,4 +316,41 @@ func interactiveLimits(args map[string]any) bool {
 	}
 	v, ok := wireNumber(args["parallel"])
 	return !ok || v >= 1 && v <= maxParallel
+}
+
+// Resolve only the devices already bound to the reviewed, caller-scoped
+// preview. Match each alias exactly once in today's authorized inventory.
+func (r targetRequest) workflowSelection(ctx context.Context, inv *device.Inventory) (*device.Inventory, map[string]any, string) {
+	caller, ok := operator.CallerFrom(ctx)
+	if !ok {
+		return nil, nil, "permission_denied"
+	}
+	subjects, dims, err := fabric.WorkflowRefreshSelection(ctx, r.args)
+	if err != nil || len(subjects) == 0 || len(subjects) > maxTargets || len(dims) == 0 {
+		return nil, nil, "permission_denied"
+	}
+	var include, dimensions []any
+	devices := inv.All()
+	seen := map[string]bool{}
+	for _, subject := range subjects {
+		matched := 0
+		for _, d := range devices {
+			if fabric.MatchesDeviceReference(caller, d, subject) {
+				key := "ip=" + d.Mgmt.String()
+				if seen[key] {
+					return nil, nil, "permission_denied"
+				}
+				include = append(include, key)
+				seen[key] = true
+				matched++
+			}
+		}
+		if matched != 1 {
+			return nil, nil, "permission_denied"
+		}
+	}
+	for _, dim := range dims {
+		dimensions = append(dimensions, dim)
+	}
+	return inv, map[string]any{"select": include, "dimension": dimensions}, ""
 }

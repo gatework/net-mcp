@@ -1,0 +1,77 @@
+# first operation (short names = fabric.workflow task)	clarification	query
+status	-	数据中心今天健康吗
+status	-	机房交换架构怎么样了
+status	-	帮忙看下 Fabric 运行情况
+status	-	VXLAN 现在正常吗
+status	-	数据中心有哪些异常值得关注
+status	-	看看 EVPN 网络健康状况
+status	-	机房网络出了什么问题
+status	-	数据中心运行状态如何
+status	-	给我数据中心故障总览
+status	-	Fabric 今天有没有异常
+impact	设备	数据中心叶子交换机重启会影响哪些业务
+impact	设备	机房一台交换机维护前需要核对什么
+impact	设备	数据中心有台交换机要停机会断吗
+impact	-	请核对 Leaf-01 下线的影响
+impact	-	重启 DC1-LEF01 会波及哪些终端
+impact	-	准备维护 spine02，有没有接管能力
+impact	-	机房交换机 sw-01 能否下线
+impact	-	Fabric 中 LEAF1 维护评估
+impact	-	数据中心 SW002 掉电会影响什么
+impact	-	停机评估，机房 tor1
+path	起点	数据中心两台服务器之间不通怎么查
+path	起点	机房服务连不上，想看路径
+path	另一端	192.0.2.7 在数据中心访问不了
+path	-	数据中心 192.0.2.1 到 192.0.2.2 为什么不通
+path	-	VXLAN 中从 192.0.2.8 到 192.0.2.9 怎么走
+path	-	查下机房 192.0.2.3 和 192.0.2.4 的连通性
+path	-	核对 Fabric 路径 02:00:5e:00:53:01 到 02:00:5e:00:53:02
+path	另一端	Fabric 路径从 192.0.2.4 出发
+path	多个	数据中心 192.0.2.1 和 192.0.2.2 到 192.0.2.3 访问不通
+path	起点	EVPN 业务两端为什么有丢包
+path	另一端	机房两端都是 192.0.2.1 不通
+path	起点	数据中心跨区域的服务器怎么互访
+locate	-	数据中心 192.0.2.5 接在哪台交换机哪个口
+locate	终端	帮我定位机房里一台服务器
+locate	-	这台主机 192.0.2.17 挂在哪个 Fabric 口
+locate	-	看一下 VXLAN 里 02:00:5e:00:53:04 连在哪里
+locate	-	数据中心 IP 192.0.2.1 接在哪
+locate	终端	想找数据中心一个终端的接入口
+locate	-	192.0.2.5 在 Fabric 中学到了吗
+locate	-	数据中心 192.0.2.90 连在哪台设备上
+locate	终端	机房数据库主机插在哪
+locate	格式	数据中心 192.0.2.999 接在哪
+locate	-	机房里 192.0.2.33 是哪个端口
+locate	终端	定位 Fabric 终端，地址还没有提供
+peers	-	数据中心交换机邻居有掉线吗
+peers	-	Fabric 的 BGP 会话有问题吗
+peers	-	EVPN 邻接关系是否正常
+peers	-	NVE 对端掉了吗
+peers	-	VXLAN 隧道建联了吗
+peers	-	帮我看下数据中心 OSPF 对等体
+peers	-	VTEP 之间的隧道状态
+peers	-	机房里有设备掉邻吗
+peers	-	数据中心交换机有 peer 异常吗
+peers	-	看下 Fabric 下的 underlay 邻居
+gateway	-	数据中心分布式网关有没有漏配
+gateway	-	机房 SVI 一致吗
+gateway	-	Fabric Anycast 网关异常吗
+gateway	-	VXLAN 的网关状态
+gateway	-	这个 VNI 的网关是否存在
+gateway	-	核对数据中心网关地址
+gateway	-	机房里 VLAN 201 的网关在哪
+gateway	-	EVPN 中的 SVI 都正常吗
+gateway	-	查一下数据中心各区 Anycast
+gateway	-	数据中心网关一致性怎么样
+fabric.topology	-	看看数据中心叶子交换机之间的物理连接图
+fabric.impact	-	按布线评估机房里 leaf-02 的影响
+fabric.capacity	-	机房里的地址池余量
+fabric.route.lookup	-	查询 Fabric 中 192.0.2.1 走的下一跳
+fabric.patrol	-	Fabric 日常巡检
+netops.path	-	跨域核对 Fabric 和 SWTele 从 192.0.2.1 到 192.0.2.2 的路径
+netops.locate	-	数据中心跨模块定位 192.0.2.5 接在哪里
+impact	设备	机房设备检修，需要确认哪些业务
+impact	-	数据中心 192.0.2.15 停机检修
+impact	-	计划检修数据中心的 Leaf07
+path	-	数据中心 2001:db8::1 到 2001:db8::2 可达吗
+locate	-	定位机房 2001:db8::10 接在哪

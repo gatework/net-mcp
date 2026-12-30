@@ -245,6 +245,7 @@ func personalCatalog(ops []operator.Operation, allowed operator.Grants) ([]opera
 	if err != nil {
 		return nil, err
 	}
+	visible = bindPersonalPath(visible)
 	if err := personalIdentity(visible, allowed); err != nil {
 		return nil, err
 	}

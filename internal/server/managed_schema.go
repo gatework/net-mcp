@@ -12,8 +12,8 @@ import (
 // A catalog view may include a query while withholding its file or export
 // mode. Its advertised schema and runtime checks use the same argument grants.
 type argumentGrants struct {
-	artifacts, export, wirelessSensitive bool
-	identityFields                       map[string]bool
+	artifacts, export, wirelessSensitive, pathPolicy bool
+	identityFields                                   map[string]bool
 }
 
 func (m *Managed) argumentGrants(id Identity) argumentGrants {
@@ -22,6 +22,7 @@ func (m *Managed) argumentGrants(id Identity) argumentGrants {
 
 func (m *Managed) catalogArguments(key security.CatalogAccess) argumentGrants {
 	return argumentGrants{
+		pathPolicy:        m.pathPolicyVisible(key),
 		identityFields:    fabricFields(func(f string) bool { return m.ceiling[f] && key.Field(f) }),
 		wirelessSensitive: m.ceiling["sensitive_read"] && key.Allows("wireless", "sensitive_read", true),
 		artifacts:         m.ceiling["sensitive_read"] && fullCoverage(key, "sensitive_read"),
@@ -29,11 +30,26 @@ func (m *Managed) catalogArguments(key security.CatalogAccess) argumentGrants {
 	}
 }
 
+func workflowLookupID(id string) bool {
+	return id == "fabric.workflow" || id == "fabric.workflow.refresh" || id == "fabric.workflow.refresh.preview"
+}
+
 func fabricLookup(id string) bool {
-	return id == "fabric.object.resolve" || id == "fabric.endpoint.lookup" || id == "fabric.route.receipts" || id == "fabric.route.lookup"
+	return workflowLookupID(id) || id == "fabric.object.resolve" || id == "fabric.endpoint.lookup" || id == "fabric.route.receipts" || id == "fabric.route.lookup"
 }
 
 func (g argumentGrants) allows(op operator.Operation, key string) bool {
+	if op.ID == pathID && (key == "policy-snapshot" || key == "service") {
+		return g.pathPolicy
+	}
+	if workflowLookupID(op.ID) {
+		switch key {
+		case "source":
+			return g.identityFields["ip"] || g.identityFields["mac"]
+		case "target":
+			return g.identityFields["ip"] || g.identityFields["mac"] || g.identityFields["hostname"]
+		}
+	}
 	if fabricLookup(op.ID) {
 		switch key {
 		case "ip", "mac":
@@ -49,7 +65,7 @@ func (g argumentGrants) allows(op operator.Operation, key string) bool {
 }
 
 func (g argumentGrants) project(op operator.Operation) (operator.Operation, bool) {
-	if !fabricLookup(op.ID) && g.export && g.artifacts && g.wirelessSensitive {
+	if op.ID != pathID && !fabricLookup(op.ID) && g.export && g.artifacts && g.wirelessSensitive {
 		return op, true
 	}
 	props, _ := op.InputSchema["properties"].(map[string]any)
