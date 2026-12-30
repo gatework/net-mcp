@@ -95,7 +95,7 @@ var taskTerms = map[string]string{
 	"fabric.patrol":               "VXLAN 日常巡检 新增恶化 证据中断 变化",
 	"baseline.patrol":             "基线 合规 整改变化 日常巡检",
 	"swtele.patrol":               "交换机 端口劣化 日常巡检",
-	"wireless.patrol":             "无线 AP 接入 服务 日常巡检",
+	"wireless.patrol":             "无线 AP 接入 服务 日常巡检 无线接班 值班交接 待核实",
 	"bam.patrol":                  "DNS 关注清单 预期 视图 日常巡检",
 	"firemon.patrol":              "关键流 关注清单 日常巡检",
 	"fabric.route.receipts":       "IPv4 路由表 点查回执 已有批次 路由发现",
@@ -184,6 +184,8 @@ var taskTerms = map[string]string{
 	"wireless.refresh":                "定向补采无线数据 按维度补采 限定控制器",
 
 	"wireless.collection.resolve":  "无线 选择采集批次 推荐批次 可用批次 哪个采集批次 排障选批 同一批次 覆盖时间",
+	"wireless.coverage":            "无线 AC 采集覆盖率 数据新鲜度 观测时间 过期 缺采 回退 复用",
+	"wireless.redundancy":          "无线 全网AP 主备汇总 冗余概览 配对数量 主备关系统计 同角色冲突 单侧可见 共同登记",
 	"wireless.controller.list":     "查询无线控制器 AC 清单 管理IP 管理地址 mgmt_ip 维度 最近尝试",
 	"wireless.controller.get":      "无线控制器详情 指定AC状态 批次覆盖 AP许可 剩余许可证 许可余量 容量上限",
 	"wireless.ap.list":             "无线AP列表 接入点清单 离线AP AP编号 AP地址 AP IP ap_id ap_ip 精确查找接入点",
@@ -205,7 +207,7 @@ var taskTerms = map[string]string{
 	"wireless.service.check":       "无线 BSSID 广播不一致 SSID 认证 VLAN 偏差 服务模板核对 实际广播 BSS配置",
 	"wireless.risk.compare":        "无线风险对比 新增 持续 已恢复 解除 复验 复核 相比上次",
 
-	"wireless.conflicts": "地址冲突 IP冲突 重复IP 地址争用 一址多机 终端占用 同时占用 多个MAC使用同一IP",
+	"wireless.conflicts": "无线 IP地址冲突 IP冲突 冲突记录 重复IP 地址争用 一址多机 终端占用 同时占用 多个MAC使用同一IP",
 	"baseline.coverage":  "基线覆盖 设备覆盖 缺证原因 证据覆盖 覆盖率 缺档情况",
 	"swtele.ledger.fdb":  "转发表 二层转发 MAC地址表",
 	"swtele.path.access": "接入链 上联到核心 跟踪接入口",
@@ -427,8 +429,9 @@ func explicitlyOffline(q string) bool {
 // Match standalone controller and access point abbreviations without
 // treating "MAC", "ACL" or "snapshot" as wireless domain names.
 var (
-	wirelessDevice = regexp.MustCompile(`\b(ac|ap)\b`)
-	wirelessAPIP   = regexp.MustCompile(`\bap[ _-]+ip\b`)
+	wirelessDevice        = regexp.MustCompile(`\b(ac|ap)\b`)
+	wirelessEvidenceNouns = strings.NewReplacer("采集批次", "批次", "采集覆盖", "覆盖", "最近采集时间", "最近时间")
+	wirelessAPIP          = regexp.MustCompile(`\bap[ _-]+ip\b`)
 )
 
 func wirelessOfflineIntent(q string) bool {
@@ -438,6 +441,7 @@ func wirelessOfflineIntent(q string) bool {
 	}
 	for _, term := range []string{
 		"射频配置", "信道漂移", "带宽不一致", "广播不一致", "服务模板核对", "配置发现", "配置完整性", "已配置ap", "对账", "部署核对", "清单差异", "未上线", "型号不符",
+		"采集覆盖", "最近采集时间", "缺采", "新鲜度", "冗余概览", "单侧可见", "共同登记",
 		"采集批次", "推荐批次", "可用批次", "哪个批次", "主备", "双隧道", "双主", "双备", "风险", "复验", "管理地址", "管理ip", "接入点", "ap编号", "apip", "ap地址",
 		"许可", "容量", "配置与运行", "配置和运行", "弱信号", "rssi", "认证会话",
 	} {
@@ -485,9 +489,9 @@ func evidenceSourceIntent(q string, wireless bool) (offline, online bool) {
 	}
 	intent := q
 	if wireless {
-		// 采集批次 names existing evidence. A separate request to collect
-		// or refresh still takes precedence over the default wireless read.
-		intent = strings.ReplaceAll(q, "采集批次", "批次")
+		// These phrases name existing evidence. Keep independent verbs
+		// such as 补采 or 刷新 so an explicit request is still recognized.
+		intent = wirelessEvidenceNouns.Replace(strings.ReplaceAll(q, " ", ""))
 	}
 	if requestedOnline(intent) {
 		return false, true

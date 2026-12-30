@@ -1,5 +1,36 @@
 # 托管访问契约逐项审查
 
+## v0.29.0 无线值班与数据复核
+
+| 目录 | v0.28.0 | v0.29.0 | 既有指纹变化数 |
+|---|---:|---:|---:|
+| 托管访问声明 | 528 | 530 | 7 |
+| Baseline AI 托管 | 19 | 19 | 1 |
+| CLI | 542 | 544 | 7 |
+| 默认 stdio | 293 | 295 | 6 |
+| 完整 stdio | 298 | 300 | 6 |
+| Baseline AI stdio | 4 | 4 | 0 |
+
+新增两个只读查询 `wireless.coverage` 和 `wireless.redundancy`。均使用 `device_filter`，先按授权设备限定范围，再核对覆盖和主备计数。未撤销既有操作，原有权限和作用域保持不变。
+
+托管访问指纹取前 12 位，完整值见 `internal/server/reviewed_access.json`。个人 stdio 目录均按无额外授权统计，因此不含 `baseline.patrol`。
+
+| 操作 | 旧指纹 | 新指纹 | 权限 | 范围 |
+|---|---|---|---|---|
+| `bam.patrol` | `9412e01a2763` | `2b7139335ec6` | `read` | `environment` |
+| `baseline.patrol` | `9eaf386b6a37` | `ab56ee531cbe` | `sensitive_read` | `environment` |
+| `fabric.patrol` | `ce38f83e7753` | `ee5ccf37d4de` | `read` | `device_filter` |
+| `firemon.patrol` | `146fc1a5498e` | `85791f9f9624` | `read` | `environment` |
+| `netops.patrol` | `b3961f90b43e` | `39f68691cdbd` | `read` | `patrol_sources` |
+| `swtele.patrol` | `b98501af79cf` | `beb461bf9c3a` | `read` | `environment` |
+| `wireless.coverage` | `新增` | `75b9565bcd21` | `read` | `device_filter` |
+| `wireless.patrol` | `40c531e9ab54` | `85f2e1c06c37` | `read` | `device_filter` |
+| `wireless.redundancy` | `新增` | `0559bb137ecf` | `read` | `device_filter` |
+
+Baseline AI 目录中的 `baseline_patrol` 保留结果页各字段和类型。需要完整契约时，在同一会话读取 `_meta["gatework.dev/output_schema"]` 指向的资源。既有读取权限不变。
+
+巡检结果分别说明最近尝试、实际评估与历史清单。原始风险仍保留，不能用历史参考关闭风险。升级时请重新读取可见目录和结果契约。参见[无线查询说明](wireless-coverage.md)。
+
 ## v0.28.0 基线标准与设备整改
 
 与主分支合入 #27 后的目录相比，本版依赖 Baseline v0.28.0、netops-cli v0.28.0 和 netops v2.16.0。本次未移除既有托管操作，既有权限与范围声明保持不变。全量托管目录和独立 Baseline AI 目录分别校验。个人 stdio 的数字按无附加授权统计。

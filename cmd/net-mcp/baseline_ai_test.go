@@ -99,6 +99,7 @@ func TestBaselineAtomicDiscovery(t *testing.T) {
 				params.Cursor = page.NextCursor
 			}
 		}
+		const patrolURI = "gatework://patrol/schemas/baseline.patrol"
 		for tool, err := range s.Tools(ctx, nil) {
 			if err != nil {
 				t.Fatal(err)
@@ -116,6 +117,9 @@ func TestBaselineAtomicDiscovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if tool.Name == "baseline_patrol" && tool.Meta["gatework.dev/output_schema"] != patrolURI {
+				t.Fatal("missing patrol schema reference")
+			}
 			size += len(data)
 			prompt, err := json.Marshal(map[string]any{"name": tool.Name, "description": tool.Description, "inputSchema": tool.InputSchema})
 			if err != nil {
@@ -126,6 +130,11 @@ func TestBaselineAtomicDiscovery(t *testing.T) {
 		}
 		grants := strings.Split(tc.allow, ",")
 		sensitive := slices.Contains(grants, "sensitive_read")
+		if !sensitive {
+			if _, err := s.ReadResource(ctx, &mcp.ReadResourceParams{URI: patrolURI}); err == nil {
+				t.Fatal("patrol schema was visible without sensitive_read")
+			}
+		}
 		guide := s.InitializeResult().Instructions
 		if (reports && sensitive) != strings.Contains(guide, "before_ref") || (discovery && sensitive) != strings.Contains(guide, "report_ref") ||
 			!strings.Contains(guide, "revision") || slices.Contains(grants, "collect") != strings.Contains(guide, "baseline_refresh_one") {

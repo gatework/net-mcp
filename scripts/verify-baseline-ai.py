@@ -167,6 +167,17 @@ def exercise(send, schemas, directory, ids, native, personal, tools):
             operation = tool["_meta"]["gatework.dev/operation"]
             require(operation not in aliases, "duplicate operation")
             aliases[operation] = tool["name"]
+            if operation == "baseline.patrol":
+                uri = tool["_meta"]["gatework.dev/output_schema"]
+                require(uri == "gatework://patrol/schemas/baseline.patrol", "unexpected patrol schema reference")
+                resource, = send("resources/read", {"uri": uri})["contents"]
+                full = json.loads(resource["text"])["anyOf"][0]["properties"]
+                fields = full["result"]["anyOf"][0]["properties"]
+                brief = tool["outputSchema"]["properties"]["result"]["anyOf"][0]["properties"]
+                require(resource["uri"] == uri and full["operation"]["const"] == operation and
+                        "items" in fields["reports"] and
+                        brief == {key: {"type": value["type"]} for key, value in fields.items()},
+                        "incomplete patrol schema projection")
         if not listed.get("nextCursor"):
             break
         params = {"cursor": listed["nextCursor"]}

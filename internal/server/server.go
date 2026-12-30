@@ -44,8 +44,11 @@ func New(version string, operations []operator.Operation, grants string) (*mcp.S
 	})
 	dir := directory{}
 	for _, op := range registry.Operations() {
-		dir.add(op, nativeName(op.ID), personalPermission(op))
-		register(server, registry, op, allowed)
+		permission := personalPermission(op)
+		dir.add(op, nativeName(op.ID), permission)
+		permitted, _ := allowed.Permits(op.Effect)
+		tool := directTool(server, op, permitted, permission, operations)
+		server.AddTool(tool, stdioHandler(registry, op, allowed))
 	}
 	dir.register(server, nil)
 	registerVisiblePrompts(server, available, nil)
@@ -62,11 +65,15 @@ func personalPermission(op operator.Operation) string {
 	return op.Effect
 }
 
-func register(server *mcp.Server, registry *catalogRegistry, op operator.Operation, grants operator.Grants) {
-	allowed, _ := grants.Permits(op.Effect)
+// Direct Baseline AI sessions share the compact patrol schema. The full
+// catalog retains inline results. Both use the original invocation handler.
+func directTool(srv *mcp.Server, op operator.Operation, allowed bool, permission string, visible []operator.Operation) *mcp.Tool {
 	tool := toolDefinition(op, allowed)
-	tool.Meta["gatework.dev/permission"] = personalPermission(op)
-	server.AddTool(tool, stdioHandler(registry, op, grants))
+	tool.Meta["gatework.dev/permission"] = permission
+	if op.ID == "baseline.patrol" && atomicBaseline(visible) {
+		compactToolSchema(srv, tool, op)
+	}
+	return tool
 }
 
 func stdioHandler(registry *catalogRegistry, op operator.Operation, grants operator.Grants) mcp.ToolHandler {

@@ -41,14 +41,14 @@ func TestWirelessScopedDirectory(t *testing.T) {
 	token := fixtureToken(t, socket, "bob", "--module", "wireless", "--permission", "read", "--scope", "site=west")
 	scoped := testSession(t, base+wirelessEndpoint, token.Secret)
 	names := sessionNames(t, scoped)
-	for _, id := range []string{"patrol", "collection_resolve", "controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "ap_peers", "radio_list", "bss_list", "client_list",
+	for _, id := range []string{"coverage", "redundancy", "patrol", "collection_resolve", "controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "ap_peers", "radio_list", "bss_list", "client_list",
 		"config_aps", "config_services", "radio_check", "service_check",
 		"client_associations", "client_diagnose", "auth_sessions", "assessment_list", "risk_summary", "risk_list", "risk_compare"} {
 		if !slices.Contains(names, "wireless_"+id) {
 			t.Errorf("missing scoped tool %s", id)
 		}
 	}
-	checkPrompts(t.Context(), t, scoped, names, "wireless_", 6)
+	checkPrompts(t.Context(), t, scoped, names, "wireless_", 7)
 	for _, id := range []string{"wireless_refresh", "wireless_change_plan", "wireless_collect", "wireless_members", "wireless_current", "wireless_model"} {
 		if slices.Contains(names, id) {
 			t.Errorf("unexpected tool %s", id)
@@ -219,6 +219,23 @@ func checkSharedIP(t *testing.T, session *mcp.ClientSession, compact, managed bo
 		t.Fatalf("missing %s in %v", id, links)
 		return nil
 	}
+	if managed {
+		patrol := read("wireless.patrol", obj{})
+		page := patrol.StructuredContent.(obj)["result"].(obj)
+		report := page["reports"].([]any)[0].(obj)
+		c := report["coverage"].(obj)
+		if c["selected"] != float64(1) || c["members"] != float64(1) || c["latest"].(obj)["members"] != float64(1) {
+			t.Fatalf("unexpected patrol scope: %v", c)
+		}
+		ref, ok := c["reference"].(obj)
+		if !ok || ref["members"] != float64(1) || ref["objects"] != float64(1) || ref["observations"] != float64(1) {
+			t.Fatalf("hidden controller affected reference: %v", c)
+		}
+		next := follow(patrol, "wireless.controller.list")
+		if next.StructuredContent.(obj)["result"].(obj)["total"] != float64(1) {
+			t.Fatal("patrol follow-up changed scope")
+		}
+	}
 	q := obj{"collection_id": "ip-conflict", "target": "192.0.2.100"}
 	if !managed {
 		q["environment"], q["device_key"] = "lab", cache.DeviceKey(controllers[0], "")
@@ -266,6 +283,15 @@ func checkWirelessSelectors(t *testing.T, read func(string, map[string]any) *mcp
 		}
 		return rows[0].(obj)
 	}
+	if one("coverage", obj{})["device_key"] != west {
+		t.Fatal("coverage exceeded the visible scope")
+	}
+	for _, query := range []obj{{}, {"collection_id": "ip-conflict"}} {
+		pair := one("redundancy", query)
+		if pair["selected"] != float64(1) || pair["members"] != float64(1) || pair["paired"] != float64(0) || pair["role_conflicts"] != float64(0) {
+			t.Fatalf("hidden peer affected redundancy counts for %v", query)
+		}
+	}
 	if one("controller.list", obj{"mgmt_ip": "192.0.2.10"})["device_key"] != west {
 		t.Fatal("incorrect management IP selection")
 	}
@@ -311,20 +337,32 @@ func checkWirelessDirectory(t *testing.T, session *mcp.ClientSession, compact, m
 		if managed && (item.Effect != "read" || item.Permission != "read" || slices.Contains(item.Inputs, "environment")) {
 			t.Fatalf("managed resource exceeds read grant: %+v", item)
 		}
+		var selector string
+		var needBatch, needTarget bool
 		switch item.Operation {
+		case "wireless.coverage":
+			selector = "device_key"
+		case "wireless.redundancy":
+			selector = "collection_id"
 		case "wireless.client.list", "wireless.client.associations", "wireless.client.diagnose":
-			want := strings.ReplaceAll(item.Operation, ".", "_")
-			if compact {
-				want = "netops_operation_read"
-			}
-			if item.Tool != want || !slices.Contains(item.Required, "collection_id") || !slices.Contains(item.Inputs, "target") ||
-				slices.Contains(item.Inputs, "environment") == managed || slices.Contains(item.Required, "target") != (item.Operation != "wireless.client.list") {
-				t.Fatalf("incorrect projected contract: %+v", item)
-			}
-			seen[item.Operation] = true
+			selector = "target"
+			needBatch = true
+			needTarget = item.Operation != "wireless.client.list"
+		default:
+			continue
 		}
+		want := strings.ReplaceAll(item.Operation, ".", "_")
+		if compact {
+			want = "netops_operation_read"
+		}
+		if item.Tool != want || !slices.Contains(item.Inputs, selector) || slices.Contains(item.Inputs, "environment") == managed ||
+			slices.Contains(item.Required, "collection_id") != needBatch || slices.Contains(item.Required, "target") != needTarget ||
+			slices.Contains(item.Required, "device_key") {
+			t.Fatalf("incorrect projected contract: %+v", item)
+		}
+		seen[item.Operation] = true
 	}
-	if len(seen) != 3 {
-		t.Fatal("incomplete station directory", seen)
+	if len(seen) != 5 {
+		t.Fatal("incomplete wireless directory", seen)
 	}
 }

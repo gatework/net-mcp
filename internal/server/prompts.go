@@ -17,7 +17,7 @@ var guides = []struct {
 	workflows       []workflowPrompt
 }{
 	{"netops.patrol", " 日常巡检或交接班先用 netops_patrol，报告授权范围、最近未完成轮次及证据中断，按严重度和已证影响安排处理。", []workflowPrompt{
-		{"netops_shift_review", "交接班巡检", "scope", "关注的业务范围", "先用 netops_patrol 读取授权范围。先列证据缺口，再按业务严重度、已证影响和新增恶化排序。记录来源、两批 ID、范围和观测时间。需要下钻时用结果中的模块再次调用 netops_patrol，带 module 和 detail=true。仅当 comparable 为真时描述变化，不据此核销。"},
+		{"netops_shift_review", "交接班巡检", "scope", "关注的业务范围", "先用 netops_patrol 读取授权范围。先列证据缺口，区分规则命中、影响待核实和证据不足。按业务严重度、已证影响和新增恶化排序。记录来源、两批 ID、范围和观测时间。需要下钻时用结果中的模块再次调用 netops_patrol，带 module 和 detail=true。只在 comparable 为真且该项 change 可比时描述变化。按返回的 next_action 复核，不据此核销。"},
 	}},
 	{"fabric.patrol", " Fabric 日常变化先查 fabric_patrol，按 region 下钻，分清证据中断与故障。", nil},
 	{"fabric.peers.inspect", " 用 fabric_peers_inspect 检查 underlay 或 overlay 邻接，issues=true 包含待核。", nil},
@@ -40,6 +40,11 @@ var guides = []struct {
 	{"fabric.route.lookup", " 用 fabric_route_lookup 复核已点查的同一 IPv4 和 VRF，仅代表 IP RIB。", nil},
 	{"fabric.diagnose", "", fabricScenarios},
 	{"fabric.change.verify", "", fabricVerification},
+	{"wireless.patrol", " 无线接班先查 wireless_patrol，分别报告采集覆盖、历史参考和影响待核实项。", []workflowPrompt{
+		{"wireless_shift_review", "无线值班交接", "scope", "关注的无线业务或风险", "先用 wireless_patrol 查看授权范围。需要时用 focus=ap 或 redundancy 聚焦。assessment 只描述观测变化，单侧可见不能证明失去保护。核对 coverage.latest、评估批次、观测时间和 gaps。coverage.reference 是同批或历史 AP 清单，checks 是历史参考，不能加到当前异常。failures 包含 needs_verification，规则命中本身不能证明业务中断。优先用返回的 next_action 原参数复核，同批 ap.peers 核实主备，重复 MAC 保留授权范围。没有两轮可比证据不能确认恢复。禁止自动补采、处置和核销。"},
+	}},
+	{"wireless.coverage", " 核对采集覆盖用 wireless_coverage，区分最近尝试、回退与实际观测时间。", nil},
+	{"wireless.redundancy", " 核对主备全貌用 wireless_redundancy，先检查覆盖与时效，单侧可见仅供核实。", nil},
 	{"wireless.controller.list", wirelessEvidenceRouting, wirelessEvidenceWorkflows},
 	{"wireless.collection.resolve", wirelessCollectionRouting, []workflowPrompt{wirelessCollectionSelection}},
 	{"wireless.ap.peers", wirelessPeerRouting, []workflowPrompt{wirelessAPRedundancy}},
