@@ -16,6 +16,13 @@ var guides = []struct {
 	anchor, routing string
 	workflows       []workflowPrompt
 }{
+	{"netops.patrol", " 日常巡检或交接班先用 netops_patrol，报告授权范围、最近未完成轮次及证据中断，按严重度和已证影响安排处理。", []workflowPrompt{
+		{"netops_shift_review", "交接班巡检", "scope", "关注的业务范围", "先用 netops_patrol 读取授权范围。先列证据缺口，再按业务严重度、已证影响和新增恶化排序。记录来源、两批 ID、范围和观测时间。需要下钻时用结果中的模块再次调用 netops_patrol，带 module 和 detail=true。仅当 comparable 为真时描述变化，不据此核销。"},
+	}},
+	{"fabric.patrol", " Fabric 日常变化先查 fabric_patrol，按 region 下钻，分清证据中断与故障。", nil},
+	{"fabric.peers.inspect", " 用 fabric_peers_inspect 检查 underlay 或 overlay 邻接，issues=true 包含待核。", nil},
+	{"fabric.gateway.inspect", " 用 fabric_gateway_inspect 检查分布式网关一致性，缺少配置意图的差异须待核。", nil},
+	{"fabric.route.receipts", " 已知 IPv4 时先用 fabric_route_receipts 查找已有的点查回执，需匹配 VRF 和区域。", nil},
 	{"netops.clock.check", " 检查时钟时搜索 netops.clock.check。用 current=true 或固定一对配置和运行批次。区分同步状态、时间源与偏移。", nil},
 	{"netops.access.check", " 检查有线认证时搜索 netops.access.check，指定单个端口与证据。认证通过不能代替授权，无会话时保留缺证。", nil},
 	{"netops.uplink.check", " 检查上联质量时搜索 netops.uplink.check，指定同一物理口两批独立观测 previous_id、runtime_id。缺证不能推断零增量或业务恢复。", nil},
@@ -29,6 +36,8 @@ var guides = []struct {
 	{"firemon.search.plan", firemonRouting, firemonWorkflows},
 	{"fabric.status", fabricRouting, fabricWorkflows},
 	{"fabric.object.resolve", fabricEvidenceRouting, fabricEvidenceWorkflows},
+	{"fabric.endpoint.lookup", " 已知授权 IP 或 MAC 时用 fabric_endpoint_lookup 分域定位，区分本地接入与远端学习。", nil},
+	{"fabric.route.lookup", " 用 fabric_route_lookup 复核已点查的同一 IPv4 和 VRF，仅代表 IP RIB。", nil},
 	{"fabric.diagnose", "", fabricScenarios},
 	{"fabric.change.verify", "", fabricVerification},
 	{"wireless.controller.list", wirelessEvidenceRouting, wirelessEvidenceWorkflows},

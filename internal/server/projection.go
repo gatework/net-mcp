@@ -89,7 +89,7 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 	case "change":
 		global := m.module == "netdisco" && strings.HasPrefix(a.Permission, "netdisco_token_")
 		return slices.ContainsFunc(strings.Split(a.Permission, "|"), func(p string) bool { return m.ceiling[p] && key.Allows(m.module, p, global) })
-	case "observation", "environment", "cross_module", "path_sources", "diagnostic_sources", "port_sources", "uplink_sources", "inventory", "catalog", "device_filter", "receipt":
+	case "patrol_sources", "observation", "environment", "cross_module", "path_sources", "diagnostic_sources", "port_sources", "uplink_sources", "inventory", "catalog", "device_filter", "receipt":
 	default:
 		return false
 	}
@@ -102,7 +102,13 @@ func (m *Managed) visibleIn(key security.CatalogAccess, op operator.Operation) b
 			return false
 		}
 	}
+	return m.sourcesVisible(key, a)
+}
+
+func (m *Managed) sourcesVisible(key security.CatalogAccess, a access) bool {
 	switch a.Scope {
+	case "patrol_sources":
+		return a.Permission == "read" && m.hasPatrol(key)
 	case "cross_module":
 		return fullCoverage(key, a.Permission)
 	case "port_sources":

@@ -284,12 +284,16 @@ func personalDescriptors(ops []operator.Operation, allowed operator.Grants) ([]o
 			return nil, err
 		}
 		permission, _ := op.ManagedAccess()
-		if (permission == "sensitive_read" || op.ID == fabricCompliance) && !allowed["sensitive_read"] {
+		if (op.ID == "baseline.patrol" || permission == "sensitive_read" || op.ID == fabricCompliance) && !allowed["sensitive_read"] {
 			continue
 		}
 		if permitted && (allFields || !requiresFabricFields(op.ID)) {
-			if op.ID == "fabric.object.resolve" {
-				op, _ = argumentGrants{identityFields: fabricFields(func(f string) bool { return allowed[f] })}.project(op)
+			if fabricLookup(op.ID) {
+				var ok bool
+				op, ok = argumentGrants{identityFields: fabricFields(func(f string) bool { return allowed[f] })}.project(op)
+				if !ok {
+					continue
+				}
 			}
 			visible = append(visible, op)
 		}

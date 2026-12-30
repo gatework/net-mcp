@@ -85,7 +85,7 @@ def setup(directory, source, live=False, *, variants=False):
     (conf / "environment.yml").write_text("inventory: devices.yml\n")
     hosts = ("127.0.0.1",) if live else HOSTS
     names = (LIVE_SWITCH,) if live else (SWITCH, "DC1-LEF02")
-    rows = [f"  - {{id: {name}, name: {name}, mgmt: {h}, platform: cisco_nxos, role: leaf}}"
+    rows = [f"  - {{id: {name}, name: {name}, mgmt: {h}, platform: cisco_nxos, role: leaf, site: dc1}}"
             for name, h in zip(names, hosts)]
     (conf / "devices.yml").write_text("devices:\n" + "\n".join(rows) + "\n")
     intent = LIVE_INTENT if live else (source / "testdata/intent.yaml").read_text()
@@ -157,7 +157,7 @@ def action_catalog(binary):
         # Collect itself remains invocable alongside its local retry commands.
         if path == ["collect"]:
             names = re.findall(r"^  ([a-z][a-z0-9.-]*) +\S", text.partition("子命令：")[2], re.M)
-            require(set(names) == {"retry-preview", "retry-submit", "retry-status", "retry-cancel"},
+            require(set(names) == {"retry-preview", "retry-submit", "retry-status", "retry-cancel", "route"},
                     f"unexpected local collection controls: {names}")
             return {"fabric_collect"}
         if not names:
@@ -177,7 +177,7 @@ def route_checks(client, binary):
     require(all(name.startswith("fabric_") for name in catalog), "non-Fabric tool in Fabric catalog")
     expected = action_catalog(binary)
     # Local import and intent migration stay in the native CLI.
-    for local in ("fabric_cache_import", "fabric_intent_migrate", "fabric_intent_repair", "fabric_risk_scan",
+    for local in ("fabric_route", "fabric_gateway", "fabric_peers", "fabric_cache_import", "fabric_intent_migrate", "fabric_intent_repair", "fabric_risk_scan",
                   "fabric_risk_schedule", "fabric_reference_register", "fabric_reference_activate", "fabric_reference_show"):
         expected.remove(local)
         require(local not in catalog, f"MCP advertised a CLI-only action: {local}")
@@ -405,6 +405,31 @@ def frozen_evidence(client, binary, directory, commands):
         require(page["collection_id"] == batch, f"{action}: query lost the batch")
         return page
 
+    for action, args in (("endpoint_lookup", {"ip": IP}), ("peers_inspect", {}), ("gateway_inspect", {"vni": 10100})):
+        page = query(action, limit=1, **args)
+        require(page.get("review", {}).get("total", 0) > 0 and len(page.get("rows", [])) == 1,
+                f"{action}: no usable observation in the fixed batch: {page.get('gaps')}")
+    patrol = client.call("fabric_patrol", {"region":"dc1", "issues":True})["result"]
+    report, = patrol["reports"]
+    require(report.get("after") == batch and report["checked"] == 1 and not report["comparable"]
+            and "regular_pair_unverified" in report["gaps"] and patrol["changes"] == 0,
+            "one observation is not evidence of a regular change")
+    pair = {"region":"dc1","before":previous["collection_id"],"after":batch,"detail":True,"limit":1}
+    pinned = client.call("fabric_patrol",pair)["result"]
+    report, = pinned["reports"]
+    require(report.get("before")==pair["before"] and report.get("after")==batch and report["comparable"]
+            and len(pinned["items"])==1 and pinned["items"][0]["region"]=="dc1","patrol lost the selected pair or scope")
+    if pinned.get("next_cursor"):
+        nxt = client.call("fabric_patrol",{**pair,"cursor":pinned["next_cursor"]})["result"]
+        require(nxt["total"]==pinned["total"] and len(nxt["items"])==1,"patrol cursor changed scope")
+    filtered=query("peers_inspect",layer="overlay",protocol="bgp",issues=True)
+    require(filtered["evidence"] and all(e["dimension"] in ("configuration","bgp_evpn") for e in filtered["evidence"])
+            and all(r["protocol"]=="bgp" for r in filtered.get("rows",[])),"unscoped BGP proof")
+    filtered=query("gateway_inspect",vni=10100,failures_only=True)
+    require(filtered["evidence"] and filtered["review"]["total"]>0 and all(r["status"]=="fail" for r in filtered.get("rows",[])),
+            "gateway summary or proofs lost after filtering")
+    negative=query("endpoint_lookup",ip="192.0.2.254")
+    require(not negative.get("rows") and negative["evidence"],"empty endpoint lookup lost its evidence")
     quality = query("collection_quality", limit=1)["quality"]
     require(quality["total"] == 1 and len(quality["members"]) == 1 and not quality.get("interrupted"),
             "expected one complete collection member")
@@ -536,7 +561,8 @@ def managed_collection(net_mcp, directory, env, commands):
 def add_routing_responses(capture):
     for i, (command, output) in enumerate((
         ("show bgp ipv4 unicast summary vrf all", "BGP summary information for VRF PROD"),
-        ("show ip route summary vrf all", "IP Route Table for VRF PROD")), 20):
+        ("show ip route summary vrf all", "IP Route Table for VRF PROD"),
+        ("show ip route 10.10.100.22 vrf PROD", 'IP Route Table for VRF "PROD"\n10.10.100.0/24, ubest/mbest: 1/0, attached\n    *via 10.10.100.1, Vlan100, [0/0], 16h, direct\n')), 20):
         (capture / f"{i}.json").write_text(json.dumps({"command": command}))
         (capture / f"{i}.txt").write_text(output)
 
@@ -596,6 +622,30 @@ def live_ssh(net_mcp, binary, fixture, directory, source):
                 collected = commands()
                 require(set(SOURCES) <= set(collected) and all(c.startswith(("show ", "terminal ")) or c == "exit"
                         for c in collected), "collection issued a write command")
+                route_args = ["collect", "route", IP, "--switch", LIVE_SWITCH, "--vrf", "PROD", "--json"]
+                def point(*extra):
+                    p = subprocess.run([binary, *route_args, *extra], cwd=directory, env=env, capture_output=True,
+                                       text=True, timeout=45)
+                    require(p.returncode == 0, f"point lookup failed: {p.stderr} {p.stdout[-600:]}")
+                    return json.loads(p.stdout)["result"]
+                preview = point("--dry-run")
+                require(preview["dry_run"] and commands() == collected, "route preview connected")
+                receipt = point()
+                point_batch = receipt["collection_id"]
+                after_query = commands()
+                require(receipt["committed"] and len(after_query) > len(collected), "point query not published")
+                directory_page = client.call("fabric_route_receipts", {"ip": IP, "vrf":"PROD", "region":"dc1"})["result"]
+                receipt_row, = directory_page["receipts"]
+                require(receipt_row["collection_id"]==point_batch and receipt_row["status"]=="matched"
+                        and directory_page["actions"][0]["arguments"]["collection_id"]==point_batch,
+                        "route receipt discovery returned a different attempt")
+                absent = client.call("fabric_route_receipts", {"ip":"10.10.100.23","vrf":"PROD"})["result"]
+                require(not absent.get("receipts") and absent["gaps"],"route receipts leaked another destination")
+                page = client.call("fabric_route_lookup", {"collection_id": point_batch, "ip": IP, "vrf": "PROD"})["result"]
+                row, = page["rows"]
+                require(row["prefix"] == "10.10.100.0/24" and row["next_hop"]["interface"] == "Vlan100" and
+                        commands() == after_query, "MCP route lookup changed evidence or connected")
+                collected = after_query
                 # Only the native CLI sends the exact previously reviewed one-port fixture change.
                 apply = subprocess.run([binary, "change", "--apply", plan, "--confirm", plan, "--json"],
                                        env=env, cwd=directory,

@@ -1,5 +1,7 @@
 # net-mcp
 
+日常交班可从提示 `netops_shift_review` 或工具 `netops_patrol` 开始。只返回获权范围，优先核对证据中断，再查看确认异常和变化。通过 `<模块>_patrol` 下钻，基线需敏感读取权限。变化筛选示例为 `{"change":["new","worse"]}`。紧凑目录的完整输出定义见 `gatework://patrol/schemas/<模块>.patrol`。
+
 [套件版本、能力发现、兼容性与回滚](docs/suite-contracts.md)
 
 `net-mcp` 通过 Streamable HTTP 或 stdio 提供 Gatework 网络运维工具。业务工具对应套件已登记的操作。`tools/list` 展示当前目录，统一入口还支持按中文意图检索已授权操作。

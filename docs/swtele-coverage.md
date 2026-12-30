@@ -1,9 +1,10 @@
 # SWTele 的 CLI 与 MCP 覆盖
 
-`/mcp/swtele` 面向当前环境提供离线分析和限定范围的补采。按完整目录计算，71 项原生 CLI 操作中有 47 项读取和 19 项人工交接进入 MCP。再加上 4 项预览、3 项导出、3 项采集记录查询和 1 项补采，共 77 个工具。服务、角色和资源范围会进一步限制调用方可见的工具。
+`/mcp/swtele` 面向当前环境提供离线分析和限定范围的补采。候选验收覆盖 67 项原生命令对应动作。包含预览、导出、记录查询和补采在内，完整回环身份在每种传输均验证 79 个工具。服务、角色和资源范围会进一步限制调用方可见的工具。
 
 | 运维任务 | 工具及行为 |
 |---|---|
+| 日常巡检 | `swtele_patrol` 离线核对端口和资源风险。用 `before`、`after` 指定台账批次，缺证时变化待核。 |
 | 取证与建账 | 用 `swtele_snapshot_list`、`swtele_snapshot_show` 核对快照，`swtele_cache_import_preview` 可预览工件目录。正式导入由运维人员在本地执行 `swtele cache import`，再用 `swtele ledger build --snapshot ID` 发布批次。 |
 | 离线定位 | 用 `swtele_ledger_list` 的 `latest` 标记选定批次。固定同一个 `batch` 调用 `swtele_locate`、`swtele_path_access`、`swtele_path`，按支持的站点、VRF、VLAN 或 VNI 缩小范围。`target` 查单个终端，`targets` 可批量定位。用 ARP、FDB、EVPN 表和终端历史说明每一段的来源。 |
 | 路由与邻接 | `swtele_route` 支持 IP 和 CIDR，按设备和 VRF 核查转发出口。`swtele_topology` 查询物理邻接，`swtele_topology_peers` 核对协议会话，`swtele_topology_map` 比对发现的链路和手工记录。 |
@@ -28,7 +29,7 @@ python3 scripts/verify-swtele.py --lab bin/swtele-delivery --skip-codex
 
 验收脚本先用本地 CLI 导入合成快照并建账，再逐项核对 MCP 读取和人工交接。回环测试用本地 CLI 采集一轮，调用 `swtele_refresh` 复采单台设备，检查采集 ID 发生变化且固定记录查询不再发送设备命令。工具清单需要与允许的操作逐项匹配。
 
-保留的结果包括二进制、两个批次及其快照 ID（`offline/batches.json`）、66 项原生命令对应的验收表（`actions/action-results.json`）和回环 SSH 命令轨迹（`ssh/ssh-commands.log`）。另一个回环场景只返回内存读数。`partial/devices.json` 应显示 `partial`、内存使用率 40、CPU 和健康分为空，命令退出码为 1。启用 Codex 验证时还会生成 `offline/codex-calls.jsonl`。
+保留的结果包括二进制、两个批次及其快照 ID（`offline/batches.json`）、67 项原生命令对应的验收表（`actions/action-results.json`）和回环 SSH 命令轨迹（`ssh/ssh-commands.log`）。另一个回环场景只返回内存读数。`partial/devices.json` 应显示 `partial`、内存使用率 40、CPU 和健康分为空，命令退出码为 1。启用 Codex 验证时还会生成 `offline/codex-calls.jsonl`。
 
 ## 在共享 lab 中使用 Codex
 

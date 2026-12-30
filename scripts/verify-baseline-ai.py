@@ -27,7 +27,7 @@ KEY = hashlib.sha256("\0".join([HOST, IP, "h3c", ""]).encode()).hexdigest()
 UNKNOWN = "f" * 64
 TOOLS = {"baseline_" + suffix for suffix in (
     "assess", "collections", "compare", "current", "diagnose", "findings", "gaps",
-    "members", "model", "recheck", "refresh_one", "rules")}
+    "members", "model", "patrol", "recheck", "refresh_one", "rules")}
 FORBIDDEN = [HOST, IP, fixture["NTP"], "sysname ", "snmp-agent community", "clock timezone ",
              "07:00:00", "08:00:00", "policy.yml", "devices.yml", "report-00000.part"]
 
@@ -146,6 +146,13 @@ def exercise(send, schemas, directory, ids, native, personal):
     def invalid(name, **args):
         return call(name, reject=True, **args) in {"invalid_arguments", "revision_changed"}
 
+    patrol = call("patrol")
+    report, = patrol["result"]["reports"]
+    record(cases, "no_patrol_from_snapshot_alone", patrol["operation"] == "baseline.patrol"
+           and patrol["result_version"] == 1 and report["module"] == "baseline"
+           and not report["comparable"] and not patrol["result"]["changes"]
+           and "regular_pair_unverified" in report["gaps"])
+    answers[len(answers)] = (patrol["status"], report, patrol["evidence"])
     first = page("rules", limit=1)
     record(cases, "rule_discovery", first["total"] > 1 and first["next_offset"] == 1
            and first["rows"][0]["requires"])
@@ -281,7 +288,7 @@ def main():
             again, actual, max_http = exercise(client.send, client.tool_schemas(), directory, ids, native, False)
             require(names == again and answers == actual, "HTTP and stdio business results diverged")
             cases.extend(names)
-            require(len(cases) == 30, "business case inventory changed")
+            require(len(cases) == 31, "business case inventory changed")
             result = {"status": "ok", "passed": len(cases), "cases": cases, "transports": ["cli", "stdio", "http"],
                       "max_structured_bytes": max(max_stdio, max_http)}
             if args.load:

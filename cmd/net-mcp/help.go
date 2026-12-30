@@ -13,7 +13,7 @@ import (
 // Only metadata is built here. No process settings or sockets are required.
 func describeHelp(root *cobra.Command) {
 	root.Use = "net-mcp [--catalog 目录]"
-	root.Long = "用 stdio 提供个人 MCP 工具，或用 serve 启动受策略约束的 HTTP 服务。查询与变更授权独立，设备写入须由操作员确认。\n个人目录默认精简。Baseline 默认 4 项，sensitive_read 开放 11 项读取，另授 collect 可补采单台。定时任务由运维 CLI 管理。"
+	root.Long = "用 stdio 提供个人 MCP 工具，或用 serve 启动受策略约束的 HTTP 服务。查询与变更授权独立，设备写入须由操作员确认。\n交接班先调用 netops_patrol 查看授权范围、证据中断与变化，再用模块名加 _patrol 下钻。\n个人目录默认精简。Baseline 默认 4 项，sensitive_read 开放 12 项读取，另授 collect 可补采单台。定时任务由运维 CLI 管理。"
 	root.Example = "  net-mcp suite status --json\n  net-mcp --catalog baseline-ai\n  net-mcp --catalog netdisco --config FILE\n  net-mcp serve --config FILE --policy FILE"
 	(ncli.Workflows{Query: []string{"query"}, Inspect: []string{"diagnose"}, Evidence: []string{"evidence", "audit"}, Change: []string{"change"}, Settings: []string{"config", "serve", "token"}, Tools: []string{"suite"}}).Apply(root)
 	for _, c := range root.Commands() {

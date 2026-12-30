@@ -72,7 +72,7 @@ func TestFabricProjectionHTTP(t *testing.T) {
 func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) string {
 	t.Helper()
 	names := sessionNames(t, s)
-	for _, hidden := range []string{"fabric_locate", "fabric_model", "fabric_change_preview", "fabric_network_add_save", "netops_locate", "netops_fabric_compliance"} {
+	for _, hidden := range []string{"fabric_endpoint_lookup", "fabric_route_lookup", "fabric_route_receipts", "fabric_locate", "fabric_model", "fabric_change_preview", "fabric_network_add_save", "netops_locate", "netops_fabric_compliance"} {
 		if slices.Contains(names, hidden) {
 			t.Errorf("published %s", hidden)
 		}
@@ -103,7 +103,7 @@ func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) str
 			Arguments       map[string]any
 		}
 	}
-	if err := json.Unmarshal([]byte(read("gatework://fabric/examples")), &guides); err != nil || len(guides.Examples) != 32 {
+	if err := json.Unmarshal([]byte(read("gatework://fabric/examples")), &guides); err != nil || len(guides.Examples) != 35 {
 		t.Fatalf("examples: %v count=%d", err, len(guides.Examples))
 	}
 	schemas := map[string]map[string]any{}

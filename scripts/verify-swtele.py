@@ -158,6 +158,7 @@ def compare_offline(client, cli, env, records):
     actions = cli_actions(cli, env)
     tools = client.tools()
     covered = swtele_actions.verify_catalog(actions, tools)
+    swtele_actions.verify_patrol(client, cli, env, records)
     prompts = {p["name"] for p in client.send("prompts/list", {})["prompts"]}
     require(prompts == {"swtele_" + n for n in ("evidence", "endpoint", "forwarding", "health_review", "catalog_review")},
             "unexpected SWTele prompts")

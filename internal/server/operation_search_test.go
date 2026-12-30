@@ -82,6 +82,9 @@ func TestWirelessEvidenceRoutesInSuite(t *testing.T) {
 	}
 	idx := newOperationIndex(entries)
 	for _, tc := range []struct{ query, want string }{
+		{"查询无线AP主备隧道", "wireless.ap.peers"},
+		{"无线可用批次选择", "wireless.collection.resolve"},
+		{"无线风险汇总", "wireless.risk.summary"},
 		{"无线 AP 排障该用哪个采集批次", "wireless.collection.resolve"},
 		{"推荐无线可用批次", "wireless.collection.resolve"},
 		{"AP 排障用哪个批次", "wireless.collection.resolve"},

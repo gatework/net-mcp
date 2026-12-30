@@ -3,16 +3,16 @@ module github.com/gatework/net-mcp
 go 1.27.0
 
 require (
-	github.com/gatework/bam-cli v0.10.0
-	github.com/gatework/baseline v0.26.0
-	github.com/gatework/fabric v0.34.0
-	github.com/gatework/firemon v0.35.0
+	github.com/gatework/bam-cli v0.11.0
+	github.com/gatework/baseline v0.27.0
+	github.com/gatework/fabric v0.35.0
+	github.com/gatework/firemon v0.36.0
 	github.com/gatework/go-netdisco v0.5.1
 	github.com/gatework/go-zabbix v0.11.1
-	github.com/gatework/netops-cli v0.24.0
-	github.com/gatework/netops/v2 v2.12.0
-	github.com/gatework/swtele v0.28.0
-	github.com/gatework/wireless v0.31.0
+	github.com/gatework/netops-cli v0.25.0
+	github.com/gatework/netops/v2 v2.13.0
+	github.com/gatework/swtele v0.30.0
+	github.com/gatework/wireless v0.32.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0

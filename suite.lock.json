@@ -8,18 +8,18 @@
       "version": "v0.7.0"
     },
     "bam-cli": {
-      "commit": "5df3bc65adff0e4ba9409ca2ba1cfe3d771a3e4d",
-      "go_mod_sum": "h1:S/c0FBLnvOjZ8PcVIx6DYYR4uKjbl2oEIUg7heDgAiw=",
+      "commit": "19d9a535f0ed4551cb0e2057368c50a969a30e6f",
+      "go_mod_sum": "h1:Sta875tcg3rL20dMaQ8IhOFOU1tC2gpj0z7pmDoE8jg=",
       "path": "github.com/gatework/bam-cli",
-      "sum": "h1:1080qFOGCATZrH6QenLaUMuct/FF6RNSJuRvNlpn6+I=",
-      "version": "v0.10.0"
+      "sum": "h1:dstyfFBfeS3B9JC+9ca6GrMNQtnnrdmM5OF5nT0sUYo=",
+      "version": "v0.11.0"
     },
     "baseline": {
-      "commit": "971c54173d8f93304013770ef45af4952894e57d",
-      "go_mod_sum": "h1:tsTp64miKKDn/2XnlulSUwVXFu0v4Ro7Jg/VRIH3FZQ=",
+      "commit": "cf9364e39844b0d0846b834682cccab8ae19b7d2",
+      "go_mod_sum": "h1:pL+guR5KLOxRj2h8BKvwGnA1xSjzWjIUGMUpuURjE5k=",
       "path": "github.com/gatework/baseline",
-      "sum": "h1:seWmWOl3v0A1NdUKpZl0cEOKP4PmH+EcSD9s81iFhSg=",
-      "version": "v0.26.0"
+      "sum": "h1:H9/s12TrWWtTncaIlEyxbgM9k0Js3mo/V7pHqGhDHsg=",
+      "version": "v0.27.0"
     },
     "expect": {
       "commit": "8ce8ae414a0dc0a7b9ad81f6e3f4403131ac4e99",
@@ -29,18 +29,18 @@
       "version": "v0.12.1"
     },
     "fabric": {
-      "commit": "35a47a0a8974828b71d58cf15d8a2dcb5a63dc65",
-      "go_mod_sum": "h1:PnqJ4Y5Uir9tHjSJ6y7sr5CoHosoWn7PupsfG6tbHZM=",
+      "commit": "bbadcb33b4f15aeb84bedbf0c97d2ac0f1f3af89",
+      "go_mod_sum": "h1:ga4QLDAxBA/2Yq+mUHFB7wTLyIyD4VecaG8l3KCrHBM=",
       "path": "github.com/gatework/fabric",
-      "sum": "h1:Zami5Gn6Q8DoIvq/UKz68A3APeJe/kcq53w8918MtFY=",
-      "version": "v0.34.0"
+      "sum": "h1:tCdcTeuccscHysRf99yVSPLslGoWhi49j9t9qUO5KZk=",
+      "version": "v0.35.0"
     },
     "firemon": {
-      "commit": "29bb9ceab25e94f612a3df1f01398ee3e32068a4",
-      "go_mod_sum": "h1:z9wzcGlxS9b6I3Q1f4iQDrEBiKjcwL3rOSqj9a44Ot4=",
+      "commit": "fef410e7560a92f9ee88eb664b75f77f613c4228",
+      "go_mod_sum": "h1:x2LUeuMf5rxTUxPLCcsi1rv8N/XBjgyGNzJNHDhxNsU=",
       "path": "github.com/gatework/firemon",
-      "sum": "h1:DY9KcRB9/FRcdLLRlMY33wwZn/2Kvl5EElZGGbsyP1E=",
-      "version": "v0.35.0"
+      "sum": "h1:/7VITAF+AgqoOuY+TouPV4xfxjhGu6FSdPqpOPk8Fp0=",
+      "version": "v0.36.0"
     },
     "go-netdisco": {
       "commit": "a60109d313e22ce5f9194837d6421ee94767eed6",
@@ -71,23 +71,23 @@
       "version": "v0.32.0"
     },
     "net-mcp": {
-      "commit": "ea750e1f54f3132a87b50458c61f8f2af0c116f7",
+      "commit": "0ab80f04883dbf720c0d5cdb09aaa70b81550ce0",
       "path": "github.com/gatework/net-mcp",
-      "version": "v0.23.0"
+      "version": "v0.24.0"
     },
     "netops": {
-      "commit": "b9d8c94579fad55da44d9756afee471a583fa63c",
+      "commit": "dcf787a3fdc06dde6359a588e49a621c2e14c190",
       "go_mod_sum": "h1:DAqw7fU2RkBxaTRtdcweHUl1BmdHXS0tpS80EUN23Ew=",
       "path": "github.com/gatework/netops/v2",
-      "sum": "h1:/VbAydF7/9YZddEcFCRfMx4aQXj1Bm6OUtBV2GRZeo0=",
-      "version": "v2.12.0"
+      "sum": "h1:S/SBXcLDR0jded7DJvoujo+U9x8c3RZhfr6DDqYcxAo=",
+      "version": "v2.13.0"
     },
     "netops-cli": {
-      "commit": "6604abad7dd2a4ce9a3cb04f6baa5a3c7e6c5e37",
-      "go_mod_sum": "h1:hH6lzf1uoYTyXNRrIPA/QsYSiqiXjr7qqU0KQ9tsK/Q=",
+      "commit": "824ed2b8039990a707b6a7a369d1a8d1e41c490c",
+      "go_mod_sum": "h1:xlKBRu7ui4icsZgXFrnjXfaA6iWj8jcmgeRkNAnHNVc=",
       "path": "github.com/gatework/netops-cli",
-      "sum": "h1:4K/ABhNXFt8ieTMMYUhncsFwYJSH2tXf8D106TcON2s=",
-      "version": "v0.24.0"
+      "sum": "h1:yal/fFuicOrSfX9AoX4Rrb6n+WnJ3toKqlA+3mxCctI=",
+      "version": "v0.25.0"
     },
     "netparse": {
       "commit": "811a6cc21aa5251dd2a96334585bc1f1ddc58607",
@@ -97,21 +97,21 @@
       "version": "v0.6.0"
     },
     "swtele": {
-      "commit": "80d4f3274035eaf2ca85e9eb5b0a1930bd030770",
-      "go_mod_sum": "h1:2K5yT4u/RdFeRTphwXmrAQFvR9EWvXwULsdRbXruumQ=",
+      "commit": "209775261d5ef005e087b78a8233c7e7bbfd9031",
+      "go_mod_sum": "h1:XWbdj+hJJXov9OO2wlhOjPARo4Ppi9B76dE7ew30ewQ=",
       "path": "github.com/gatework/swtele",
-      "sum": "h1:lMySymYBgrv7V6Nd/wC1OLMo4nHbRx4WZpiNJxOQPJM=",
-      "version": "v0.28.0"
+      "sum": "h1:N5f6rEw10VtDbKGleelPH4HrwLEQ77pw0ImpwbXFg7E=",
+      "version": "v0.30.0"
     },
     "wireless": {
-      "commit": "ffa6fb6e9bc33967fb7a453a654000ae80687b09",
-      "go_mod_sum": "h1:kY1Zg/RrEdsxqNjMBL39dnQITl7Q6yi+hvWg7yBYC4Q=",
+      "commit": "a5cf7a03d1d5314649bf37955c2b11628e397e6d",
+      "go_mod_sum": "h1:VQB5KcZfnnfoVawgGHkGKHaSmGKl7LWgh2RfWVkutUo=",
       "path": "github.com/gatework/wireless",
-      "sum": "h1:ba18vfiI9lh+jYoeA+gBxxggxVm0hPssgDcmH3WIJnw=",
-      "version": "v0.31.0"
+      "sum": "h1:BMKrSqp26BAgQHwfCuDrrEJ4OWG8DZdGwrHDnwIAuxY=",
+      "version": "v0.32.0"
     }
   },
-  "baseline_ai_sha256": "e0c49f5feb5a9e4febdfc6951064d2a4192d8c6dd55126fc4c21a8d359aad12c",
+  "baseline_ai_sha256": "276db0ed962b5d9873e97ce80679703c86700da770f1ea910a6e4853f9f75ee0",
   "binaries": {
     "bam": [
       "github.com/gatework/bam",
@@ -276,6 +276,7 @@
       "bam.ipam.network.list": "c269f23cbdb0f8cfe9d904f5dc38f80b3ac9e3684b7ad1f180f2ee1fbcd37612",
       "bam.ipam.network.list.refresh": "c1bddf49d26a0e0b8ec7c505fad61fa58aa602ec9e017aa7f7ac0450ae48d6dd",
       "bam.ipam.network.update": "bd413a6dcfa115d2b3041ec436323efc108fe6fa9a4783e5ad7e0628100622d5",
+      "bam.patrol": "7c19811087691d0cc5e805ff52d3c06742334382662cba33450e4bd1186a484d",
       "baseline.assess": "6fe6fa9e66c542e76d39336368f80a2898ea3a335fe76fb0d3a07cf76967fa5c",
       "baseline.cache.import": "178de30e113b42284ebd04eec154e84e9678b41bec9955f26b8e92f39ff7120b",
       "baseline.cache.import.preview": "38b63dadce6387580c49ef530b2655b753a933ff3d98276a4d063694d2c5048f",
@@ -309,6 +310,7 @@
       "baseline.gaps": "4f01cf41cf5eca9bd5b118fa5fb8bce5ccdf314b630906df7c7b7c91445511ab",
       "baseline.members": "48aa353ab6567cbcd3ecd5e8bc2f255bdbee2f43a72262c991d0e0942ae8ebdf",
       "baseline.model": "721e4097611f8e1f77f2aa75c64690d3df82c053ac03c0d00841213c5928d42c",
+      "baseline.patrol": "c868d837d91eb2f9660a30bea1262bb068d29208e74a7b9a073568e638f522f9",
       "baseline.recheck": "75f7532d3f71f17c42ff5785ee29929883d2f063817dc2aeb7b71c2c8ce6993c",
       "baseline.recheck.collect": "ae69aac7690f5347e82c0487a84c8a0e0959abf692e9a4b25e72c4f5dda8c27d",
       "baseline.recheck.live": "aea22a38e934820bcb4b0872c520926e126716a74b7ac68adacbb604b44373f7",
@@ -356,10 +358,12 @@
       "fabric.diagnose": "9ae2c0cb2cc3382b3179c81e3d30bf46121b174184ce5b5cd8072f81dd6f0fb5",
       "fabric.diff": "2e1f5b436e8d06ad34edbef1893727eb011a1c42ab895dc5d58dbe84c0e74d3f",
       "fabric.endpoint.attachments": "1068e81a6aa592d8388ae398692083b06b638b05adc9a82e9ef539662b8f63eb",
+      "fabric.endpoint.lookup": "682fbf753078ba462bcb65d4f7d25d3ab35d2924f7fa598119151ad63a0df6ce",
       "fabric.evidence.explain": "84e4c40e4ee96540d55d9f2ed91f1545af05c13b39f2c3a622d7427eff1114e9",
       "fabric.evidence.gaps": "ad859c2f1118e22732cd096bc5e4d13a512d981038dbb2e5dbbdf5f4d613f1c6",
       "fabric.evpn.route": "653764f348eadb3b6bd9efc1cdd9439a056f240e04b48b7d123a525d6f1b26ea",
       "fabric.fact.list": "247e98cf95d5bf72f4f38ff1a141d5c29073e3b903612b9ef229bbadc090fdb8",
+      "fabric.gateway.inspect": "ca84a6b0d5e45fab956b0f40e918ea0b8aeeed4dfa36460fcf247494cca2c6b7",
       "fabric.impact": "a90ddd6ada83261f921598399d9d54d4a12b205ff843150d5924f83c144d963e",
       "fabric.intent.drift": "671ab5c5e6307ca5d6eb133b6c4a2b5aecb6b3e2f2d352617bfe013050aef669",
       "fabric.interface.inspect": "f840c18bc1d38ac8b4e0fa8ba64dce0ca5cfb1a6fb19352104c3b8557ec8c25c",
@@ -377,6 +381,8 @@
       "fabric.parse": "412f466d3d0e0727702084c494fdfea9e03b4b0022d413855acd6a5315a52fd0",
       "fabric.path": "79d5f437cadfa36584f9d1ed6627b15068f687c6709cfac6e7d1ba5d3c5b1c01",
       "fabric.path.trace": "cd874087293d0a156be5b0648994a6b11a6330010f8590f40aacdf592269653a",
+      "fabric.patrol": "149e7c1ec85192cb86b22c56f0fc9adbbe45cb04d6966b11931de3c1fcdaaea8",
+      "fabric.peers.inspect": "2abb7c4e7ed93d8840fcccf61b89bbe410dd5b9b755ee44d92c7e02d9a449199",
       "fabric.port.free": "1f213483ae8a3f205ea0d8617ee74143a9213b5e9ed3341e49740a4d1e13f113",
       "fabric.port.release": "29c810718f07be1cc4d5c78026c006764b0cb13e51b44f840cddd77194a04d37",
       "fabric.port.release.save": "3d121cb1b454354fa61fa4d7f5a83ea459510bfc4b6efefb94d1cec159dd170b",
@@ -393,6 +399,8 @@
       "fabric.risk.explain": "f12cc454cff00af00e23c6aa3681141b435c5c6cd92be37bfc931c6c8e3f7dcf",
       "fabric.risk.list": "ef5f90efcb9274cb013e5a5023619f90992c37c6a4c513e7480ae259b4b78c31",
       "fabric.risk.recheck": "52ca1c56de271110514b655e8ab6bce494bf0c32afdd54efd5760ffd3f61c4ef",
+      "fabric.route.lookup": "0e4994bcdf7564531de967a640f1afae62bd3ae54b46a3f3f76a3318b05e19cf",
+      "fabric.route.receipts": "1bc605e32577c7960d43300c249825d8b4fc192577d2e8fc73337e2bd7391f65",
       "fabric.segment.inspect": "91e9851f52872da462350a24d3dd830f191072591e1c99a89fe068decd67c8ed",
       "fabric.settings.import": "448e9c1cf512eed84d43f6c94b538f5d16b5efe261c3dafa1e1c3200408d61bb",
       "fabric.settings.import.preview": "1228f73e29718a9f8a17cdccd1d5a9a078d7384dcf1dcb9f115e854523201b0d",
@@ -439,6 +447,7 @@
       "firemon.objects": "1cf55e312ec85a318abfde53a4ff7ccc324dfc4d689dbd1049dca322e1438703",
       "firemon.order.verify": "f1edd3624cb00c34f620782fc4efe69e61dbc2469d135d559a324784cfc18e48",
       "firemon.parse": "ee1097ba1df7a3613257f6483305b7e7b93369bcc4a870221e0a1186aa587e58",
+      "firemon.patrol": "fb844ab1f9b5f9762135ac97ee0773e2eb308a65d10b5ae8ea3f54c495ac3791",
       "firemon.predefined-service": "4d9133b16799d0406a1a0c9deb45e0f9e57f7360c4a5becf9f895349c89e03e8",
       "firemon.search": "113bb726363eeb9fe672a1c6a5f934b41a0e5e85812812957e6bfb7bb768cace",
       "firemon.search.live": "052c0664900107fad64688a0dda3b6f7e8f768e8f7899c7f8f9ff8d9af50a4d7",
@@ -471,7 +480,7 @@
       "netops.clock.check": "0fdd4f481eedb90fafb8c6228477825c17b418ff5d19e46dfede2279784809cd",
       "netops.collect": "96a692dae2e16c664054748b79cc6c0ff95afc3d0b8ddff3b198d89653de7e40",
       "netops.collect.commands": "2f5df1ecf16a03af9029bcc32feb5bb67b65dcda9fdc37b076f6834a461257f6",
-      "netops.compare": "5d8b92fefeeae6de8e5209917d657ec35b7b275f983d9a32d1a333c7abd7117e",
+      "netops.compare": "1a017321effc34d3ce538e94ed0cd361facdb8b1bccff15701cae73c7f3c0f80",
       "netops.describe": "ca58f2865b8a1ae1ee3e9283e2f48c6e0d0c74bbd36f53cb3c5a4c6bb744435a",
       "netops.diagnose": "4f66b35398457ff6847077c8e5e1583b81fbf995d579952ccbee4fb9474760f4",
       "netops.exec.plan": "91c47e22bd65726a30c81bdb0b14f006fd597cc51157a84c8a2cda00a4d0ab9a",
@@ -483,6 +492,7 @@
       "netops.jobs.status": "e77956044259b56d91cd8fc9e992cca7f058afc9f2994adaade7adf9128dc3b2",
       "netops.locate": "fc34b3c46f4733d940e7aa584f7d2c3a6fb1913930b1ea89e75236658e427816",
       "netops.path": "e7eea0921bfc40eaaa6b9a5eee63b18e774eee3fc6600d188a5781235ff0eeaf",
+      "netops.patrol": "181280e370e8d4d7adf5cfd5fe63f574ab446bbb209130c1d354e4fe5d236056",
       "netops.port.check": "aa4acf8883f2f1a558ea84e6869dbec88492a2de161b488348dae7f54191c9cb",
       "netops.schedule.sample.status": "5e93eca61a757bdc0ddf321ecc57e4450649c9ba3c0f11bc0fbe275e134fd977",
       "netops.settings.defaults": "31da67ba99abad12c3104ca5f4eecfe27d4161f5fcdffbb61094807c849e0fa9",
@@ -582,6 +592,7 @@
       "swtele.path.access.live": "15837b33819cbb5b9c2d0d6d11c47681162c031efc868b49f58c6ca6a1631866",
       "swtele.path.collect": "614a1e7360bddcdde72fff73e9f4f45b129abd09b298ea10dc014f91a006ad44",
       "swtele.path.live": "8981662324870873646596893e35737372c56431ed78eeda47d562586e172601",
+      "swtele.patrol": "70852b0ef449a25842f67302f5c71c8f723a7d5dab8b65d32d891e1790ceb3aa",
       "swtele.port": "d747e9e48cf558b1e26c2f3bd49e10a1e2ff1a000840e5850efbf0a2cb411852",
       "swtele.port.collect": "a4b2c1b72dc657644c7153716b21609ff2156ce10cd83285742d61f093a475e1",
       "swtele.port.live": "e0b1c4545126d69a205bd89b03062df731c2de18df4ecb51a1973c59bbd72870",
@@ -672,6 +683,7 @@
       "wireless.lookup.live": "824c52fc207c076533187e4375112a917e4efc678ac023288abc40c38f882bfe",
       "wireless.members": "26d757d54727b1b1bd2829f4ecbcd3f030b34c91b78a28a51846a04d27dce26a",
       "wireless.model": "438b84c19384ebc7697ecc8af07da19037cf1f7d13a652a3287ad56e08fa5579",
+      "wireless.patrol": "1e1e295c9c034f5d76690ffbf843dc82911e5c9e5dd0a28ea10ea2eed8d24559",
       "wireless.radio.check": "c932f85e31e7aed540bcda842c607ca0d675860b956383ffaae846dca1104314",
       "wireless.radio.list": "e0108fd5aa985f5dee5f4589d5bf11c8ecdb86fd6da5214e396c146a8d62270e",
       "wireless.refresh": "50f2290a89c6e670311eb6cccacec2932c694758e71dcc00856aab45d6aecc0f",
@@ -757,6 +769,7 @@
       "bam.ipam.network.get": "74db9be36451ecabe746d8e55d15f3eb39c07aba59a501fecb5621f3968b2e94",
       "bam.ipam.network.list": "c269f23cbdb0f8cfe9d904f5dc38f80b3ac9e3684b7ad1f180f2ee1fbcd37612",
       "bam.ipam.network.update": "bd413a6dcfa115d2b3041ec436323efc108fe6fa9a4783e5ad7e0628100622d5",
+      "bam.patrol": "7c19811087691d0cc5e805ff52d3c06742334382662cba33450e4bd1186a484d",
       "baseline.capabilities": "1f848be9acc927d4e84e1208c8ce81ead82ae5878d387cad85118df0c602131c",
       "baseline.change.apply": "1c4d096d502da3952346e6914f0bb0617dabfbada86ef277fc9afa592fab0085",
       "baseline.collections": "d29b8b3b7a74da3c7957974c5f167e785c81bbbac0a23ec2dc5b5a56316520c3",
@@ -778,6 +791,7 @@
       "fabric.evidence.gaps": "ad859c2f1118e22732cd096bc5e4d13a512d981038dbb2e5dbbdf5f4d613f1c6",
       "fabric.evpn.route": "653764f348eadb3b6bd9efc1cdd9439a056f240e04b48b7d123a525d6f1b26ea",
       "fabric.fact.list": "247e98cf95d5bf72f4f38ff1a141d5c29073e3b903612b9ef229bbadc090fdb8",
+      "fabric.gateway.inspect": "ca84a6b0d5e45fab956b0f40e918ea0b8aeeed4dfa36460fcf247494cca2c6b7",
       "fabric.intent.drift": "671ab5c5e6307ca5d6eb133b6c4a2b5aecb6b3e2f2d352617bfe013050aef669",
       "fabric.interface.inspect": "f840c18bc1d38ac8b4e0fa8ba64dce0ca5cfb1a6fb19352104c3b8557ec8c25c",
       "fabric.maintenance.assess": "d80e8c5ad53899e808cd10bebd392822fe095649b4fe764be3375eb13dadede8",
@@ -785,6 +799,8 @@
       "fabric.object.resolve": "098e7152da17f430d2acdb90dfb5bbb6327e14b7c83f97146ba0120a1c5edc25",
       "fabric.ospf.neighbor": "425db116c23be02922f8328dba1ceb75bddd6ccc7e3422ada18775fb66c88ceb",
       "fabric.path.trace": "cd874087293d0a156be5b0648994a6b11a6330010f8590f40aacdf592269653a",
+      "fabric.patrol": "149e7c1ec85192cb86b22c56f0fc9adbbe45cb04d6966b11931de3c1fcdaaea8",
+      "fabric.peers.inspect": "2abb7c4e7ed93d8840fcccf61b89bbe410dd5b9b755ee44d92c7e02d9a449199",
       "fabric.portchannel.inspect": "3acab500607d506afaf724b2e171b9e74edda7a0a17f83e21138815ab81378ec",
       "fabric.reference.list": "7d0718250ed1fdfcc8df0c6e57575075b39db8213ce7d558dfa99e0578d4c5d8",
       "fabric.region.evaluate": "4fdb08c3e457efa5356103eb34a6510640a41bb665ed286eeb740099697ae122",
@@ -812,6 +828,7 @@
       "firemon.objects": "1cf55e312ec85a318abfde53a4ff7ccc324dfc4d689dbd1049dca322e1438703",
       "firemon.order.verify": "f1edd3624cb00c34f620782fc4efe69e61dbc2469d135d559a324784cfc18e48",
       "firemon.parse": "ee1097ba1df7a3613257f6483305b7e7b93369bcc4a870221e0a1186aa587e58",
+      "firemon.patrol": "fb844ab1f9b5f9762135ac97ee0773e2eb308a65d10b5ae8ea3f54c495ac3791",
       "firemon.predefined-service": "4d9133b16799d0406a1a0c9deb45e0f9e57f7360c4a5becf9f895349c89e03e8",
       "firemon.search": "113bb726363eeb9fe672a1c6a5f934b41a0e5e85812812957e6bfb7bb768cace",
       "firemon.settings.import": "ac036d676d0ed27a9c65e045148a93d0efe7ac3b0712bd6f0e8d92dc94611913",
@@ -837,6 +854,7 @@
       "netops.history.status": "4a4e2b565081cdbd80bc5a7e7a49ead2f85df6bc16e6c386226c364be53ceb3c",
       "netops.inventory.list": "f1e4b4524f27c13952c5342d2411b58b91e48c2558c295cc019caf58e4a6cb0f",
       "netops.jobs.status": "e77956044259b56d91cd8fc9e992cca7f058afc9f2994adaade7adf9128dc3b2",
+      "netops.patrol": "181280e370e8d4d7adf5cfd5fe63f574ab446bbb209130c1d354e4fe5d236056",
       "netops.schedule.sample.status": "5e93eca61a757bdc0ddf321ecc57e4450649c9ba3c0f11bc0fbe275e134fd977",
       "netops.settings.defaults": "31da67ba99abad12c3104ca5f4eecfe27d4161f5fcdffbb61094807c849e0fa9",
       "netops.settings.explain": "00db489e79a05d1f6c524fcb0674feb6b5364539235d47b0b27b5b35c9874f25",
@@ -897,6 +915,7 @@
       "swtele.optics": "c0085253e053f2f18f03f44195f6e2db0a96d7289cecf6b2e90f95be666b9915",
       "swtele.path": "b5739f9d35700418a4c8f5c7b08d9899ea3c3770920cbd4522147ed4e069d870",
       "swtele.path.access": "90bf961b406b7fb627acf2b62ca67382e154642c6cdca6ed7a0262aa0cfa8eb3",
+      "swtele.patrol": "70852b0ef449a25842f67302f5c71c8f723a7d5dab8b65d32d891e1790ceb3aa",
       "swtele.port": "d747e9e48cf558b1e26c2f3bd49e10a1e2ff1a000840e5850efbf0a2cb411852",
       "swtele.report": "ef6be1d3de9ae9ec157fa4b0931b84bbd6834d557010c115afb5bfeff7b496c8",
       "swtele.risk": "c6dbd3a2bd83255d665189d4adca5a0c4f40f4d7b305fa7bbb1478dcbdf541d7",
@@ -955,6 +974,7 @@
       "wireless.lookup": "89831fb3dbaaba887fa00c0d9739ba2ba9dfb8f922da502fa19ac22871552758",
       "wireless.members": "26d757d54727b1b1bd2829f4ecbcd3f030b34c91b78a28a51846a04d27dce26a",
       "wireless.model": "438b84c19384ebc7697ecc8af07da19037cf1f7d13a652a3287ad56e08fa5579",
+      "wireless.patrol": "1e1e295c9c034f5d76690ffbf843dc82911e5c9e5dd0a28ea10ea2eed8d24559",
       "wireless.radio.check": "c932f85e31e7aed540bcda842c607ca0d675860b956383ffaae846dca1104314",
       "wireless.radio.list": "e0108fd5aa985f5dee5f4589d5bf11c8ecdb86fd6da5214e396c146a8d62270e",
       "wireless.reproject": "966af7829f6b6fb245f62ccd0e40b0c3e51213dc010c99b99396b1dbe6c94caf",
@@ -1029,6 +1049,7 @@
       "bam.ipam.network.get": "74db9be36451ecabe746d8e55d15f3eb39c07aba59a501fecb5621f3968b2e94",
       "bam.ipam.network.list": "c269f23cbdb0f8cfe9d904f5dc38f80b3ac9e3684b7ad1f180f2ee1fbcd37612",
       "bam.ipam.network.update": "bd413a6dcfa115d2b3041ec436323efc108fe6fa9a4783e5ad7e0628100622d5",
+      "bam.patrol": "7c19811087691d0cc5e805ff52d3c06742334382662cba33450e4bd1186a484d",
       "baseline.cache.status": "efdbba1325a6829739baf21563248313951cb899891b19ed588d7262b04b579d",
       "baseline.capabilities": "1f848be9acc927d4e84e1208c8ce81ead82ae5878d387cad85118df0c602131c",
       "baseline.change.apply": "1c4d096d502da3952346e6914f0bb0617dabfbada86ef277fc9afa592fab0085",
@@ -1055,6 +1076,7 @@
       "fabric.evidence.gaps": "ad859c2f1118e22732cd096bc5e4d13a512d981038dbb2e5dbbdf5f4d613f1c6",
       "fabric.evpn.route": "653764f348eadb3b6bd9efc1cdd9439a056f240e04b48b7d123a525d6f1b26ea",
       "fabric.fact.list": "247e98cf95d5bf72f4f38ff1a141d5c29073e3b903612b9ef229bbadc090fdb8",
+      "fabric.gateway.inspect": "ca84a6b0d5e45fab956b0f40e918ea0b8aeeed4dfa36460fcf247494cca2c6b7",
       "fabric.intent.drift": "671ab5c5e6307ca5d6eb133b6c4a2b5aecb6b3e2f2d352617bfe013050aef669",
       "fabric.interface.inspect": "f840c18bc1d38ac8b4e0fa8ba64dce0ca5cfb1a6fb19352104c3b8557ec8c25c",
       "fabric.maintenance.assess": "d80e8c5ad53899e808cd10bebd392822fe095649b4fe764be3375eb13dadede8",
@@ -1062,6 +1084,8 @@
       "fabric.object.resolve": "098e7152da17f430d2acdb90dfb5bbb6327e14b7c83f97146ba0120a1c5edc25",
       "fabric.ospf.neighbor": "425db116c23be02922f8328dba1ceb75bddd6ccc7e3422ada18775fb66c88ceb",
       "fabric.path.trace": "cd874087293d0a156be5b0648994a6b11a6330010f8590f40aacdf592269653a",
+      "fabric.patrol": "149e7c1ec85192cb86b22c56f0fc9adbbe45cb04d6966b11931de3c1fcdaaea8",
+      "fabric.peers.inspect": "2abb7c4e7ed93d8840fcccf61b89bbe410dd5b9b755ee44d92c7e02d9a449199",
       "fabric.portchannel.inspect": "3acab500607d506afaf724b2e171b9e74edda7a0a17f83e21138815ab81378ec",
       "fabric.reference.list": "7d0718250ed1fdfcc8df0c6e57575075b39db8213ce7d558dfa99e0578d4c5d8",
       "fabric.region.evaluate": "4fdb08c3e457efa5356103eb34a6510640a41bb665ed286eeb740099697ae122",
@@ -1089,6 +1113,7 @@
       "firemon.objects": "1cf55e312ec85a318abfde53a4ff7ccc324dfc4d689dbd1049dca322e1438703",
       "firemon.order.verify": "f1edd3624cb00c34f620782fc4efe69e61dbc2469d135d559a324784cfc18e48",
       "firemon.parse": "ee1097ba1df7a3613257f6483305b7e7b93369bcc4a870221e0a1186aa587e58",
+      "firemon.patrol": "fb844ab1f9b5f9762135ac97ee0773e2eb308a65d10b5ae8ea3f54c495ac3791",
       "firemon.predefined-service": "4d9133b16799d0406a1a0c9deb45e0f9e57f7360c4a5becf9f895349c89e03e8",
       "firemon.search": "113bb726363eeb9fe672a1c6a5f934b41a0e5e85812812957e6bfb7bb768cace",
       "firemon.settings.import": "ac036d676d0ed27a9c65e045148a93d0efe7ac3b0712bd6f0e8d92dc94611913",
@@ -1114,6 +1139,7 @@
       "netops.history.status": "4a4e2b565081cdbd80bc5a7e7a49ead2f85df6bc16e6c386226c364be53ceb3c",
       "netops.inventory.list": "f1e4b4524f27c13952c5342d2411b58b91e48c2558c295cc019caf58e4a6cb0f",
       "netops.jobs.status": "e77956044259b56d91cd8fc9e992cca7f058afc9f2994adaade7adf9128dc3b2",
+      "netops.patrol": "181280e370e8d4d7adf5cfd5fe63f574ab446bbb209130c1d354e4fe5d236056",
       "netops.schedule.sample.status": "5e93eca61a757bdc0ddf321ecc57e4450649c9ba3c0f11bc0fbe275e134fd977",
       "netops.settings.defaults": "31da67ba99abad12c3104ca5f4eecfe27d4161f5fcdffbb61094807c849e0fa9",
       "netops.settings.explain": "00db489e79a05d1f6c524fcb0674feb6b5364539235d47b0b27b5b35c9874f25",
@@ -1174,6 +1200,7 @@
       "swtele.optics": "c0085253e053f2f18f03f44195f6e2db0a96d7289cecf6b2e90f95be666b9915",
       "swtele.path": "b5739f9d35700418a4c8f5c7b08d9899ea3c3770920cbd4522147ed4e069d870",
       "swtele.path.access": "90bf961b406b7fb627acf2b62ca67382e154642c6cdca6ed7a0262aa0cfa8eb3",
+      "swtele.patrol": "70852b0ef449a25842f67302f5c71c8f723a7d5dab8b65d32d891e1790ceb3aa",
       "swtele.port": "d747e9e48cf558b1e26c2f3bd49e10a1e2ff1a000840e5850efbf0a2cb411852",
       "swtele.report": "ef6be1d3de9ae9ec157fa4b0931b84bbd6834d557010c115afb5bfeff7b496c8",
       "swtele.risk": "c6dbd3a2bd83255d665189d4adca5a0c4f40f4d7b305fa7bbb1478dcbdf541d7",
@@ -1232,6 +1259,7 @@
       "wireless.lookup": "89831fb3dbaaba887fa00c0d9739ba2ba9dfb8f922da502fa19ac22871552758",
       "wireless.members": "26d757d54727b1b1bd2829f4ecbcd3f030b34c91b78a28a51846a04d27dce26a",
       "wireless.model": "438b84c19384ebc7697ecc8af07da19037cf1f7d13a652a3287ad56e08fa5579",
+      "wireless.patrol": "1e1e295c9c034f5d76690ffbf843dc82911e5c9e5dd0a28ea10ea2eed8d24559",
       "wireless.radio.check": "c932f85e31e7aed540bcda842c607ca0d675860b956383ffaae846dca1104314",
       "wireless.radio.list": "e0108fd5aa985f5dee5f4589d5bf11c8ecdb86fd6da5214e396c146a8d62270e",
       "wireless.reproject": "966af7829f6b6fb245f62ccd0e40b0c3e51213dc010c99b99396b1dbe6c94caf",
@@ -1254,7 +1282,7 @@
     }
   },
   "go": "1.27.0",
-  "managed_sha256": "133434568ec0fec62165f060dc77217fd6628a4ed7b733117cce4af14a7d8600",
+  "managed_sha256": "4065e0e8a28ee6c89e6c036fbb10fc140cb03b207bf17fc27848850c1cc5dd0e",
   "operation": "gatework.operation.v2",
   "platforms": [
     "darwin/arm64",

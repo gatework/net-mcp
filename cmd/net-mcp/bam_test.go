@@ -94,7 +94,11 @@ func TestBAMReviewedAccess(t *testing.T) {
 		if permission == "" || scope == "" || !slices.Equal(rules[op.ID], want) {
 			t.Errorf("reviewed %s = %v, native declaration = %v", op.ID, rules[op.ID], want)
 		}
-		if slices.Contains(op.Route, "--offline") != (permission == "read") {
+		if op.ID == "bam.patrol" {
+			if permission != "read" || scope != "environment" || !slices.Equal(op.Route, []string{"bam", "patrol"}) || operator.InputValidator(op.InputSchema)(map[string]any{"live": true}) == nil {
+				t.Fatalf("patrol must be offline: %v", op.Route)
+			}
+		} else if slices.Contains(op.Route, "--offline") != (permission == "read") {
 			t.Errorf("%s has unexpected read mode for %s: %v", op.ID, permission, op.Route)
 		}
 		delete(rules, op.ID)

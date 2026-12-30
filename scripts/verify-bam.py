@@ -67,6 +67,11 @@ class BamAPI(BaseHTTPRequestHandler):
             body = page(zone(view))
         elif path == "/api/v2/zones" and "view.id:eq(10)" in query and "view10.test" in query:
             body = page(zone(10))
+        elif path == "/api/v2/zones/110/resourceRecords":
+            body = page({"id": 901, "type": "GenericRecord", "absoluteName": "app.view10.test",
+                         "recordType": "A", "rdata": self.server.app_ip})
+        elif path in ("/api/v2/zones/110/deploymentRoles", "/api/v2/views/10/deploymentOptions"):
+            body = page()
         else:
             self.send_error(404)
             return
@@ -210,6 +215,41 @@ def check_empty_store(client, api, operations):
             and shown["path"] == checked["path"] and "fixture-token" not in json.dumps(shown),
             "BAM configuration inspection was not private and offline")
     require(len(api.calls) == before, "a read of an empty registration accessed BAM")
+
+
+def patrol_checks(client, binary, env, api, directory):
+    path = lab_layout.config(directory) / "bam" / "patrol.yml"
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    path.write_text("targets:\n  - name: private-zone\n    domain: app.view10.test\n"
+                    "    view: 10\n    type: A\n    expected: [192.0.2.10]\n")
+    key = {"target": "app.view10.test", "view": 10}
+    snapshots = []
+    for ip in ("192.0.2.10", "192.0.2.11"):
+        api.app_ip = ip
+        shot = client.call("bam_dns_lookup_refresh", key)
+        require(shot["status"] == "ok" and shot["result"][0]["records"][0]["value"] == ip,
+                f"DNS fixture did not publish the expected observation: {[urlsplit(path).path for _,path in api.calls[-7:]]}")
+        snapshots.append(shot["evidence"]["snapshot_id"])
+    before = len(api.calls)
+    for fields, args, change in (
+        ({}, [], "incomparable"),
+        (dict(zip(("before", "after"), snapshots)), ["--before", snapshots[0], "--after", snapshots[1]], "new"),
+    ):
+        doc = client.call("bam_patrol", fields)
+        common["require_result"](doc, "bam.patrol", 1)
+        ref = native(binary, env, "patrol", *args, code=1)
+        require(doc["status"] == ref["status"] == "partial" and doc["result"]["failures"] == 1,
+                "DNS drift not reported")
+        item, = doc["result"]["items"]
+        expected, = ref["result"]["items"]
+        require(item["subject"] == "DNS-1" and expected["subject"] == "private-zone"
+                and item == {**expected, "subject":"DNS-1"} and item["change"] == change
+                and item["evidence"] == (snapshots if fields else snapshots[1:]),
+                "DNS patrol scope, projection or pinning differs")
+        require("latest_attempt_unknown" in doc["result"]["reports"][0]["gaps"]
+                and "private-zone" not in json.dumps(doc), "DNS patrol exposed a private name or overstated recency")
+    invoke(client, "bam_patrol", {"after": snapshots[1]}, error=True)
+    require(len(api.calls) == before, "patrol queried the BAM API")
 
 
 def collect_checks(client, binary, env, api, handoffs):
@@ -401,6 +441,7 @@ def main():
                 handoffs = catalog(admin, operations)
                 check_empty_store(admin, api, operations)
                 snapshots = collect_checks(admin, cli, env, api, handoffs)
+                patrol_checks(admin, cli, env, api, directory)
         with server(binary, directory, env, "", module="bam") as (base, token):
             url = base.removesuffix("firemon") + "bam"
             client = MCP(url, token)

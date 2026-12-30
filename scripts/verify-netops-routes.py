@@ -29,6 +29,29 @@ def cli(binary, directory, env, *args):
     return json.loads(proc.stdout)
 
 
+def patrol_checks(client, binary, directory, env):
+    doc = client.call("netops_patrol", {})
+    common["require_result"](doc, "netops.patrol", 1)
+    data = doc["result"]
+    reports = {r["module"]: r for r in data["reports"]}
+    require(data["scope"] == "authorized" and doc["status"] == "partial"
+            and set(reports) == {"swtele", "wireless", "baseline", "fabric", "bam", "firemon"},
+            f"unexpected granted patrol scope: {sorted(reports)}")
+    native = cli(binary, directory, env, "patrol")
+    require(doc["status"] == native["status"] and
+            all(not r["comparable"] for r in data["reports"]),
+            "patrol inferred changes from unscheduled evidence")
+    by_module = {r["module"]: r for r in native["result"]["reports"]}
+    for module in ("bam", "firemon"):
+        expected = by_module[module]
+        actual = client.call("netops_patrol", {"module": module})["result"]
+        require(actual["reports"] == [reports[module]] == [expected]
+                and expected["checked"] == 0 and expected["gaps"],
+                f"patrol drill-down changed evidence for {module}")
+    invalid = client.send("tools/call", {"name": "netops_patrol", "arguments":{"before": "unpaired"}})
+    require(invalid.get("isError"), "overview accepted an unpaired batch")
+
+
 def handoffs(client, tools):
     values = {"target": "LAB-EDGE", "directory": "capture", "from": "before", "to": "after",
               "output": "evidence.json", "file": "candidate.yml", "script": "reviewed.txt", "batch": "batch",
@@ -248,6 +271,9 @@ def exercise(args, directory):
                 described = client.call("netops_describe", {"full": True} if "full" in fields else {})["result"]
             require({r["id"] for r in described if r["id"].startswith("netops.")} == {r["_meta"]["gatework.dev/operation"] for r in tools.values()},
                     "HTTP describe and tools/list disagree")
+            before = tele["trace_commands"](trace)
+            patrol_checks(client, args.cli, directory, env)
+            require(tele["trace_commands"](trace) == before, "patrol triggered collection")
             for key, cli_args, fields in [
                 ("locate", ["locate", SOURCE], {"target": SOURCE}),
                 ("check", ["check", "--select", "site=campus"], {"select": ["site=campus"]}),

@@ -18,11 +18,11 @@ import (
 const fabricCompliance = "netops.fabric.compliance"
 
 func fabricQuery(id string) bool {
-	return strings.HasPrefix(id, "fabric.") && (fabric.IsAtomic(id) || id == "fabric.collect.preview" || id == "fabric.collections")
+	return strings.HasPrefix(id, "fabric.") && (id == "fabric.patrol" || fabric.IsAtomic(id) || id == "fabric.collect.preview" || id == "fabric.collections")
 }
 
 func usesFabricIdentity(id string) bool {
-	return fabricQuery(id) || id == fabricCompliance
+	return id == overviewID || fabricQuery(id) || id == fabricCompliance
 }
 
 // Unprojected legacy reports may contain identifiers inside opaque vendor text.
@@ -90,6 +90,9 @@ func personalIdentity(ops []operator.Operation, grants operator.Grants) error {
 			scoped, err := operator.ScopeCaller(caller, root)
 			if err != nil {
 				return nil, err
+			}
+			if item.ID == overviewID {
+				ctx = personalPatrol(ctx, ops, grants)
 			}
 			return item.Invoke(operator.WithCaller(ctx, scoped), args)
 		}
