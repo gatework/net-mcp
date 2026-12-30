@@ -147,6 +147,11 @@ func renderSuggestion(row map[string]any, op operator.Operation, args map[string
 	if err != nil {
 		return false
 	}
+	// Preserve the suite entry point when a cross-module query generated
+	// it. Only the known literal prefix can survive, never supplied flags.
+	if original, ok := row["cli"].([]any); ok && len(original) >= 2 && original[0] == "netops" && original[1] == "swtele" && len(argv) > 0 && argv[0] == "swtele" {
+		argv = append([]string{"netops"}, argv...)
+	}
 	row["cli"] = argv
 	return true
 }

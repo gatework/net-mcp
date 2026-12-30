@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import runpy
 import select
 import shlex
@@ -141,16 +140,13 @@ def trace_commands(trace):
 
 
 def cli_actions(binary, env):
-    def walk(words):
-        text = subprocess.check_output([binary, *words, "--help"], cwd=env["HOME"], env=env, text=True)
-        children = re.findall(r"^  ([a-z][a-z0-9-]*) {2,}\S", text.partition("操作选项：")[0], re.M)
-        # These three commands perform analysis themselves and own further subcommands.
-        actions = {"swtele_" + "_".join(words)} if not children or words in (["path"], ["risk"], ["topology"]) else set()
-        for child in children:
-            if child not in ("completion", "help"):
-                actions.update(walk([*words, child]))
-        return actions
-    return walk([])
+    # Read runnable paths directly. Help padding varies with the longest
+    # command and some parent commands also run their own analysis.
+    catalog = native(binary, env, "commands", codes=(0,))
+    paths = [row["path"] for row in catalog["commands"] if row["runnable"]]
+    require(len(paths) == len(set(paths)) and all(p.startswith("swtele ") for p in paths),
+            "invalid or duplicate SWTele command paths")
+    return {path.replace(" ", "_") for path in paths if path not in ("swtele commands", "swtele completion")}
 
 
 def compare_offline(client, cli, env, records):
@@ -354,7 +350,8 @@ def action_sweep(directory, cli, binary):
     env, records = seed(directory, cli)
     batch = records[-1]["batch"]
     with mcp_service(binary, directory, env, "") as (reader, _):
-        for name, args in [("refresh", {"select": ["id=absent"]}), ("topology_export", {"batch": batch})]:
+        for name, args in [("refresh", {"select": ["id=absent"]}), ("topology_export", {"batch": batch}),
+                           ("device_detail", {"target": HOSTS[0], "batch": batch})]:
             reader.denied("swtele_" + name, args)
     with mcp_service(binary, directory, env, "collect,plan,save,sensitive_read") as (client, _):
         formats = [("topology", "mermaid"), ("topology", "dot"), ("discover", "yaml"),

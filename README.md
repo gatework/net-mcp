@@ -182,11 +182,13 @@ net-mcp audit export --change CHANGE_ID
 | “复核这张工单，还缺哪些证据” | `firemon_order_verify`，传入导出的 `.order` 或 `.cloudplan` 相对路径 |
 | “取下发命令；下发完成后检查回执” | `firemon_change_apply` 提供人工命令，`firemon_change_verify` 按原执行回执回读 |
 | “核查端点路径，说明哪段缺证据” | `fabric_locate`、`fabric_path`、`fabric_topology` |
-| “下线这台交换机会影响什么” | `fabric_switch_show`、`fabric_impact` |
+| “数据中心布线中下线这台 Leaf 会影响什么” | `fabric_switch_show`、`fabric_impact` |
 | “为服务器预览接线并登记确认的端口” | `fabric_port_free`、`fabric_assign`；按保存请求用 `fabric_assign_save` 传入预览返回的 `revision` |
 | “根据原回执规划恢复” | `fabric_change_rollback_plan`，需要同时启用 `verify,plan,save`；`fabric_change_show` 审阅，`fabric_change_apply` 交接 |
 | “在 lab 最新无线快照定位 192.0.2.10，核对接入和授权 VLAN” | `wireless_snapshot_list`、`wireless_snapshot_show` 按成员观测时间选取快照，再以同一 ID 调用 `wireless_find`、`wireless_client` 和 `wireless_auth` |
 | “仅设计封禁这个终端，并说明如何恢复” | `wireless_change_plan`、`wireless_change_show` 给出处置步骤、依赖和逆向命令。人工执行后用 `wireless_change_verify` 按执行 ID 回读 |
+| “检修 SW01 的 GE1/0/1 会影响谁” | 搜索 `swtele.impact`，使用 `{"target":"SW01","port":"GE1/0/1","maintenance":true}`，按需加 `vlan` |
+| “交换机还有几条活动上联，谁依赖它” | 用 `swtele.redundancy` 核实成员和容量，按同一批次用 `swtele.dependencies` 核对依赖 |
 | “用最新交换台账定位终端，追踪到核心” | `swtele_ledger_list` 选取已发布批次，`swtele_locate` 定位接入口，`swtele_path_access` 逐段核对 |
 | “两个批次之间哪些接口变了” | `swtele_ledger_diff` 比较旧、新批次，同时返回无法比较的项目 |
 | “查这台终端的接入和认证是否一致” | 用 `netops_diagnose` 传 `target`，指定 `to` 可延伸到转发路径。按 `steps`、`gaps` 和 `evidence` 报告结论，复查时用 `collection` 数组传入 `模块=批次ID`。 |
@@ -200,6 +202,16 @@ net-mcp audit export --change CHANGE_ID
 保存 Fabric 资源或接线时，传入对应预览返回的 `result.revision`，服务会核对正式意图的 SHA-256。收到 `intent_changed` 时先核对当前意图和上次保存结果，由操作者决定如何处理，以免重复分配资源。
 
 Wireless 支持[按设备授权的 18 项固定证据查询](docs/wireless-coverage.md)。保留原有五组提示词，另有按固定批次排查终端、AP 和风险的三组提示词。个人 stdio 的 Fabric 字段许可不改变无线敏感字段的授权范围。HTTP 的 `wireless_watch` 使用 `watch` 与 `collect` 授权，默认立即采一轮；需要多轮时指定正整数 `rounds`，自定义 `interval` 至少为 30 秒。取消请求会停止采样。
+
+交换网络检修默认离线评估。参数 `port` 为空时会推演整机退出，目标有歧义时先确认设备和端口。沿用返回的 `batch` 和 `device-key` 查询详情，区分新增失联、冗余下降和证据缺口。评估结果不能批准停机。只读会话可以预览限定范围的补采，完整设备详情 `swtele.device.detail` 需要 `sensitive_read`。受管全网态势和维护影响要求 SWTele 全环境读取权，单一站点的授权不能扩大为全网。
+
+紧凑目录先用 `netops_operation_search` 搜索 `swtele.impact`，按结果指定的工具调用。用 `netops_operation_read` 时将业务参数放在 `arguments` 下，例如
+
+```json
+{"operation":"swtele.impact","arguments":{"target":"SW01","port":"GE1/0/1","maintenance":true,"vlan":100}}
+```
+
+检修后使用 `swtele_review` 复核交换台账，指定历史批次时同时传入 `before` 和 `after`。沿用同一授权上下文和原对象键核对证据。配置与运行情况分别报告。缺少同目标的端到端验证时，业务状态保留 `not_verified`。
 
 SWTele 提供证据准备、终端接入、路由与拓扑、健康与趋势、清单维护五组中文提示词。默认固定批次读取，只有显式授予 `collect` 并提供非空 `select` 才能调用 `swtele_refresh`。最多补采 50 台，多设备清单禁止全选。返回的 `collection_id` 用于查询成员和模型。常规整网采集、长期巡检及历史建账由运维人员使用 CLI 执行。管理员也可以只为 HTTP 单独启用带预览和摘要校验的 `collect_bulk` 任务。需要更新 Netdisco 来源时，`swtele_inventory_sync` 返回人工同步命令。
 

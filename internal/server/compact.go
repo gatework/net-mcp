@@ -47,7 +47,7 @@ func nativeName(id string) string {
 }
 
 func (e catalogEntry) direct() bool {
-	if strings.HasSuffix(e.op.ID, ".patrol") || e.atomicTool || fabricQuery(e.op.ID) || e.op.ID == fabricCompliance {
+	if strings.HasSuffix(e.op.ID, ".patrol") || e.op.ID == switchReview || e.atomicTool || fabricQuery(e.op.ID) || e.op.ID == fabricCompliance {
 		return true
 	}
 	switch e.op.ID {

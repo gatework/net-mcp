@@ -47,6 +47,8 @@ var guides = []struct {
 	{"wireless.assessment.list", "", []workflowPrompt{wirelessRiskReview}},
 	{"wireless.status", wirelessRouting, wirelessWorkflows},
 	{"swtele.ledger.list", swteleRouting, swteleWorkflows},
+	{switchReview, " 交换网复核用 swtele_review，分列配置、运行和业务证据。缺少端到端验证时保留待确认。", nil},
+	{"swtele.impact", " 交换机或链路检修前用 swtele_impact，传 maintenance=true，区分整机、聚合口和成员口。按原批次说明可能影响、剩余冗余和证据缺口，不得据此批准停机。", nil},
 	{"baseline.check", baselineRouting, baselineWorkflows},
 	{"baseline.assess", baselineAIRouting, []workflowPrompt{
 		{"baseline_inspect_configuration", "离线检查与逐项诊断", "scope", "固定证据和设备键", baselineAIRouting},
