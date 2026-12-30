@@ -46,13 +46,16 @@ func TestEvidenceSearchIntent(t *testing.T) {
 func TestWirelessEvidenceSearchIntent(t *testing.T) {
 	t.Parallel()
 	terms := map[string]string{
-		"controller.list": "无线控制器清单",
-		"radio.list":      "无线射频列表",
-		"client.list":     "弱信号终端",
-		"client.diagnose": "固定批次无线终端诊断",
-		"risk.compare":    "无线风险对比",
-		"risk.list":       "无线风险列表",
-		"assessment.list": "无线巡检批次",
+		"collection.resolve": "推荐无线采集批次",
+		"controller.list":    "无线控制器清单",
+		"ap.peers":           "无线 AP 主备隧道",
+		"radio.list":         "无线射频列表",
+		"client.list":        "弱信号终端",
+		"client.diagnose":    "固定批次无线终端诊断",
+		"risk.compare":       "无线风险对比",
+		"risk.summary":       "无线风险汇总",
+		"risk.list":          "无线风险列表",
+		"assessment.list":    "无线巡检批次",
 	}
 	var entries []catalogEntry
 	for action := range terms {
@@ -79,6 +82,23 @@ func TestWirelessEvidenceRoutesInSuite(t *testing.T) {
 	}
 	idx := newOperationIndex(entries)
 	for _, tc := range []struct{ query, want string }{
+		{"无线 AP 排障该用哪个采集批次", "wireless.collection.resolve"},
+		{"推荐无线可用批次", "wireless.collection.resolve"},
+		{"AP 排障用哪个批次", "wireless.collection.resolve"},
+		{"无线按 AC 管理 IP 查控制器", "wireless.controller.list"},
+		{"按 AC 管理地址查控制器", "wireless.controller.list"},
+		{"无线按 AP 编号查接入点", "wireless.ap.list"},
+		{"无线按 AP IP 查接入点", "wireless.ap.list"},
+		{"查 AP 编号 3", "wireless.ap.list"},
+		{"AP IP 198.51.100.21", "wireless.ap.list"},
+		{"无线 AP 主备隧道是否配对", "wireless.ap.peers"},
+		{"AP 主备对端", "wireless.ap.peers"},
+		{"AP 双隧道", "wireless.ap.peers"},
+		{"无线 AP 双主冲突", "wireless.ap.peers"},
+		{"无线巡检风险汇总", "wireless.risk.summary"},
+		{"无线待核实风险明细", "wireless.risk.list"},
+		{"无线已确认风险列表", "wireless.risk.list"},
+		{"无线复验是否已恢复", "wireless.risk.compare"},
 		{"无线固定批次按 MAC IP 精确筛选终端", "wireless.model"},
 		{"固定批次离线查询无线射频最小实测利用率", "wireless.model"},
 		{"不要联网，用固定批次看无线 AP 详情", "wireless.ap.get"},
@@ -129,6 +149,26 @@ func TestWirelessEvidenceRoutesInSuite(t *testing.T) {
 	}
 }
 
+func TestInventorySearchKeepsControllerScope(t *testing.T) {
+	t.Parallel()
+	var entries []catalogEntry
+	for _, op := range suite.Operations() {
+		entries = append(entries, catalogEntry{op: op})
+	}
+	idx := newOperationIndex(entries)
+	for _, tc := range []struct{ query, want string }{
+		{"资产登记中管理地址对应的设备", "netops.inventory.list"},
+		{"列出设备清单里的管理地址", "netops.inventory.list"},
+		{"列出无线控制器的管理地址", "wireless.controller.list"},
+		{"用 AC 管理地址找设备", "wireless.controller.list"},
+	} {
+		result := idx.search(tc.query, 1)
+		if len(result.Matches) != 1 || result.Matches[0].Operation != tc.want {
+			t.Errorf("%q: expected %s as first result", tc.query, tc.want)
+		}
+	}
+}
+
 func TestWirelessRFSearchRespectsProjectedCatalog(t *testing.T) {
 	t.Parallel()
 	var entries []catalogEntry
@@ -145,6 +185,42 @@ func TestWirelessRFSearchRespectsProjectedCatalog(t *testing.T) {
 			for _, hit := range hits {
 				if _, ok := idx.byID[hit.Operation]; !ok {
 					t.Errorf("%q suggested an unavailable operation %q", q, hit.Operation)
+				}
+			}
+		}
+	}
+}
+
+func TestWirelessDeviceReadRoutesInSuite(t *testing.T) {
+	t.Parallel()
+	var all []catalogEntry
+	for _, op := range suite.Operations() {
+		all = append(all, catalogEntry{op: op})
+	}
+	for name, entries := range map[string][]catalogEntry{"suite": all, "device": wirelessDeviceReads()} {
+		idx := newOperationIndex(entries)
+		for _, tc := range []struct{ query, want string }{
+			{"无线控制器还剩多少 AP 许可", "wireless.controller.get"},
+			{"AC 容量和剩余许可证", "wireless.controller.get"},
+			{"无线 AP 配置与运行差异", "wireless.ap.check"},
+			{"无线射频信道配置与运行差异", "wireless.radio.check"},
+			{"无线 BSSID 广播与配置不一致", "wireless.service.check"},
+			{"无线弱信号终端名单", "wireless.client.list"},
+			{"无线终端 RSSI 过低", "wireless.client.list"},
+			{"无线 802.1X 认证会话及授权 VLAN", "wireless.auth.sessions"},
+			{"无线 MAC 认证会话记录", "wireless.auth.sessions"},
+		} {
+			r := idx.search(tc.query, 10)
+			if len(r.Matches) == 0 {
+				t.Errorf("%s: no route for %q", name, tc.query)
+				continue
+			}
+			if got := r.Matches[0].Operation; got != tc.want || r.Clarification != "" {
+				t.Errorf("%s: %q got %q, clarification %q, want %q", name, tc.query, got, r.Clarification, tc.want)
+			}
+			for _, hit := range r.Matches {
+				if hit.Effect != "read" || name == "device" && hit.Permission != "read" {
+					t.Errorf("%s: %q: unexpected route %s (%s)", name, tc.query, hit.Operation, hit.Effect)
 				}
 			}
 		}

@@ -30,9 +30,10 @@ FILES = ("clients", "dot1x", "mac", "aps", "bss", "conflicts", "blocked", "confi
 AC1, AC2 = "198.51.100.1", "198.51.100.2"
 SCOPE = {"select": ["id=ac1"]}
 ATOMIC = {
-    "controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "radio_list", "bss_list",
+    "collection_resolve", "controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "ap_peers",
+    "radio_list", "bss_list", "assessment_list", "risk_summary", "risk_list", "risk_compare",
     "client_list", "client_associations", "auth_sessions", "client_diagnose",
-    "assessment_list", "risk_list", "risk_compare", "config_aps", "config_services", "radio_check", "service_check",
+    "config_aps", "config_services", "radio_check", "service_check",
 }
 MAC = "0200-5e10-0001"
 IP = "192.0.2.10"
@@ -189,6 +190,7 @@ def catalog(client, binary):
     prompts = client.send("prompts/list", {})["prompts"]
     expected_prompts = {"wireless_" + name for name in ("evidence", "station", "radio", "health_watch", "station_change")}
     expected_prompts |= {"wireless_station_evidence", "wireless_ap_evidence", "wireless_risk_review"}
+    expected_prompts |= {"wireless_collection_selection", "wireless_ap_redundancy", "wireless_risk_triage"}
     if client.stdio:
         expected_prompts.discard("wireless_health_watch")
     require({p["name"] for p in prompts} == expected_prompts, "unexpected Wireless prompt catalog")
@@ -448,7 +450,8 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
             for field in ("operation", "schema", "status", "result_version", "issues", "evidence"):
                 require(cli[field] == doc[field], f"{action}: different {field} from CLI")
             require(cli["next_actions"] == expected_links, f"{action}: different next_actions from CLI")
-            for field in ("scope", "rows", "total", "limit", "offset", "next_offset", "gaps", "observations"):
+            for field in ("scope", "rows", "total", "limit", "offset", "next_offset", "unique", "gaps",
+                          "evidence_issues", "observations"):
                 require(cli["result"].get(field) == page.get(field), f"{action}: different {field} from CLI")
         return page
 
@@ -456,6 +459,13 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
     controller, = controllers["rows"]
     key = controller["device_key"]
     require(any(d.get("collection_id") == later for d in controller["dimensions"]), "new evidence was not discoverable")
+    require(read("controller.list", mgmt_ip="127.0.0.1")["rows"] == [controller], "management IP selection failed")
+    choice, = read("collection.resolve", operation="ap.list", device_key=key)["rows"]
+    require(choice["recommended"] and choice["collection_id"] == later and choice["complete_devices"] == 1,
+            "batch resolution did not retain the authorized AP observation")
+    by_rule = read("collection.resolve", operation="risk.summary", device_key=key, rule="wireless.ap_not_running")
+    require(by_rule["scope"]["required_dimensions"] == ["access_points"] and by_rule["rows"] == [choice],
+            "risk selection did not use the rule's own evidence requirements")
     scope = {"collection_id": later, "device_key": key}
     require(read("controller.get", **scope)["total"] == 1, "controller identity missing")
     page = read("ap.list", **scope, limit=1)
@@ -466,6 +476,14 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
     obj = station["object"]
     require(obj["mac"] == "02:00:5e:10:00:01" and obj["device_key"] == key, "wrong station")
     ap = {**scope, "ap_key": obj["ap_key"]}
+    for selector in ({"ap_id": 3}, {"ap_ip": "198.51.100.21"}):
+        selected = read("ap.list", **scope, **selector, inventory_only=True)
+        match, = selected["rows"]
+        require(selected.get("unique") and match["object"]["ap_key"] == obj["ap_key"] and match.get("clients") is None,
+                "precise AP selection changed identity or inferred a client count")
+    peer, = read("ap.peers", **ap)["rows"]
+    require(peer["relation"] == "unverified" and peer["peer"] is None and peer["included"],
+            "a single controller does not establish a peer relationship")
     require(read("ap.get", **ap)["total"] == 1, "station AP not found")
     radio = {**ap, "radio_id": obj["radio_id"]}
     bss = read("bss.list", **radio)["rows"]
@@ -493,7 +511,15 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
         require(read(action, **scope, target=obj["mac"])["rows"], f"{action}: missing evidence for associated station")
     batches = {row["collection_id"] for row in read("assessment.list", device_key=key)["rows"]}
     require({earlier, later} <= batches, "assessments missing from history")
-    require(read("risk.list", **scope)["rows"], "health findings not returned")
+    risks = read("risk.list", **scope)
+    require(risks["rows"], "health findings not returned")
+    summary = read("risk.summary", **scope)
+    require(sum(group["count"] for group in summary["rows"]) == risks["total"], "risk grouping lost evidence")
+    for level in ("observed", "needs_verification"):
+        subset = read("risk.list", **scope, confirmation=level)
+        expected = sum(group["count"] for group in summary["rows"] if group["confirmation"] == level)
+        require(subset["total"] == expected and all(r["confirmation"] == level for r in subset["rows"]),
+                "confirmation filter disagrees with the risk summary")
     require(read("risk.compare", device_key=key, before=earlier, after=later)["rows"], "risk comparison unavailable")
     require(capture == commands(directory), "offline evidence query contacted the controller")
     print(f"Wireless: {len(ATOMIC)} scoped evidence operations verified", flush=True)

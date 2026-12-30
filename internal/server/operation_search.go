@@ -39,7 +39,7 @@ var domainNames = map[string][]string{
 	"firemon":   {"firemon", "防火墙", "防火墙策略", "nat转换"},
 	"netops":    {"netops", "综合巡检", "跨域", "跨模块", "跨来源", "资产登记"},
 	"swtele":    {"swtele", "交换遥测", "交换台账", "台账", "光模块", "上下线", "端口抖动"},
-	"wireless":  {"wireless", "无线", "wlan", "射频", "漫游", "802.1x"},
+	"wireless":  {"wireless", "无线", "wlan", "wifi", "接入点", "射频", "漫游", "802.1x"},
 }
 
 var actionTerms = map[string]string{
@@ -145,7 +145,7 @@ var taskTerms = map[string]string{
 	"netops.diagnose":           "终端接入排障 认证失败 授权 VLAN 无线关联 接口故障 基线诊断",
 	"netops.path":               "跨域路径 两端路径 端到端路径 跨模块路径",
 	"netops.check":              "环境巡检 综合巡检 跨模块巡检 采集检查结果",
-	"netops.inventory.list":     "环境设备清单 列出资产 设备列表",
+	"netops.inventory.list":     "环境设备清单 列出资产 设备列表 资产登记 管理地址",
 	"swtele.ledger.list":        "已发布批次 最新台账",
 	"swtele.ledger.diff":        "比较批次 接口变化 台账对比",
 	"swtele.errors":             "CRC FCS 丢包 丢弃 错包 接口错误 误码 输入错误 输出错误 收发错误",
@@ -153,24 +153,27 @@ var taskTerms = map[string]string{
 	"wireless.current":          "无线采集 最新观测 维度来源 缺测",
 	"wireless.refresh":          "定向补采无线数据 按维度补采 限定控制器",
 
-	"wireless.controller.list":     "查询无线控制器 AC 清单 可用批次 维度 最近尝试",
-	"wireless.controller.get":      "无线控制器详情 指定AC状态 批次覆盖",
-	"wireless.ap.list":             "无线AP列表 接入点清单 离线AP",
+	"wireless.collection.resolve":  "无线 选择采集批次 推荐批次 可用批次 哪个采集批次 排障选批 同一批次 覆盖时间",
+	"wireless.controller.list":     "查询无线控制器 AC 清单 管理IP 管理地址 mgmt_ip 维度 最近尝试",
+	"wireless.controller.get":      "无线控制器详情 指定AC状态 批次覆盖 AP许可 剩余许可证 许可余量 容量上限",
+	"wireless.ap.list":             "无线AP列表 接入点清单 离线AP AP编号 AP地址 AP IP ap_id ap_ip 精确查找接入点",
+	"wireless.ap.peers":            "无线 AP 主备隧道 主备配对 双隧道 对端控制器 双主冲突 双备冲突 同角色冲突 备侧副本",
 	"wireless.ap.get":              "固定批次 单台AP详情 接入点状态 AP键",
-	"wireless.ap.check":            "无线 AP对账 配置和运行清单差异 已登记未上线 已配置未发现 运行表缺失 控制器分组不一致 AP型号不符 AP部署核对",
+	"wireless.ap.check":            "无线 AP对账 配置和运行清单差异 配置与运行差异 已登记未上线 已配置未发现 运行表缺失 控制器分组不一致 AP型号不符 AP部署核对",
 	"wireless.radio.list":          "无线射频列表 信道利用率 AP射频状态 固定批次 实测噪声底",
 	"wireless.bss.list":            "BSS列表 BSSID 业务集 VLAN",
-	"wireless.client.list":         "无线终端列表 关联客户端 弱信号终端",
+	"wireless.client.list":         "无线终端列表 关联客户端 弱信号终端 RSSI 低信号",
 	"wireless.client.associations": "终端关联候选 接入位置 IP对应MAC",
-	"wireless.auth.sessions":       "固定批次 认证会话列表 授权VLAN",
+	"wireless.auth.sessions":       "固定批次 认证会话列表 802.1X认证会话 MAC认证会话 授权VLAN 接入VLAN",
 	"wireless.client.diagnose":     "固定批次 无线终端诊断 排障 掉线",
 	"wireless.assessment.list":     "无线巡检批次 检查记录 评估历史",
-	"wireless.risk.list":           "无线风险列表 巡检发现 严重级别",
+	"wireless.risk.list":           "无线风险列表 风险明细 巡检发现 严重级别 待核实 已确认 已观测 confirmation",
+	"wireless.risk.summary":        "无线巡检风险汇总 风险概览 风险统计 风险分布 巡检摘要 风险总览",
 	"wireless.config.aps":          "无线控制器 AP配置发现 已配置AP清单 分组归属 覆盖射频 离线配置 固定批次 AP配置清单 注册接入点",
 	"wireless.config.services":     "无线控制器 配置发现 SSID 服务模板配置清单 VLAN 认证链 RADIUS 配置完整性",
-	"wireless.radio.check":         "无线AP 射频配置与运行核对 信道漂移 自动调频 射频管理状态 带宽不一致 AP组继承 实际频宽 设定频宽",
+	"wireless.radio.check":         "无线AP 射频配置与运行核对 射频信道配置 信道漂移 自动调频 射频管理状态 带宽不一致 AP组继承 实际频宽 设定频宽",
 	"wireless.service.check":       "无线 BSSID 广播不一致 SSID 认证 VLAN 偏差 服务模板核对 实际广播 BSS配置",
-	"wireless.risk.compare":        "无线风险对比 新增 持续 解除 复核 相比上次",
+	"wireless.risk.compare":        "无线风险对比 新增 持续 已恢复 解除 复验 复核 相比上次",
 
 	"wireless.conflicts": "地址冲突 IP冲突 重复IP 地址争用 一址多机 终端占用 同时占用 多个MAC使用同一IP",
 	"baseline.coverage":  "基线覆盖 设备覆盖 缺证原因 证据覆盖 覆盖率 缺档情况",
@@ -377,11 +380,23 @@ func explicitlyOffline(q string) bool {
 	return false
 }
 
-func wirelessConfigRead(q string) bool {
+// Match standalone controller and access point abbreviations without
+// treating "MAC", "ACL" or "snapshot" as wireless domain names.
+var (
+	wirelessDevice = regexp.MustCompile(`\b(ac|ap)\b`)
+	wirelessAPIP   = regexp.MustCompile(`\bap[ _-]+ip\b`)
+)
+
+func wirelessOfflineIntent(q string) bool {
+	q = strings.ReplaceAll(q, " ", "")
 	if strings.Contains(q, "服务模板") && (strings.Contains(q, "哪些") || strings.Contains(q, "清单")) {
 		return true
 	}
-	for _, term := range []string{"射频配置", "信道漂移", "带宽不一致", "广播不一致", "服务模板核对", "配置发现", "配置完整性", "已配置ap", "对账", "部署核对", "清单差异", "未上线", "型号不符"} {
+	for _, term := range []string{
+		"射频配置", "信道漂移", "带宽不一致", "广播不一致", "服务模板核对", "配置发现", "配置完整性", "已配置ap", "对账", "部署核对", "清单差异", "未上线", "型号不符",
+		"采集批次", "推荐批次", "可用批次", "哪个批次", "主备", "双隧道", "双主", "双备", "风险", "复验", "管理地址", "管理ip", "接入点", "ap编号", "apip", "ap地址",
+		"许可", "容量", "配置与运行", "配置和运行", "弱信号", "rssi", "认证会话",
+	} {
 		if strings.Contains(q, term) {
 			return true
 		}
@@ -418,12 +433,34 @@ func requestedOnline(q string) bool {
 	return false
 }
 
+// A request can leave the evidence source unspecified. Explicit offline
+// phrasing always wins, even when the query also names a collection.
+func evidenceSourceIntent(q string, wireless bool) (offline, online bool) {
+	if explicitlyOffline(q) {
+		return true, false
+	}
+	intent := q
+	if wireless {
+		// 采集批次 names existing evidence. A separate request to collect
+		// or refresh still takes precedence over the default wireless read.
+		intent = strings.ReplaceAll(q, "采集批次", "批次")
+	}
+	if requestedOnline(intent) {
+		return false, true
+	}
+	return wireless && wirelessOfflineIntent(q), false
+}
+
 func (idx *operationIndex) weightIntent(q string, scores map[string]float64) map[string]bool {
 	// Concrete domain cues and the requested evidence source outweigh incidental
 	// terms in a long provider description. Ambiguous names keep competing hits.
 	domains := make(map[string]bool)
 	for module, names := range domainNames {
 		domains[module] = slices.ContainsFunc(names, func(n string) bool { return strings.Contains(q, n) })
+	}
+	apIP := wirelessAPIP.MatchString(q)
+	if apIP || wirelessDevice.MatchString(q) && wirelessOfflineIntent(q) {
+		domains["wireless"] = true
 	}
 	if domains["netdisco"] && domains["zabbix"] {
 		domains = map[string]bool{"assurance": true}
@@ -432,17 +469,16 @@ func (idx *operationIndex) weightIntent(q string, scores map[string]float64) map
 	if mixed {
 		domains = map[string]bool{"netops": true}
 	}
-	offline := explicitlyOffline(q)
-	online := !offline && requestedOnline(q)
-	// An RF or service comparison can be answered from stored observations.
-	// Do not suggest a collection as a side effect of a configuration question.
-	if domains["wireless"] && !online && wirelessConfigRead(q) {
-		offline = true
-	}
+	offline, online := evidenceSourceIntent(q, domains["wireless"])
 	// The environment-wide RF report cannot accept a collection ID.
 	// Use measured radio rows for a pinned or device-scoped RF question.
 	if domains["wireless"] && !online {
 		idx.scopeWirelessRF(q, scores)
+		// An AP address is an inventory selector. The model's IP filter
+		// applies to stations, even when that model also has an AP table.
+		if score, ok := scores["wireless.ap.list"]; ok && apIP {
+			scores["wireless.ap.list"] = 2 * score
+		}
 	}
 	// "采集批次" is a noun, so boost refresh only for an explicit request.
 	refresh := online && (strings.Contains(q, "刷新") || strings.Contains(q, "补采"))

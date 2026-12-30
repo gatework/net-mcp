@@ -1,13 +1,41 @@
 package server
 
-const wirelessEvidenceRouting = " 固定批次排障从 wireless_controller_list 获取控制器和各维度有效批次。配置发现用 wireless_config_aps 与 wireless_config_services，射频核对用 wireless_radio_check，广播核对用 wireless_service_check。无线终端先用 wireless_client_associations 核对候选，再用 wireless_client_diagnose 诊断。巡检用 wireless_assessment_list 查批次，再用 wireless_risk_list 与 wireless_risk_compare 复核。"
+// Keep each route in a separate sentence. The projected catalog publishes
+// a sentence only when its caller can use every tool it names.
+const (
+	wirelessCollectionRouting = " 无线查询默认离线，有 collection_id 就沿用，未指定批次先用 wireless_collection_resolve，operation 传目标操作的短名，只有唯一推荐时才取该行的 collection_id。"
+	wirelessPeerRouting       = " 核对 AP 双隧道、主备或同角色冲突用 wireless_ap_peers，须固定 collection_id、device_key、ap_key。"
+	wirelessRiskRouting       = " 看单批巡检风险先用 wireless_risk_summary 区分已观测和待核实项，缺证不能判断健康。"
+	wirelessEvidenceRouting   = " 用 wireless_controller_list 按 mgmt_ip 查授权控制器。查容量和剩余许可用 wireless_controller_get，缺值按未知报告。用 wireless_ap_list 按正整数 ap_id 或地址 ap_ip 定位 AP，传 inventory_only=true，按 unique=true 和 evidence_issues[].affected_fields 判断身份，单独影响 clients 的缺口不阻断定位。配置发现用 wireless_config_aps 与 wireless_config_services。核对配置与运行差异时，AP 用 wireless_ap_check，射频用 wireless_radio_check，广播用 wireless_service_check。弱信号名单用 wireless_client_list 传 weak=true。查认证会话用 wireless_auth_sessions，定位单个终端时传完整 MAC。终端先用 wireless_client_associations 查所有候选，唯一且无缺口再用 wireless_client_diagnose。用 wireless_risk_list 按 confirmation 查风险明细。复验用 wireless_assessment_list 选两次同范围巡检，再用 wireless_risk_compare 核对恢复证据，缺少历史数据不能判定健康。"
+	wirelessRouting           = " 明确查询整批历史模型时，用 wireless_collections、wireless_members 查批次及成员，固定 collection_id 和 device_key，用 wireless_model 读表。查询导入快照用 wireless_snapshot_list 和 wireless_snapshot_show 核对同范围的成员时间，时间不明、持平或交错时保留候选。快照内定位用 wireless_find、wireless_client，认证用 wireless_auth。查重复 IP、地址冲突和多个终端争用地址时用 wireless_conflicts。仅用户明确要求且获授权时用 wireless_collect_preview 核对单台控制器和必要维度，再以相同参数调用 wireless_collect，配置采集须单独授权。离线设计用 wireless_change_plan 和 wireless_change_show，设备写入由人工确认。"
+)
 
-const wirelessRouting = " 默认只读。按批次排障先用 wireless_collections、wireless_members，固定 collection_id 和 device_key，依次用 wireless_model 查 coverage、controller、clients、aps、radios 或认证表。按 MAC 或 IP 精确匹配，再按 ap_key 与 radio_id 逐步定位。核对观测时间、缺口和分页。证据不全时不能判定整机健康。查 lab 或其他环境的最新无线运行快照时，先用 wireless_snapshot_list 枚举，再用 wireless_snapshot_show 比较相同控制器范围的成员观测时间。报告选用的快照 ID、时间与缺测成员。列表顺序和摘要大小不能表示新旧。时间缺失、持平或交错时列出候选。将选定 ID 传给后续每个查询。定位终端优先用 MAC 或 IP 调用 wireless_find、wireless_client，认证用 wireless_auth。查重复 IP、地址冲突和多个终端争用地址时用 wireless_conflicts。默认隐藏账号、SSID 和 AP 名。仅在用户明确需要且 HTTP 请求获 sensitive_read 授权时传 include_sensitive=true。stdio 使用默认投影。仅在用户要求实时观测且具备相应授权时联机，实时查询、补采与监听必须用非空 select 限定控制器，不使用 all。整网采集和长期巡检交给运维人员。仅在用户明确授权补采配置后，指定单台控制器，先预览采集范围，再按相同参数采集。射频核对只选 access_points 和 configuration，广播核对再加 bss，按新批次复查。离线设计用 wireless_change_plan 和 wireless_change_show。设备写入由人工确认执行。"
+// An independent workflow cannot depend on an environment-wide grant or
+// on a sibling operation that the projected directory may have removed.
+var (
+	wirelessCollectionSelection = workflowPrompt{
+		"wireless_collection_selection", "为无线查询选择可用批次", "scope", "待查操作和可选的控制器键",
+		"仅离线读取已有证据。已指定 collection_id 时沿用，不换批次。否则用 wireless_collection_resolve，operation 填当前授权目录中目标查询去掉模块前缀后的短名。已限定控制器时保留 device_key。只有目标为风险汇总或风险明细且指定了具体规则时，才传相同的 rule 以限定所需维度。核对 rows 的覆盖、时间、缺口和 recommended，只有唯一 recommended=true 才沿用该行的 collection_id。按 next_offset 保留筛选翻页。没有推荐时列出可用候选和原因，不能按首行、批次名称或不同表的最新值拼成一次采集。",
+	}
+	wirelessAPRedundancy = workflowPrompt{
+		"wireless_ap_redundancy", "核对 AP 主备与冲突", "scope", "同批次的控制器键和 AP 键",
+		"仅在授权范围离线核对。将同一条 AP 记录的 collection_id、device_key 和 ap_key 传给 wireless_ap_peers。逐项报告已核实的角色、对端和观测时间，区分主备副本、同角色冲突与证据不足。名称相同、空闲登记或只有一侧可见都不能证明主备配对。不能由单台 AP 推断整台控制器的角色、主备切换或终端漫游。不要扩大查询范围。",
+	}
+	wirelessRiskTriage = workflowPrompt{
+		"wireless_risk_triage", "汇总当批无线风险", "scope", "固定采集批次和风险筛选",
+		"离线调用 wireless_risk_summary，固定 collection_id 和已给定的设备范围。按规则、级别、策略和核实状态汇报原始发现条数，保留同一规则的不同策略分组。按 next_offset 续页。需要筛选时用 confirmation=observed 或 confirmation=needs_verification。报告覆盖、观测时间和缺口。不要将告警数当作故障设备数，也不能从单批结果判断已恢复。",
+	}
+	wirelessRiskReview = workflowPrompt{
+		"wireless_risk_review", "复核两次无线巡检", "scope", "控制器范围或规则",
+		"用 wireless_assessment_list 离线选取同一授权范围的两次已保存巡检，缺少基线时说明无法复验。向 wireless_risk_compare 传入 before 和 after，保持设备和规则范围。按 next_offset 续页，分别汇报新增、持续、已恢复和不可比较的对象及原因。只有明确失败变为明确通过、身份和策略一致且所有必要观测均更新的 resolved 项才算该规则在后批恢复。对象消失、证据复用、策略变化和缺测都不能证明恢复。不得自动补采。",
+	}
+)
 
 var wirelessEvidenceWorkflows = []workflowPrompt{
-	{"wireless_station_evidence", "按采集批次排查终端", "target", "终端 IP 或 MAC", "从 wireless_controller_list 获取本次可见的控制器及终端维度的有效批次，保留最近失败及回退标记。用同一个 collection_id 调用 wireless_client_associations 查看候选。核实唯一关联后调用 wireless_client_diagnose，用 wireless_auth_sessions 按完整 MAC 核对授权 VLAN 与采样时间。缺证时列出缺失维度，不自行补采。"},
-	{"wireless_ap_evidence", "按控制器排查 AP", "scope", "控制器或 AP 范围", "从 wireless_controller_list 选择控制器，用 wireless_controller_get 复核批次和设备键。用 wireless_ap_list 查 AP，按同一 collection_id、device_key 和 ap_key 调用 wireless_ap_get、wireless_radio_list 和 wireless_bss_list，必要时用 wireless_client_list 筛选弱信号终端。用相同批次和控制器的 wireless_config_aps、wireless_config_services 核对配置。用 wireless_ap_check 对账，按 presence 区分只出现在配置、只出现在运行表、两侧都有及未知。仅明确的 capwap=Idle 表示控制器报告空闲，未观测到不能推断离线。按 ap_key 与 radio_id 调用 wireless_radio_check，用 BSS 行的 bssid 作为 target 调用 wireless_service_check，不能用客户端 MAC 代替。逐项报告 match、mismatch、unknown、not_applicable 和来源。缺证时停止推断。需要补采时仅报告缺失维度及控制器范围，等待授权。按 next_offset 翻页，保留原筛选条件。"},
-	{"wireless_risk_review", "复核两次无线巡检", "scope", "控制器范围或规则", "用 wireless_assessment_list 选取同一范围的两次巡检。用 wireless_risk_list 查看对象和证据，再向 wireless_risk_compare 传入 before 和 after。分别汇报新增、持续、解除与不可比，说明缺测或策略变化。对象消失不能证明风险已解除。"},
+	{"wireless_station_evidence", "按采集批次排查终端", "target", "终端 IP 或 MAC",
+		"仅离线查询。指定控制器时用 wireless_controller_list 核实 device_key。未给批次时用 wireless_collection_resolve，operation=client.associations，限定同一设备范围，取唯一 recommended=true 的 collection_id。用完整 IP 或 MAC 作 target 调用 wireless_client_associations，按 next_offset 续页，保留原目标和同一授权范围内的全部候选。只有唯一且无缺口时，才在同批次用原目标调用 wireless_client_diagnose。已知完整 MAC 时可用 wireless_auth_sessions 独立核对授权 VLAN 和观测时间，认证记录不能证明已关联。缺测、多重关联或证据不可比时说明限制，不自行补采。"},
+	{"wireless_ap_evidence", "按控制器排查 AP", "scope", "控制器或 AP 范围",
+		"仅离线查询。已知控制器管理地址时用 wireless_controller_list 的 mgmt_ip 取得 device_key。已有批次时沿用，否则用 wireless_collection_resolve，operation=ap.list，沿用设备范围，取唯一 recommended=true 的 collection_id。用 wireless_ap_list 按正整数 ap_id 或 AP 地址 ap_ip 精确查找，编号只在控制器内有效。定位时传 inventory_only=true 仅读 AP 表，终端数留空。按 next_offset 保留原筛选续页。精确筛选后仅 unique=true 时下钻，核对 evidence_issues[].affected_fields，单独影响 clients 的缺口只使终端数未知。按 AP 所属的 device_key 用 wireless_controller_get 核对覆盖、容量和剩余许可。缺失的数值按未知报告。沿用同批次的 device_key 和 ap_key，用 wireless_ap_get、wireless_radio_list、wireless_bss_list 查实测，查弱信号名单时用 wireless_client_list 并传 weak=true。用 wireless_config_aps 和 wireless_config_services 看声明，wireless_ap_check 核对 presence，只有 capwap=Idle 才表示该时刻空闲。按 radio_id 用 wireless_radio_check 核对射频，取 BSS 行的完整 bssid 作 target 用 wireless_service_check 核对服务，不能用终端 MAC 替代。逐项报告 match、mismatch、unknown、not_applicable 和证据来源，不跨批拼接。"},
 }
 
 var wirelessWorkflows = []workflowPrompt{

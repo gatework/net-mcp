@@ -41,14 +41,14 @@ func TestWirelessScopedDirectory(t *testing.T) {
 	token := fixtureToken(t, socket, "bob", "--module", "wireless", "--permission", "read", "--scope", "site=west")
 	scoped := testSession(t, base+wirelessEndpoint, token.Secret)
 	names := sessionNames(t, scoped)
-	for _, id := range []string{"controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "radio_list", "bss_list", "client_list",
+	for _, id := range []string{"collection_resolve", "controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "ap_peers", "radio_list", "bss_list", "client_list",
 		"config_aps", "config_services", "radio_check", "service_check",
-		"client_associations", "client_diagnose", "auth_sessions", "assessment_list", "risk_list", "risk_compare"} {
+		"client_associations", "client_diagnose", "auth_sessions", "assessment_list", "risk_summary", "risk_list", "risk_compare"} {
 		if !slices.Contains(names, "wireless_"+id) {
 			t.Errorf("missing scoped tool %s", id)
 		}
 	}
-	checkPrompts(t.Context(), t, scoped, names, "wireless_", 3)
+	checkPrompts(t.Context(), t, scoped, names, "wireless_", 6)
 	for _, id := range []string{"wireless_refresh", "wireless_change_plan", "wireless_collect", "wireless_members", "wireless_current", "wireless_model"} {
 		if slices.Contains(names, id) {
 			t.Errorf("unexpected tool %s", id)
@@ -88,10 +88,10 @@ func TestWirelessScopedDirectory(t *testing.T) {
 	if doc["status"] != "partial" || doc["result"] != nil || !strings.Contains(denied.Content[0].(*mcp.TextContent).Text, "collection_unavailable") {
 		t.Fatal("out-of-scope response should look like an absent batch", doc)
 	}
-	for _, id := range []string{"config.aps", "config.services", "ap.check", "radio.check", "service.check"} {
+	for _, id := range []string{"config.aps", "config.services", "ap.check", "ap.peers", "radio.check", "service.check", "risk.summary"} {
 		args := map[string]any{"collection_id": batch.ID, "device_key": east}
 		switch id {
-		case "radio.check":
+		case "radio.check", "ap.peers":
 			args["ap_key"] = "unavailable-ap"
 		case "service.check":
 			args["target"] = "02:00:5e:20:00:11"
@@ -149,12 +149,17 @@ func publishSharedIP(t *testing.T, data, env string) {
 	at := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 	batch := environment.Collection{Module: "wireless", ID: "ip-conflict", Started: at, Finished: at}
 	for _, d := range wirelessControllers() {
+		ap := "Total number of APs: 1\nAP name: A\nAP ID: 7\nState: Run\nBackup type: Master\nModel: LAB\nSerial ID: LAB-ONE\nMAC address: 0200-5e20-0010\nIP address: 198.51.100.20\n"
 		raw := "Total number of clients: 2\n MAC address : 0200-0000-0010\n IPv4 address : 192.0.2.100\n AP name : A\n Radio ID : 1\n MAC address : 0200-0000-0020\n IPv4 address : 192.0.2.100\n AP name : B\n Radio ID : 1\n"
 		if d.Site == "east" {
+			ap = strings.Replace(ap, "Master", "Backup", 1)
 			raw = strings.ReplaceAll(raw, "0200-0000-", "0200-1234-")
 		}
-		c := capture.Capture{Host: d.Mgmt, Outputs: []capture.Output{{Command: h3c.CommandClients, Raw: raw, RecordedAt: at}}}
-		receipt := ops.Receipt(d, h3c.New(h3c.Options{}), []evidence.Dimension{wireless.DimensionClients}, c, cache.SourceCollected, nil)
+		c := capture.Capture{Host: d.Mgmt, Outputs: []capture.Output{
+			{Command: h3c.CommandClients, Raw: raw, RecordedAt: at},
+			{Command: h3c.CommandAccessPoints, Raw: ap, RecordedAt: at},
+		}}
+		receipt := ops.Receipt(d, h3c.New(h3c.Options{}), []evidence.Dimension{wireless.DimensionClients, wireless.DimensionAccessPoints}, c, cache.SourceCollected, nil)
 		batch.Devices = append(batch.Devices, environment.Member{Device: d, Capture: c, Receipt: receipt})
 	}
 	if err := environment.Publish(t.Context(), bootstrap.VersionedDir(data), env, batch); err != nil {
@@ -188,6 +193,9 @@ func checkSharedIP(t *testing.T, session *mcp.ClientSession, compact, managed bo
 			return invoke("netops_operation_read", obj{"operation": id, "arguments": args})
 		}
 		return invoke(strings.ReplaceAll(id, ".", "_"), args)
+	}
+	if managed {
+		checkWirelessSelectors(t, read, cache.DeviceKey(controllers[0], ""))
 	}
 	follow := func(reply *mcp.CallToolResult, id string) *mcp.CallToolResult {
 		t.Helper()
@@ -231,6 +239,54 @@ func checkSharedIP(t *testing.T, session *mcp.ClientSession, compact, managed bo
 		doc := diagnosis.StructuredContent.(obj)
 		if !reflect.DeepEqual(doc["result"], direct) || len(doc["next_actions"].([]any)) != 0 || diagnosis.Meta["gatework.dev/next_actions"] != nil {
 			t.Fatalf("offset %d lost the original IP conflict: %v", offset, doc)
+		}
+	}
+}
+
+// Only the western controller is authorized. The eastern controller has a
+// matching AP on a backup tunnel that must not affect the projected result.
+func checkWirelessSelectors(t *testing.T, read func(string, map[string]any) *mcp.CallToolResult, west string) {
+	t.Helper()
+	type obj = map[string]any
+	page := func(operation string, args obj) obj {
+		t.Helper()
+		doc := read("wireless."+operation, args).StructuredContent.(obj)
+		result, ok := doc["result"].(obj)
+		if !ok {
+			t.Fatalf("missing %s result: %v", operation, doc)
+		}
+		return result
+	}
+	one := func(operation string, args obj) obj {
+		t.Helper()
+		p := page(operation, args)
+		rows, _ := p["rows"].([]any)
+		if p["total"] != float64(1) || len(rows) != 1 {
+			t.Fatalf("expected one %s row: %v", operation, p)
+		}
+		return rows[0].(obj)
+	}
+	if one("controller.list", obj{"mgmt_ip": "192.0.2.10"})["device_key"] != west {
+		t.Fatal("incorrect management IP selection")
+	}
+	choice := one("collection.resolve", obj{"operation": "ap.list"})
+	if choice["devices"] != float64(1) || choice["collection_id"] != "ip-conflict" {
+		t.Fatalf("collection includes unauthorized controllers: %v", choice)
+	}
+	args := obj{"collection_id": "ip-conflict", "ap_id": 7, "ap_ip": "198.51.100.20", "inventory_only": true}
+	selected := page("ap.list", args)
+	if selected["unique"] != true || selected["total"] != float64(1) {
+		t.Fatalf("incorrect AP selection: %v", selected)
+	}
+	ap := selected["rows"].([]any)[0].(obj)["object"].(obj)
+	peer := one("ap.peers", obj{"collection_id": "ip-conflict", "device_key": west, "ap_key": ap["ap_key"]})
+	if peer["relation"] != "unverified" || peer["peer"] != nil {
+		t.Fatalf("hidden controller affected peer result: %v", peer)
+	}
+	for _, id := range []string{"risk.summary", "risk.list"} {
+		p := page(id, obj{"collection_id": "ip-conflict", "confirmation": "observed"})
+		if scope := p["scope"].(obj); scope["devices"] != float64(1) || scope["confirmation"] != "observed" {
+			t.Fatalf("%s changed scope: %v", id, scope)
 		}
 	}
 }
