@@ -1,6 +1,6 @@
 package server
 
-const fabricRouting = " 查询交换网络先明确快照类型和设备范围。找最新快照先用 fabric_snapshot_list 枚举候选，再用 fabric_snapshot_show 核对 configuration 或 runtime 各成员的 observed_at 和 time_basis。列表按 ID 排序，按同范围同类型的观测时间判断新旧，回报选中的快照 ID。时间缺失、相同或成员时间交错时列出候选和依据。全网巡检用 fabric_status 和 fabric_check，终端定位用 fabric_locate，端到端路径用 fabric_path，维护评估用 fabric_impact。资源分配先预览，恢复计划以执行回执为起点。列出缺少的证据。Motor 托管设备交给 Motor 审批，独立设备由运维人员按已审计划执行。"
+const fabricRouting = " 查询交换网络先明确快照类型和设备范围。找最新快照先用 fabric_snapshot_list 枚举候选，再用 fabric_snapshot_show 核对 configuration 或 runtime 各成员的 observed_at 和 time_basis。列表按 ID 排序，按同范围同类型的观测时间判断新旧，回报选中的快照 ID。时间缺失、相同或成员时间交错时列出候选和依据。固定快照状态核对用 fabric_status 和 fabric_check，终端定位用 fabric_locate，端到端路径用 fabric_path，维护评估用 fabric_impact。资源分配先预览，恢复计划以执行回执为起点。列出缺少的证据。Motor 托管设备交给 Motor 审批，独立设备由运维人员按已审计划执行。"
 
 var fabricWorkflows = []workflowPrompt{
 	{"fabric_inspect", "按快照巡检", "scope", "设备范围或快照 ID", "先明确配置巡检需要 configuration，还是运行巡检需要 runtime。fabric_snapshot_list 按 ID 排序，用 fabric_snapshot_show 核对同类型、同范围候选的成员、observed_at 和 time_basis。比较每个成员的观测时间，报告实际使用的快照 ID。缺少时间、时间打平或成员时间交错时列出各候选和依据。用 fabric_status、fabric_check 检查状态，差异用 fabric_diff，标明未覆盖的设备。"},
@@ -17,7 +17,7 @@ var fabricEvidenceWorkflows = []workflowPrompt{
 	{"fabric_frozen_endpoint", "定位端点接入", "subject", "采集批次、端点与转发域", "用 fabric_object_resolve 解析端点，用 fabric_endpoint_attachments 检查接入关系。按区域、VLAN 和 VRF 区分本地接入、对端学习和远端 VTEP，候选不唯一时列出缺少的条件。"},
 	{"fabric_frozen_segment", "检查逻辑网段", "scope", "采集批次、VNI 和 VLAN", "用 fabric_segment_inspect 核对 VLAN、VNI 和 SVI 的作用域，用 fabric_relation_list 检查映射。区分二层和三层，出现多种映射时用 fabric_evidence_explain 核对来源。"},
 	{"fabric_frozen_vpc", "检查双归属", "scope", "采集批次与 vPC 域", "用 fabric_vpc_inspect 查域、邻接与聚合成员，用 fabric_fact_list 核对两端的状态和一致性。分别记录对端缺证和已观察到的故障。"},
-	{"fabric_frozen_overlay", "核对覆盖网络", "scope", "采集批次与转发域", "分别用 fabric_evpn_route 和 fabric_nve_peer 核实路由及隧道对端。用 fabric_endpoint_attachments 对照接入证据。缺少证明时保留未知结论，不将不同批次拼成一个现场。"},
+	{"fabric_frozen_overlay", "核对覆盖网络", "scope", "采集批次与转发域", "用 fabric_peers_inspect 核对各层邻居，fabric_gateway_inspect 检查网关。分别用 fabric_evpn_route 和 fabric_nve_peer 核实路由及隧道对端。用 fabric_endpoint_attachments 对照接入证据。缺少证明时保留未知结论，不将不同批次拼成一个现场。"},
 	{"fabric_frozen_risk", "评估风险与复核恢复", "scope", "固定批次或两个评估 ID", "用 fabric_risk_list 和 fabric_risk_evaluate 核对已有判定，用 fabric_risk_explain 追溯单条规则，用 fabric_risk_compare 对比前后两个评估 ID。对同一对象和规则用 fabric_risk_recheck 复核。仅在同范围、可比的新正向观测支持时确认恢复，区分未知与通过。"},
 	{"fabric_frozen_diagnosis", "诊断故障和证据缺口", "scope", "采集批次和故障现象", "用 fabric_diagnose 梳理现有证据、缺口与建议补采范围。通过 fabric_evidence_explain 核实每条关键结论的证据引用。先报告已有结论，再列出待确认项，不自动采集。"},
 	{"fabric_frozen_preview", "预览变更影响", "scope", "同批次源设备、目标设备、变更和 VNI", "先用 fabric_object_resolve 确认同一批次的两个授权设备，用 fabric_change_preview 预览 VNI 映射或 SVI 网关增量。报告影响和缺少的前置条件。预览不保存意图、不授权下发。"},

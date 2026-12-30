@@ -41,7 +41,7 @@ func TestWirelessScopedDirectory(t *testing.T) {
 	token := fixtureToken(t, socket, "bob", "--module", "wireless", "--permission", "read", "--scope", "site=west")
 	scoped := testSession(t, base+wirelessEndpoint, token.Secret)
 	names := sessionNames(t, scoped)
-	for _, id := range []string{"collection_resolve", "controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "ap_peers", "radio_list", "bss_list", "client_list",
+	for _, id := range []string{"patrol", "collection_resolve", "controller_list", "controller_get", "ap_list", "ap_get", "ap_check", "ap_peers", "radio_list", "bss_list", "client_list",
 		"config_aps", "config_services", "radio_check", "service_check",
 		"client_associations", "client_diagnose", "auth_sessions", "assessment_list", "risk_summary", "risk_list", "risk_compare"} {
 		if !slices.Contains(names, "wireless_"+id) {

@@ -9,6 +9,7 @@
   "baseline.gaps": ["9fa41c824c311e82a1df3a8ff9f5e66b6c4c22923f22c3c310ffffcbaa19e038","sensitive_read","environment"],
   "baseline.members": ["c6dd758310720b891ae02a2440fcca1569e144986a8143bd478c0bdd16245afd","read","environment"],
   "baseline.model": ["bae7f5cca7dc77c85b0b9b659a7d8668b025ae4fe3d2f77248a54fccab1af2ef","sensitive_read","environment"],
+  "baseline.patrol": ["c12c2e6d668035a803625db21a0b8b86fba783be3aa1d1fbae571ab34ab94141","sensitive_read","environment"],
   "baseline.refresh.one": ["b2f3a2b3fcbb4695d8de359028da97bc9a464c13dd4a097dad414fb57e9025c6","collect","observation"],
   "baseline.rules": ["a548e739e195155e0779d3b46a94aef46450c67ed9f4a27930691d1fafe38e3c","read","environment"]
 }

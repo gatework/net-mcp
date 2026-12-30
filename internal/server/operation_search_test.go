@@ -82,6 +82,9 @@ func TestWirelessEvidenceRoutesInSuite(t *testing.T) {
 	}
 	idx := newOperationIndex(entries)
 	for _, tc := range []struct{ query, want string }{
+		{"查询无线AP主备隧道", "wireless.ap.peers"},
+		{"无线可用批次选择", "wireless.collection.resolve"},
+		{"无线风险汇总", "wireless.risk.summary"},
 		{"无线 AP 排障该用哪个采集批次", "wireless.collection.resolve"},
 		{"推荐无线可用批次", "wireless.collection.resolve"},
 		{"AP 排障用哪个批次", "wireless.collection.resolve"},
@@ -295,6 +298,39 @@ func TestErrorInventoryAndUplinkSearch(t *testing.T) {
 		result := idx.search(tc.query, 3)
 		if len(result.Matches) == 0 || result.Matches[0].Operation != tc.want || result.Clarification != "" {
 			t.Errorf("%s: expected %s without clarification, got %v", tc.query, tc.want, result)
+		}
+	}
+}
+
+func TestPatrolAndTargetedSearch(t *testing.T) {
+	t.Parallel()
+	ops := suite.Operations()
+	entries := make([]catalogEntry, len(ops))
+	for i, op := range ops {
+		entries[i] = catalogEntry{op: op}
+	}
+	idx := newOperationIndex(entries)
+	for _, tc := range []struct{ query, want string }{
+		{"防火墙访问策略匹配", "firemon.search"},
+		{"防火墙策略放行 UDP 53 吗", "firemon.search"},
+		{"防火墙允许 TCP 443 访问吗", "firemon.search"},
+		{"防火墙巡检", "firemon.patrol"},
+		{"防火墙关键流日常巡检", "firemon.patrol"},
+		{"Firemon 关注清单", "firemon.patrol"},
+		{"交接班全局巡检优先级", "netops.patrol"},
+		{"Fabric 日常巡检", "fabric.patrol"},
+		{"无线日常巡检", "wireless.patrol"},
+		{"DNS 日常巡检", "bam.patrol"},
+		{"基线日常巡检", "baseline.patrol"},
+		{"交换机日常巡检", "swtele.patrol"},
+	} {
+		got := idx.search(tc.query, 3)
+		var ids []string
+		for _, h := range got.Matches {
+			ids = append(ids, h.Operation)
+		}
+		if len(ids) == 0 || ids[0] != tc.want || got.Clarification != "" {
+			t.Errorf("%q: got %v, clarification %q, want %q", tc.query, ids, got.Clarification, tc.want)
 		}
 	}
 }

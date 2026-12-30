@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,7 +21,7 @@ import (
 
 func TestFabricAtomicEntrypoints(t *testing.T) {
 	t.Parallel()
-	for _, id := range []string{"fabric.bgp.peer", "fabric.fact.list", "fabric.risk.compare", "fabric.collect.preview", "fabric.collections", "fabric.change.preview", "fabric.risk.recheck", "fabric.refresh.one"} {
+	for _, id := range []string{"fabric.endpoint.lookup", "fabric.peers.inspect", "fabric.gateway.inspect", "fabric.route.lookup", "fabric.bgp.peer", "fabric.fact.list", "fabric.risk.compare", "fabric.collect.preview", "fabric.collections", "fabric.change.preview", "fabric.risk.recheck", "fabric.refresh.one"} {
 		e := catalogEntry{op: operator.Operation{ID: id, Effect: "read"}}
 		if got := e.entrypoint(); got != nativeName(id) {
 			t.Errorf("%s exposed as %s", id, got)
@@ -131,5 +132,51 @@ func TestFabricRefreshOneBindings(t *testing.T) {
 	}
 	if !errors.Is(collection.ValidateTargets(ctx, []device.Device{d}), operator.ErrDenied) {
 		t.Fatal("implicit configuration survived withdrawal")
+	}
+}
+
+func TestFabricTaskLookupGrants(t *testing.T) {
+	t.Parallel()
+	ops := fabric.OperationsForEnvironment("lab", "artifacts")
+	for _, name := range []string{"fabric.endpoint.lookup", "fabric.route.lookup"} {
+		for _, fields := range [][]string{nil, {"ip"}, {"mac"}, {"ip", "mac"}} {
+			g := argumentGrants{identityFields: map[string]bool{}, artifacts: true, export: true, wirelessSensitive: true}
+			for _, key := range fields {
+				g.identityFields[key] = true
+			}
+			index := slices.IndexFunc(ops, func(v operator.Operation) bool { return v.ID == name })
+			if index < 0 {
+				t.Fatal("missing operation", name)
+			}
+			original := ops[index]
+			projected, visible := g.project(original)
+			want := g.identityFields["ip"] || name == "fabric.endpoint.lookup" && g.identityFields["mac"]
+			if visible != want {
+				t.Fatalf("%s %v: visible=%v", name, fields, visible)
+			}
+			if !visible {
+				continue
+			}
+			raw, err := json.Marshal(projected.InputSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			validate := operator.InputValidator(projected.InputSchema)
+			base := map[string]any{"collection_id": "batch"}
+			if name == "fabric.route.lookup" {
+				base["vrf"] = "blue"
+			}
+			if validate(base) == nil {
+				t.Fatalf("empty lookup accepted %s", raw)
+			}
+			for key, value := range map[string]string{"ip": "192.0.2.8", "mac": "00:00:5e:00:53:01"} {
+				args := maps.Clone(base)
+				args[key] = value
+				allowed := g.identityFields[key] && (name == "fabric.endpoint.lookup" || key == "ip")
+				if (validate(args) == nil) != allowed || strings.Contains(string(raw), `"`+key+`"`) != allowed {
+					t.Fatalf("%s %v: %s grant mismatch %s", name, fields, key, raw)
+				}
+			}
+		}
 	}
 }

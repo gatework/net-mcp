@@ -11,7 +11,7 @@ LOCAL_ACTIONS = {"swtele_" + name for name in (
     "cache_import", "collect", "watch", "ledger_build", "ledger_backfill",
     "evidence_list", "evidence_show", "evidence_verify", "evidence_rebuild",
 )}
-MCP_ACTION_COUNT = 66
+MCP_ACTION_COUNT = 67
 MCP_ONLY = {"swtele_" + name for name in (
     "cache_import_preview", "collect_preview", "ledger_prune_preview", "settings_import_preview",
     "discover_export", "report_export", "topology_export", *(replay_checks.ACTIONS - {"reproject"}),
@@ -97,6 +97,22 @@ def handoffs():
     return jobs
 
 
+def verify_patrol(client, cli, env, records):
+    """MCP redacts subjects and uses its request clock. Compare the frozen ledger provenance."""
+    before, after = records[0]["batch"], records[-1]["batch"]
+    actual = client.call("swtele_patrol", {"before": before, "after": after})
+    expected = command(cli, env, "patrol", "--before", before, "--after", after)
+    page = actual["result"]
+    report, = page["reports"]
+    if not (actual["operation"] == "swtele.patrol" and actual["result_version"] == 1
+            and page["reports"] == expected["reports"] and page["total"] == expected["total"]
+            and report["module"] == "swtele" and report["selection"] == "pinned"
+            and report["before"] == before and report["after"] == after
+            and report["source"] == "swtele_ledger" and actual["evidence"] == [before, after]):
+        raise AssertionError("patrol did not retain the pinned ledger sources")
+    return actual["status"]
+
+
 def verify_actions(client, cli, env, records, actions=None):
     """Run after pinned-batch assertions. All catalog seed writes use the native fixture CLI."""
     native_catalog(cli, env)
@@ -114,7 +130,9 @@ def verify_actions(client, cli, env, records, actions=None):
                 raise AssertionError("scoped refresh must require the collect grant")
         elif effect not in {"read", "plan", "operator_cli"}:
             raise AssertionError(f"unexpected SWTele effect {effect} for {name}")
-    outcomes = {}
+    if effects.get("swtele_patrol") != "read":
+        raise AssertionError("patrol must be read-only")
+    outcomes = {"patrol": verify_patrol(client, cli, env, records)}
     for name, (args, fields) in read_actions(records).items():
         native = command(cli, env, *name.split("_"), *args, "--offline")
         resp = client.call("swtele_"+name, fields)

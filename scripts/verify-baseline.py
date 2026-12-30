@@ -197,6 +197,7 @@ def catalog(client, binary):
             return {"baseline_" + "_".join(path)}
         return set().union(*(walk(path + [n]) for n in names))
     actions = walk([])
+    require("baseline_patrol" in actions, "missing native patrol route")
     actions.remove("baseline_change")
     actions.remove("baseline_cache_import")
     actions.add("baseline_cache_import_preview")
@@ -462,6 +463,15 @@ def online(binary, cli, directory, fixture, source):
         initial = call(client, "collect", select=selected, export=True)
         require(initial["result"]["receipts"][0]["source"] == "collected" and initial["artifacts"], "expected real collection")
         reads = commands(directory).count("display current-configuration")
+        patrol = call(client, "patrol")
+        report, = patrol["result"]["reports"]
+        expected = native(cli, directory, "patrol")["result"]
+        require(patrol["operation"] == "baseline.patrol" and patrol["result_version"] == 1
+                and report == expected["reports"][0] and report["module"] == "baseline"
+                and report.get("after") and report["checked"] > 0 and not report["comparable"]
+                and "regular_pair_unverified" in report["gaps"] and patrol["evidence"] == [report["after"]]
+                and commands(directory).count("display current-configuration") == reads,
+                f"unverified or non-local baseline patrol: {report}")
         second = call(client, "collect", select=selected, **{"max-age":"10m"})
         require(second["result"]["receipts"][0]["source"] == "reused" and
                 reads == commands(directory).count("display current-configuration"), "fresh cache performed SSH")

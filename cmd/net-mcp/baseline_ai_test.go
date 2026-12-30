@@ -40,11 +40,11 @@ func TestBaselineAtomicDiscovery(t *testing.T) {
 		profile, allow string
 		count          int
 	}{
-		{"", "", 4}, {"", "sensitive_read", 11},
-		{"default", "sensitive_read,collect", 12},
-		{"compact", "sensitive_read", 11},
+		{"", "", 4}, {"", "sensitive_read", 12},
+		{"default", "sensitive_read,collect", 13},
+		{"compact", "sensitive_read", 12},
 		{"baseline-ai", "", 4}, {"baseline-ai", "collect", 5},
-		{"baseline-ai", "sensitive_read", 11}, {"baseline-ai", "sensitive_read,collect", 12},
+		{"baseline-ai", "sensitive_read", 12}, {"baseline-ai", "sensitive_read,collect", 13},
 	} {
 		ctx, s, _ := dialCatalog(t, tc.allow, tc.profile)
 		seen := map[string]bool{}
@@ -72,7 +72,7 @@ func TestBaselineAtomicDiscovery(t *testing.T) {
 		grants := strings.Split(tc.allow, ",")
 		sensitive := slices.Contains(grants, "sensitive_read")
 		if len(seen) != tc.count || size >= 64<<10 || !seen["baseline_rules"] ||
-			seen["baseline_assess"] != sensitive || seen["baseline_recheck"] != sensitive ||
+			seen["baseline_patrol"] != sensitive || seen["baseline_assess"] != sensitive || seen["baseline_recheck"] != sensitive ||
 			seen["baseline_refresh_one"] != slices.Contains(grants, "collect") || seen["baseline_collect"] || seen["baseline_check"] {
 			t.Fatalf("profile=%q size=%d tools=%v", tc.profile, size, seen)
 		}

@@ -13,6 +13,7 @@ import (
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/netops/v2/device"
 	"github.com/gatework/netops/v2/operator"
+	"github.com/gatework/netops/v2/patrol"
 	wireless "github.com/gatework/wireless/operator"
 )
 
@@ -115,12 +116,22 @@ func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.O
 		ref, _ := args["reference"].(string)
 		return m.authorizeReceipt(ctx, id, op, ref)
 	case "device_filter":
-		if op.ID == fabricCompliance {
-			return withComplianceFilter(ctx, id, op), ""
-		}
-		ctx = m.withDeviceFilter(ctx, id, op, rule.Permission)
+		return m.authorizeDeviceFilter(ctx, id, op, rule.Permission), ""
 	}
 	return ctx, ""
+}
+
+func (m *Managed) authorizeDeviceFilter(ctx context.Context, id Identity, op operator.Operation, permission string) context.Context {
+	if op.ID == m.module+".patrol" {
+		key := id.Policy.CatalogAccess(id.Token)
+		if key.Allows(m.module, permission, true) {
+			ctx = patrol.WithFullSchedule(ctx, m.module)
+		}
+	}
+	if op.ID == fabricCompliance {
+		return withComplianceFilter(ctx, id, op)
+	}
+	return m.withDeviceFilter(ctx, id, op, permission)
 }
 
 // Freeze the current inventory target and independently authorize the

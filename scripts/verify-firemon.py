@@ -393,10 +393,15 @@ def check_ai(binary, directory, env, snapshot):
             session = stdio_client.Session(process)
             names = set(session.catalog)
             require("firemon_search" in names and "netops_operation_run" in names, "missing stdio AI routes")
-            require(names <= {"firemon_search", "netops_operation_search", "netops_operation_read",
+            require(names == {"firemon_patrol", "firemon_search", "netops_operation_search", "netops_operation_read",
                               "netops_operation_run"}, "unrelated operation in AI catalog")
             def call(tool, args):
                 return session.rpc("tools/call", {"name": tool, "arguments": args})
+            patrol = call("firemon_patrol", {})["structuredContent"]
+            require_result(patrol, "firemon.patrol", 1)
+            report, = patrol["result"]["reports"]
+            require(report["after"] == snapshot and "targets_not_configured" in report["gaps"],
+                    "AI patrol lost the pinned import or invented business flows")
             flow = {**FLOW, "snapshot": snapshot}
             doc = call("firemon_search", flow)["structuredContent"]
             require_result(doc, "firemon.search", 5)
@@ -425,6 +430,31 @@ def check_ai(binary, directory, env, snapshot):
         for op in ("collect", "order_verify", "change_verify", "change_apply", "change_prepare", "change_execute"):
             client.denied("firemon_" + op, {})
     print("AI profile: scoped stdio and HTTP read + plan, blocked artifact and write routes", flush=True)
+
+
+def patrol_checks(client, binary, env, directory, snapshot):
+    path = lab_layout.config(directory) / "firemon" / "patrol.yml"
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    path.write_text("targets:\n  - name: private-flow\n" +
+                    "".join(f"    {k}: {v}\n" for k, v in FLOW.items()) + "    expected: allow\n")
+    doc = client.call("firemon_patrol", {})
+    require_result(doc, "firemon.patrol", 1)
+    p = subprocess.run([binary, "patrol", "--json"], cwd=directory, env=env,
+                       text=True, capture_output=True, timeout=30)
+    ref = json.loads(p.stdout)
+    require(doc["status"] == ref["status"] == "partial" and p.returncode == 1,
+            "imported configuration falsely represented as live evidence")
+    report, = doc["result"]["reports"]
+    require(report["after"] == snapshot and not report["comparable"] and "import_time_only" in report["gaps"],
+            "missing fixed import provenance")
+    flow, = [i for i in doc["result"]["items"] if i["rule"] == "access.allow"]
+    expected, = [i for i in ref["result"]["items"] if i["rule"] == "access.allow"]
+    require(flow == {**expected, "subject":"Flow-1"} and expected["subject"] == "private-flow"
+            and flow["status"] == "fail" and flow["change"] == "incomparable"
+            and flow["evidence"] == [snapshot] and "private-flow" not in json.dumps(doc),
+            "patrol did not preserve the offline rule 22 denial")
+    bad = client.send("tools/call", {"name":"firemon_patrol", "arguments":{"after":snapshot}})
+    require(bad.get("isError"), "patrol accepted a half-pinned pair")
 
 
 def http_comparison(client, binaries, snapshot, artifacts):
@@ -684,6 +714,7 @@ def main():
             for binary in dict.fromkeys((primary, current)):
                 print(f"Checking HTTP against {binary}", flush=True)
                 compare_offline(client, binary, env, directory, snapshot, artifacts)
+            patrol_checks(client, current, env, directory, snapshot)
             check_layout(client, directory, snapshot, artifacts)
             http_comparison(client, binaries, snapshot, artifacts)
             cloud_comparison(client, current, env, directory, artifacts)

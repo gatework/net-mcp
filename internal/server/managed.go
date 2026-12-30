@@ -387,6 +387,9 @@ func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[st
 			return nil, operator.ErrDenied
 		}
 		ctx = scoped
+		if op.ID == overviewID {
+			ctx = m.patrolContext(ctx, id)
+		}
 	}
 	if op.ID == "netops.describe" {
 		var scoped bool

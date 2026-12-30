@@ -29,8 +29,12 @@ func (m *Managed) catalogArguments(key security.CatalogAccess) argumentGrants {
 	}
 }
 
+func fabricLookup(id string) bool {
+	return id == "fabric.object.resolve" || id == "fabric.endpoint.lookup" || id == "fabric.route.receipts" || id == "fabric.route.lookup"
+}
+
 func (g argumentGrants) allows(op operator.Operation, key string) bool {
-	if op.ID == "fabric.object.resolve" {
+	if fabricLookup(op.ID) {
 		switch key {
 		case "ip", "mac":
 			return g.identityFields[key]
@@ -45,7 +49,7 @@ func (g argumentGrants) allows(op operator.Operation, key string) bool {
 }
 
 func (g argumentGrants) project(op operator.Operation) (operator.Operation, bool) {
-	if op.ID != "fabric.object.resolve" && g.export && g.artifacts && g.wirelessSensitive {
+	if !fabricLookup(op.ID) && g.export && g.artifacts && g.wirelessSensitive {
 		return op, true
 	}
 	props, _ := op.InputSchema["properties"].(map[string]any)
@@ -87,7 +91,7 @@ func (g argumentGrants) project(op operator.Operation) (operator.Operation, bool
 	if node, ok := schema["not"].(map[string]any); ok {
 		if !availableInputs(node, hidden) {
 			delete(schema, "not")
-		} else if op.ID == "fabric.object.resolve" {
+		} else if fabricLookup(op.ID) {
 			// A prohibited combination that mentions a withheld lookup
 			// key is unreachable. Never leak hidden fields via schema logic.
 			if choices, ok := node["anyOf"].([]any); ok {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -22,42 +24,11 @@ func registerFabricGuides(srv *mcp.Server, items []capability) {
 	var examples []example
 	risk := false
 	for _, c := range items {
-		if !usesFabricIdentity(c.Operation) {
+		if c.Operation == overviewID || !usesFabricIdentity(c.Operation) {
 			continue
 		}
-		args := map[string]any{"collection_id": "collection-id"}
-		switch c.Operation {
-		case "fabric.collections":
-			args = map[string]any{}
-		case fabricCompliance:
-			args = map[string]any{"fabric_collection_id": "fabric-batch", "baseline_collection_id": "baseline-batch", "subject_id": "device-ref"}
-		case "fabric.baseline.evaluate", "fabric.baseline.explain", "fabric.intent.drift", "fabric.maintenance.assess":
-			args["subject_id"] = "device-ref"
-		case "fabric.retry.review":
-			args["previous_collection_id"] = "previous-batch"
-		case "fabric.region.evaluate":
-			args["region"], args["previous_collection_id"] = "west", "previous-batch"
-		case "fabric.path.trace":
-			args["source_id"], args["target_id"] = "source-endpoint-ref", "target-endpoint-ref"
-		case "fabric.risk.evaluate", "fabric.risk.list", "fabric.risk.explain":
-			if c.Operation == "fabric.risk.explain" {
-				args["subject_id"] = "peer-ref"
-			}
-			risk = true
-			args["rule_id"] = "fabric.nve_peer_down"
-		case "fabric.risk.compare", "fabric.risk.recheck":
-			args = map[string]any{"before": "older-evaluation-id", "after": "newer-evaluation-id"}
-			if c.Operation == "fabric.risk.recheck" {
-				args["subject_id"], args["rule_id"] = "peer-ref", "fabric.nve_peer_down"
-			}
-		case "fabric.evidence.explain":
-			args["evidence_id"] = "evidence-id"
-		case "fabric.collect.preview", "fabric.refresh.one":
-			args["subject_id"], args["dimension"] = "device-ref", []string{"vpc"}
-		case "fabric.change.preview":
-			args["change"], args["vni"] = "vlan_vni_add", 10001
-			args["source_id"], args["target_id"] = "source-object-id", "target-object-id"
-		}
+		args, hasRiskGuide := fabricExampleArgs(c)
+		risk = risk || hasRiskGuide
 		if c.Tool == readTool || c.Tool == runTool {
 			args = map[string]any{"operation": c.Operation, "arguments": args}
 		}
@@ -83,6 +54,57 @@ func registerFabricGuides(srv *mcp.Server, items []capability) {
 	}
 }
 
+func fabricExampleArgs(c capability) (map[string]any, bool) {
+	args := map[string]any{"collection_id": "collection-id"}
+	risk := false
+	switch c.Operation {
+	case "fabric.endpoint.lookup":
+		if slices.Contains(c.Inputs, "ip") {
+			args["ip"] = "192.0.2.8"
+		} else {
+			args["mac"] = "00:00:5e:00:53:01"
+		}
+	case "fabric.route.receipts":
+		delete(args, "collection_id")
+		args["ip"] = "192.0.2.8"
+	case "fabric.route.lookup":
+		args["collection_id"], args["ip"], args["vrf"] = "route-receipt-id", "192.0.2.8", "PROD"
+	case "fabric.gateway.inspect", "fabric.peers.inspect":
+		args["region"] = "west"
+	case "fabric.patrol", "fabric.collections":
+		args = map[string]any{}
+	case fabricCompliance:
+		args = map[string]any{"fabric_collection_id": "fabric-batch", "baseline_collection_id": "baseline-batch", "subject_id": "device-ref"}
+	case "fabric.baseline.evaluate", "fabric.baseline.explain", "fabric.intent.drift", "fabric.maintenance.assess":
+		args["subject_id"] = "device-ref"
+	case "fabric.retry.review":
+		args["previous_collection_id"] = "previous-batch"
+	case "fabric.region.evaluate":
+		args["region"], args["previous_collection_id"] = "west", "previous-batch"
+	case "fabric.path.trace":
+		args["source_id"], args["target_id"] = "source-endpoint-ref", "target-endpoint-ref"
+	case "fabric.risk.evaluate", "fabric.risk.list", "fabric.risk.explain":
+		if c.Operation == "fabric.risk.explain" {
+			args["subject_id"] = "peer-ref"
+		}
+		risk = true
+		args["rule_id"] = "fabric.nve_peer_down"
+	case "fabric.risk.compare", "fabric.risk.recheck":
+		args = map[string]any{"before": "older-evaluation-id", "after": "newer-evaluation-id"}
+		if c.Operation == "fabric.risk.recheck" {
+			args["subject_id"], args["rule_id"] = "peer-ref", "fabric.nve_peer_down"
+		}
+	case "fabric.evidence.explain":
+		args["evidence_id"] = "evidence-id"
+	case "fabric.collect.preview", "fabric.refresh.one":
+		args["subject_id"], args["dimension"] = "device-ref", []string{"vpc"}
+	case "fabric.change.preview":
+		args["change"], args["vni"] = "vlan_vni_add", 10001
+		args["source_id"], args["target_id"] = "source-object-id", "target-object-id"
+	}
+	return args, risk
+}
+
 func registerJSON(server *mcp.Server, uri, name, description string, value any) {
 	// Only validated schema fragments or static descriptors reach registration.
 	raw, err := json.Marshal(value)
@@ -103,7 +125,8 @@ func registerJSON(server *mcp.Server, uri, name, description string, value any) 
 // the typed page, envelope and every field name in tools/list. Serve the full
 // wire schema only for an operation in this authorized compact projection.
 func compactFabricSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation) {
-	if !fabricoperator.IsAtomic(op.ID) {
+	isPatrol := strings.HasSuffix(op.ID, ".patrol")
+	if !isPatrol && !fabricoperator.IsAtomic(op.ID) {
 		return
 	}
 	fields, _ := op.OutputSchema["properties"].(map[string]any)
@@ -114,7 +137,7 @@ func compactFabricSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation)
 	}
 	page, _ := variants[0].(map[string]any)
 	props, _ := page["properties"].(map[string]any)
-	if props["coverage"] == nil || props["gap_count"] == nil {
+	if !isPatrol && (props["coverage"] == nil || props["gap_count"] == nil) {
 		return
 	}
 	shape := maps.Clone(page)
@@ -136,7 +159,16 @@ func compactFabricSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation)
 		}
 	}
 	uri := "gatework://fabric/schemas/" + op.ID
+	if isPatrol {
+		uri = "gatework://patrol/schemas/" + op.ID
+	}
 	registerJSON(srv, uri, op.ID+" output schema", "当前授权操作的完整 JSON 输出契约。", tool.OutputSchema)
 	tool.Meta["gatework.dev/output_schema"] = uri
+	if isPatrol {
+		// The standard envelope already permits null on a transport failure.
+		// Keep one copy of its common fields and publish the full schema by URI.
+		tool.OutputSchema = operator.WithResultSchema(shape)
+		return
+	}
 	tool.OutputSchema = wireSchema(envelope)
 }

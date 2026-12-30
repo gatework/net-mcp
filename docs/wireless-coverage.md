@@ -1,6 +1,6 @@
 # Wireless CLI 与 MCP 覆盖
 
-`/mcp/wireless` 绑定当前环境的 H3C Comware 无线控制器（平台 `h3c_wireless`）。v0.24.0 的完整目录包含 70 个工具和 11 个工作流提示，覆盖 50 个原生 CLI 动作及批次证据查询。实际可用项由服务、角色和调用范围决定。设备变更均止于人工交接。
+`/mcp/wireless` 绑定当前环境的 H3C Comware 无线控制器（平台 `h3c_wireless`）。HTTP 完整目录包含 71 个工具和 11 个工作流提示，个人 stdio 完整目录包含 70 个工具和 10 个提示。两者对照 51 个原生 CLI 动作和 21 项批次证据查询验收。实际可用项由服务、角色和调用范围决定。设备变更均止于人工交接。
 
 普通查询默认只提供定位、诊断需要的设备键、MAC、IP、AP 编号、射频、VLAN、观测和缺口等字段。名称与账户仅在 HTTP 服务及调用者都有 Wireless 全环境 `sensitive_read` 权限、且本次明确传入 `include_sensitive: true` 时开放。该要求也适用于名称筛选与从工件读取变更目标。stdio 使用默认字段。固定批次模型与重投影不接受此开关。普通查询不提供设备原始命令、自由文本、账号扩展属性或本机路径。
 
@@ -26,6 +26,7 @@
 
 | 目标 | 工具 | 操作 |
 |---|---|---|
+| 日常巡检 | `wireless_patrol` | 仅读取授权范围，先看证据缺口和来源。手工对比时同时传 `before` 和 `after`。只有 `comparable=true` 时才判断变化，待核告警不能直接认定为业务中断 |
 | 确认数据范围 | `wireless_controller_list`、`wireless_controller_get` | 可按管理地址 `mgmt_ip` 精确找到控制器，用同一批次和 `device_key` 核对控制器容量和剩余许可，缺值时报告未知。最近尝试失败时说明回退及实际采样时间 |
 | 选择批次 | `wireless_collection_resolve` | 已指定批次时直接沿用，否则传授权查询短名（如 `operation=ap.list`），保留已知的 `device_key`。仅目标为 `risk.summary` 或 `risk.list` 时可传 `rule` 按该规则所需维度选批。只有唯一的 `recommended=true` 行可自动选取。其余情况报告覆盖、时间和 `reasons`，不混用多个批次或自动补采 |
 | 查配置 | `wireless_config_aps`、`wireless_config_services` | 固定批次和设备，区分 AP 声明、组成员、模板与静态认证链 |
@@ -57,7 +58,7 @@
 
 ## 固定版本验收
 
-使用 Wireless v0.31.0、netops-cli v0.24.0 和 net-mcp v0.24.0 验收 21 项查询，复核 `suite.lock.json` 与授权目录。使用对应 Wireless 源码的 `docs/inspect.md`、`docs/inspect-schema.json` 和 `docs/inspect-mcp.json` 核对字段与样例。独立构建在本仓库根目录执行。
+使用 Wireless v0.32.0、netops-cli v0.25.0 和 net-mcp v0.25.0 验收无线巡检及 21 项查询，复核 `suite.lock.json` 与授权目录。使用对应 Wireless 源码的 `docs/inspect.md`、`docs/inspect-schema.json` 和 `docs/inspect-mcp.json` 核对字段与样例。独立构建在本仓库根目录执行。
 
 ```sh
 export GOWORK=off

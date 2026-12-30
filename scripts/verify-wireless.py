@@ -177,6 +177,7 @@ def catalog(client, binary):
     inspect = {name.removeprefix("inspect_") for name in paths if name.startswith("inspect_")}
     require(inspect == ATOMIC, f"incomplete inspect directory: {sorted(inspect ^ ATOMIC)}")
     actions = {name for name in paths if not name.startswith("inspect_")}
+    require("patrol" in actions, "missing native patrol route")
     actions.remove("change")
     actions |= {"lookup", "change_plan", "change_show", "change_apply", "change_verify"}
     variants = {"collect_preview", "cache_import_preview", "settings_import_preview", "health_collect"}
@@ -455,6 +456,16 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
                 require(cli["result"].get(field) == page.get(field), f"{action}: different {field} from CLI")
         return page
 
+    patrol = call(client, "patrol", {"before": earlier, "after": later})
+    private_projection(patrol)
+    report, = patrol["result"]["reports"]
+    expected = native(binary, directory, ["patrol", "--before", earlier, "--after", later])["result"]
+    require(patrol["operation"] == "wireless.patrol" and patrol["result_version"] == 1
+            and patrol["evidence"] == [earlier, later] and patrol["result"]["reports"] == expected["reports"]
+            and report["module"] == "wireless" and report["selection"] == "pinned"
+            and report["source"] == "wireless_assessment" and report["checked"] == 1
+            and report["before"] == earlier and report["after"] == later,
+            f"unverified wireless patrol: {report}")
     controllers = read("controller.list")
     controller, = controllers["rows"]
     key = controller["device_key"]
@@ -482,6 +493,8 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
         require(selected.get("unique") and match["object"]["ap_key"] == obj["ap_key"] and match.get("clients") is None,
                 "precise AP selection changed identity or inferred a client count")
     peer, = read("ap.peers", **ap)["rows"]
+    require(peer["object"]["ap_key"] == ap["ap_key"] and peer["object"]["device_key"] == key,
+            "peer lookup changed the AP or controller")
     require(peer["relation"] == "unverified" and peer["peer"] is None and peer["included"],
             "a single controller does not establish a peer relationship")
     require(read("ap.get", **ap)["total"] == 1, "station AP not found")
