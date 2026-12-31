@@ -73,6 +73,12 @@ def captures(directory, generation, hosts, at, *, extra=None, fixture=None):
             "show ip route vrf all": 'IP Route Table for VRF "default"\n203.0.113.0/24, ubest/mbest: 1/0\n'
                                      '    *via 192.0.2.254, Eth1/48, [1/0], 1d, static',
         }
+        if host in HOSTS:
+            for port in ("Ethernet1/45", "Ethernet1/46", "port-channel101"):
+                tables["show interface"] += f"\n{port} is up\nadmin state is up, Dedicated Interface\n  Port mode is trunk"
+            tables["show port-channel summary"] = (
+                "Group Port-       Type     Protocol  Member Ports\n      Channel\n"
+                "101   Po101(SU)   Eth      LACP      Eth1/45(P)    Eth1/46(P)")
         if host == "127.0.0.1":
             # A complete NX-OS resource probe must contain both readings.
             tables["show system resources"] += "\nMemory usage: 1000K total, 400K used, 600K free"

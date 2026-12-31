@@ -360,7 +360,7 @@
   "swtele.health.collect": ["a39f93ea815ff9c47bb3ef58c4e8c5d0b9f2fea78050de89bfd3aa615ede2d82","collect","environment"],
   "swtele.health.live": ["0ba68db33adcae793d3d5e90081fafb84e24f5385fae873a20d5f798b6920061","collect","environment"],
   "swtele.history": ["d6fabdf2eeda7baa2cf5084221ed43d3fc1a6f27b8c8964fae3e551a979e139c","read","environment"],
-  "swtele.impact": ["9e1e5125bcc547e1310a2929cea636b70307ddcea74c641f09c394529a63e717","read","environment"],
+  "swtele.impact": ["3b6e63a6b0984c08b2cd4dda1b384e6e01ec7062f090d0ae47f6e019cdf25c13","read","environment"],
   "swtele.intent": ["68446133feeb34870db3bb109c1d4848956a95ed8647b0d0ed1eb463b7aa69c9","read","environment"],
   "swtele.inventory.add": ["5b7ae07eff1e275abb9a0a6c60f6e05e5bc5541834f755b5e7504620c33b58b6","operator_cli","environment"],
   "swtele.inventory.list": ["014dc8333587d8d4cc6edf9ff7d1d6c0228813f8c5ca0e8997f01e9916b55125","read","environment"],

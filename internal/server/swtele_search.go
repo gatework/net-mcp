@@ -21,7 +21,10 @@ var (
 	switchPatrol      = regexp.MustCompile(`\bpatrol\b|交接班|日常巡检|例行巡检|每日巡检|巡检总览`)
 	switchContext     = regexp.MustCompile(`swtele|交换(机|网|侧|拓扑|遥测|台账)|园区网|接入层|聚合口|聚合链路|聚合成员|堆叠|上联口|下联口|物理端口|园区链路|lldp|cdp|lacp|irf|eth-trunk|bridge-aggregation`)
 	switchDevice      = regexp.MustCompile(`\b[a-z0-9_-]*(sw|core|dist|access|edge)[-_a-z]*[0-9]+[a-z0-9_-]*\b|设备(名|键|编号|id)?[ =：:]+[a-z0-9_-]+`)
-	switchPort        = regexp.MustCompile(`(x?ge|gi|te|eth|ethernet|gigabitethernet|xe-?)\s*[0-9]+(/[0-9]+)+|(eth-trunk|bridge-aggregation|port-channel|po|bag[g]?)\s*[0-9]+`)
+	physicalPort      = regexp.MustCompile(`(x?ge|gi|te|eth|ethernet|gigabitethernet|xe-?)\s*[0-9]+(/[0-9]+)+`)
+	switchGroup       = regexp.MustCompile(`(eth-trunk|bridge-aggregation|port-channel|po|bag[g]?)\s*[0-9]+`)
+	switchPort        = regexp.MustCompile(physicalPort.String() + "|" + switchGroup.String())
+	oneMember         = regexp.MustCompile(`(拔|断|停|移除|摘|检修|维护)(掉|开|下)?(其中)?(一|1)(根|条|个|路)|逐根|逐个成员|单根|单条成员|each-member`)
 	otherNetwork      = regexp.MustCompile(`数据中心|机房布线|布线|spine|evpn|vxlan|vpc|无线|防火墙|基线|认证|准入|控制器|zabbix|netdisco|assurance|联合诊断|联合观测|ifindex|跨域|历史巡检|批次列表|上下线|反复掉线|实测管理状态|接线图|租户|802[.]1x|有线无线|跨模块`)
 	maintenanceIntent = regexp.MustCompile(`检修|维护|割接|停机|断电|下线|下电|重启前|拔掉|拔一|拔出|拔线|关停|停掉|摘掉|maintenance|准备停|能不能停|能否停`)
 	impactIntent      = regexp.MustCompile(`影响|波及|受损|中断范围|停哪些|impact`)
@@ -49,7 +52,8 @@ func (idx *operationIndex) routeSwitch(q string) (searchResult, bool) {
 	if !device && !port && !switchContext.MatchString(q) {
 		return result, false
 	}
-	maintenance := maintenanceIntent.MatchString(q)
+	member := oneMember.MatchString(q)
+	maintenance := maintenanceIntent.MatchString(q) || member
 	action := switchAction(q, maintenance, port)
 	if action == "" || preferFabricQuery(q, action, device, port) {
 		return result, false
@@ -64,7 +68,9 @@ func (idx *operationIndex) routeSwitch(q string) (searchResult, bool) {
 		if properties["maintenance"] == nil {
 			return result, true
 		}
-		hit.Description = "检修前传 maintenance=true，按目标设备和可选端口只读评估。" + hit.Description
+		hint, question := switchMaintenanceHint(q, member, properties["each-member"] != nil)
+		result.Clarification = question
+		hit.Description = hint + hit.Description
 	}
 	result.Matches = append(result.Matches, hit)
 	switch {
@@ -74,14 +80,31 @@ func (idx *operationIndex) routeSwitch(q string) (searchResult, bool) {
 		result.Clarification = "请提供需要回放的交换台账批次。"
 	case action == "collect.preview" && !device && !endpointTarget.MatchString(q) && !namedScope.MatchString(q):
 		result.Clarification = "请提供要预览的设备或已选范围。"
-	case action == "topology" || action == "situation" || action == "collect.preview" || action == "review":
+	case action == "triage" || action == "topology" || action == "situation" || action == "collect.preview" || action == "review":
 		return result, true
+	case action == "diagnose" && !device && !endpointTarget.MatchString(q):
+		result.Clarification = "请提供终端 IP、MAC 或交换机和端口。"
 	case !device && !endpointTarget.MatchString(q):
 		result.Clarification = "请提供交换机名称、设备 ID 或管理地址。"
 	case (action == "impact" || action == "port") && !port && portIntent.MatchString(q):
 		result.Clarification = "请确认具体端口名，区分聚合口和成员口。"
 	}
 	return result, true
+}
+
+func switchMaintenanceHint(q string, member, eachMember bool) (hint, question string) {
+	switch {
+	case physicalPort.MatchString(q):
+		return "传 maintenance=true，port 只填指定的物理成员口。", ""
+	case member && switchGroup.MatchString(q) && eachMember:
+		return "传 maintenance=true 和 each-member=true，port 填聚合组，逐根推演并列出差异。", ""
+	case member:
+		return "确定物理成员口后再传 maintenance=true 和 port。", "请提供具体物理成员口，避免误将整组移除。"
+	case switchGroup.MatchString(q):
+		return "传 maintenance=true，port 填聚合组，评估整组退出。", ""
+	default:
+		return "检修前传 maintenance=true，按目标设备和可选端口只读评估。", ""
+	}
 }
 
 func switchAction(q string, maintenance, port bool) string {
@@ -104,6 +127,10 @@ func switchAction(q string, maintenance, port bool) string {
 		return "topology"
 	case strings.Contains(q, "态势") || strings.Contains(q, "站点劣化"):
 		return "situation"
+	case strings.Contains(q, "值班交接"):
+		return "triage"
+	case strings.Contains(q, "终端丢包") && !gatewayIntent.MatchString(q) && !strings.Contains(q, "路径"):
+		return "diagnose"
 	case strings.Contains(q, "漂移"):
 		return "drift"
 	case strings.Contains(q, "配置意图") || strings.Contains(q, "允许哪些vlan"):

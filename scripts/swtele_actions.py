@@ -28,6 +28,7 @@ def verify_catalog(actions, tools):
     """Assert the complete allowlist even for an administrator with collect privileges."""
     expected = actions - LOCAL_ACTIONS
     # The duty command is published as a task, independent of its CLI alias.
+    expected.discard("swtele_maintenance")  # CLI shorthand for swtele_impact
     expected.remove("swtele_duty")
     expected.add("swtele_triage")
     public = expected | MCP_ONLY
@@ -269,6 +270,8 @@ def verify_switch_reads(client, cli, env, records):
         if name == "dependencies" and [r["state"] for r in actual["items"]] != ["confirmed"]:
             raise AssertionError("expected a single confirmed upstream link")
     verify_maintenance(client, cli, env, actions["impact"])
+    if "swtele_maintenance" in {row["path"].replace(" ", "_") for row in command(cli, env, "commands")["commands"]}:
+        verify_members(client, cli, env, actions["impact"], before)
     return outcomes
 
 
@@ -291,6 +294,32 @@ def verify_maintenance(client, cli, env, args):
     if (result["batch"] != args["batch"] or result["device_key"] != expected["device_key"]
             or "198.51.100." in json.dumps(result) or result["maintenance"]["service_verified"] is not False):
         raise AssertionError("key-only maintenance detail changed scope or exposed management data")
+
+
+def verify_members(client, cli, env, impact, before):
+    target, batch = impact["target"], impact["batch"]
+    opts = {"target": target, "port": "Po101", "batch": batch, "maintenance": True,
+            "each-member": True, "compare": before, "vlan": 171}
+    expected = command(cli, env, "maintenance", target, "Po101", "--batch", batch,
+                       "--each-member", "--compare", before, "--vlan", "171")
+    reply = client.call("swtele_impact", opts)
+    if reply["status"] != "partial" or reply["result"] != expected:
+        raise AssertionError("member simulation disagrees with the offline CLI")
+    model = expected["maintenance"]
+    rows = model["member_scenarios"]
+    if (model["object"] != "members" or model.get("service_verified") is not False
+            or model["comparison"] != "unverified" or not model["gaps"]
+            or len(rows) != 2 or {r["port"] for r in rows} != {"Ethernet1/45", "Ethernet1/46"}):
+        raise AssertionError("unverified peer or missing STP was taken as proof of redundancy")
+    action, = reply["next_actions"]
+    args = action["arguments"]
+    if (action["operation"] != "swtele.impact" or args.get("target") or args.get("each-member")
+            or args["device-key"] != expected["device_key"] or args["batch"] != batch
+            or args["port"] != rows[0]["port"] or args.get("vlan") != 171 or args.get("compare") != before):
+        raise AssertionError("member detail lost the original scope")
+    result = client.call("swtele_impact", args)["result"]
+    if "198.51.100." in json.dumps(result) or result["maintenance"]["object"] != "port":
+        raise AssertionError("member detail disclosed management information or withdrew the group")
 
 
 def verify_actions(client, cli, env, records, actions=None):

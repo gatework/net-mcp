@@ -31,6 +31,12 @@ python3 -B scripts/verify_suite.py --mode staged --pins /path/to/pins.json --bin
 - 查询 JSON 默认 `gatework.operation.v2`。旧解析器须同步升级，移除 `--json-contract`。迁移依据、回执状态和错误处理见 [迁移说明](migration.md)。固定批次不隐式刷新，`current` 的续页同时传 `offset` 与 `revision`。若返回 `revision_changed` 则重新读第一页。
 - 本地 `netops diagnose --collect` 先完成所有必需模块的预检。已有异常结论与证据保留。若 `result.collection_previews` 非空，本次没有开始采集。缩小范围，或按原筛选到 `/mcp/{module}` 调用 `{module}_collection_plan`，核实计划后再显式提交。控制面必须同时授权 `collect` 与 `collect_bulk`。任务恢复不会自动重发设备命令。
 
+## SWTele 检修契约
+
+`swtele.impact` 仍是环境级只读操作。指定 `maintenance=true` 与聚合组 `port` 会推演整组退出。同时传 `each-member=true` 可逐根推演，只有一个物理端口名时直接指定该端口。查询前检查工具声明，旧版没有逐成员参数时先确认物理成员。只读目标不唯一时用返回的设备键和批次继续，不能擅自选第一台。
+
+候选代码与固定的旧版模块并行验收时，`published_access` 仅记录正式依赖版本原有的操作指纹。只有构建信息匹配该版本且没有本地替换时才核对旧指纹。权限和范围始终按同一份声明核对。更新正式依赖并重新验收后删除该项，发布检查会拒绝残留的候选记录。
+
 ## 三、晋级和回滚
 
 1. 先发布共享规范，随后依赖从底向上合并和发布。每次升级在下游刷新实际 go.mod 和 go.sum，重新运行独立测试及套件校验。候选源码不能单仓直接依赖旧版共享库。

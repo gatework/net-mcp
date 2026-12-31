@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -25,6 +26,36 @@ func reviewedAccessRules(t *testing.T) map[string][]string {
 	var rules map[string][]string
 	if err := json.Unmarshal(data, &rules); err != nil {
 		t.Fatal(err)
+	}
+	// A candidate may still pin the previous published provider. Verify that
+	// exact version against its reviewed fingerprint. Local replacements and
+	// newer versions must match the candidate. Grants are never overridden.
+	var lock struct {
+		State     string                                              `json:"state"`
+		Published map[string]struct{ Module, Version, SHA256 string } `json:"published_access"`
+	}
+	data, err = os.ReadFile("../../suite.lock.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &lock); err != nil {
+		t.Fatal(err)
+	}
+	if lock.State == "candidate" && len(lock.Published) > 0 {
+		info, ok := debug.ReadBuildInfo()
+		if !ok {
+			t.Fatal("missing provider build information")
+		}
+		for _, dep := range info.Deps {
+			for id, previous := range lock.Published {
+				if dep.Path == "github.com/gatework/"+previous.Module && dep.Version == previous.Version && dep.Replace == nil {
+					if len(rules[id]) != 3 {
+						t.Fatalf("invalid reviewed access for %s", id)
+					}
+					rules[id][0] = previous.SHA256
+				}
+			}
+		}
 	}
 	return rules
 }

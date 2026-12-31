@@ -69,6 +69,11 @@ def validate(lock, *, release=False):
     check(lock["state"] in ("candidate", "release"), "unknown lock state")
     if release:
         check(lock["state"] == "release", "candidate lock cannot certify a release")
+    for op, old in lock.get("published_access", {}).items():
+        module = old["module"]
+        check(lock["state"] == "candidate" and op.startswith(module + ".")
+              and old["version"] == lock["baseline"][module]["version"]
+              and re.fullmatch("[a-f0-9]{64}", old["sha256"]), "invalid published access pin " + op)
     for name, commit in lock.get("candidate_bases", {}).items():
         check(lock["state"] == "candidate" and name in REPOS and re.fullmatch("[a-f0-9]{40}", commit),
               "invalid candidate base " + name)

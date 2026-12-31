@@ -87,7 +87,17 @@ class SuiteChecks(unittest.TestCase):
             gate.validate(lock, release=True)
         lock["state"] = "release"
         lock.pop("candidate_bases", None)
+        lock.pop("published_access", None)
         gate.validate(lock, release=True)
+        lock["published_access"] = {"swtele.impact": {"module": "swtele", "sha256": "a" * 64,
+                                                       "version": lock["baseline"]["swtele"]["version"]}}
+        with self.assertRaisesRegex(ValueError, "invalid published access pin"):
+            gate.validate(lock, release=True)
+        lock["state"] = "candidate"
+        gate.validate(lock)
+        lock["published_access"]["swtele.impact"]["version"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "invalid published access pin"):
+            gate.validate(lock)
 
     def test_unreviewed_binary(self):
         graph = gate.binary_graph(self.info, self.name, self.lock, "release", {})
