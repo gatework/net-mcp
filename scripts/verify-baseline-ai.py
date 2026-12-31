@@ -30,7 +30,7 @@ HISTORY = {"legacy": "config_resolved", "unbound": "insufficient_evidence",
            "claimed": "insufficient_evidence", "relabeled": "insufficient_evidence"}
 TOOLS = {"baseline_" + suffix for suffix in (
     "assess", "collections", "compare", "current", "diagnose", "findings", "gaps",
-    "members", "model", "patrol", "recheck", "refresh_one", "rules")}
+    "members", "model", "patrol", "review", "recheck", "refresh_one", "rules")}
 GOVERNANCE = {"baseline_standard_explain", "baseline_finding_repair_preview"}
 DISCOVERY = {"baseline_device_resolve", "baseline_sources"}
 REPORTS = {"baseline_report_list", "baseline_risk_compare"}
@@ -167,9 +167,9 @@ def exercise(send, schemas, directory, ids, native, personal, tools):
             operation = tool["_meta"]["gatework.dev/operation"]
             require(operation not in aliases, "duplicate operation")
             aliases[operation] = tool["name"]
-            if operation == "baseline.patrol":
+            if operation in {"baseline.patrol", "baseline.review"}:
                 uri = tool["_meta"]["gatework.dev/output_schema"]
-                require(uri == "gatework://patrol/schemas/baseline.patrol", "unexpected patrol schema reference")
+                require(uri == "gatework://patrol/schemas/" + operation, "unexpected schema reference")
                 resource, = send("resources/read", {"uri": uri})["contents"]
                 full = json.loads(resource["text"])["anyOf"][0]["properties"]
                 fields = full["result"]["anyOf"][0]["properties"]
@@ -215,6 +215,9 @@ def exercise(send, schemas, directory, ids, native, personal, tools):
     def invalid(name, **args):
         return call(name, reject=True, **args) in {"invalid_arguments", "revision_changed"}
 
+    review = call("review")
+    record(cases, "offline_review", review["operation"] == "baseline.review"
+           and not review["result"]["current_failures"] and not review["result"]["items"])
     patrol = call("patrol")
     report, = patrol["result"]["reports"]
     record(cases, "no_patrol_from_snapshot_alone", patrol["operation"] == "baseline.patrol"
@@ -441,7 +444,7 @@ def main():
             again, actual, max_http = exercise(client.send, client.tool_schemas(), directory, ids, native, False, tools)
             require(names == again and answers == actual, "HTTP and stdio business results diverged")
             cases.extend(names)
-            require(len(cases) == (41 if args.check_time_basis else 31) + (8 if DISCOVERY <= tools else 0) + (3 if GOVERNANCE <= tools else 0), f"business case inventory changed: {len(cases)}")
+            require(len(cases) == (42 if args.check_time_basis else 32) + (8 if DISCOVERY <= tools else 0) + (3 if GOVERNANCE <= tools else 0), f"business case inventory changed: {len(cases)}")
             result = {"status": "ok", "passed": len(cases), "cases": cases, "transports": ["cli", "stdio", "http"],
                       "max_structured_bytes": max(max_stdio, max_http)}
             if args.load:

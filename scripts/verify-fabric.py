@@ -436,6 +436,14 @@ def frozen_evidence(client, binary, directory, commands):
             and "regular_pair_unverified" in report["gaps"] and patrol["changes"] == 0,
             "one observation is not evidence of a regular change")
     pair = {"region":"dc1","before":previous["collection_id"],"after":batch,"detail":True,"limit":1}
+    review = client.call("fabric_review", {k:v for k,v in pair.items() if k!="detail"})
+    item, = review["result"]["items"]
+    require(item["service"]["status"] == "not_verified" and item["verification_steps"] and
+            item["after"] == batch and review["next_actions"], "missing handoff")
+    action = review["next_actions"][0]
+    require(action["operation"] == "fabric.review" and
+            client.call("fabric_review",action["arguments"])["result"]["items"][0]["subject_key"] == item["subject_key"],
+            "unable to replay scoped review")
     pinned = client.call("fabric_patrol",pair)["result"]
     report, = pinned["reports"]
     require(report.get("before")==pair["before"] and report.get("after")==batch and report["comparable"]

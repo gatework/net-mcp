@@ -355,7 +355,7 @@ def check_inspections(args, seed, tmp):
 
 
 def check_retrieval(retrieval):
-    for split, floors in {"development": (26, 26, 26, 2), "heldout": (19, 20, 22, 3)}.items():
+    for split, floors in {"development": (26, 26, 26, 2), "heldout": (22, 22, 24, 3)}.items():
         for metric, minimum in zip(("top1", "top3", "top10", "clarification"), floors):
             require(retrieval[split][metric] >= minimum, f"{split} {metric} fell below {minimum}")
         require(retrieval[split]["false_clarification"] == 0, f"{split}: asked for an unnecessary clarification")

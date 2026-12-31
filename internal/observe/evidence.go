@@ -133,7 +133,7 @@ func compareSnapshots(a, b Snapshot) response {
 		AssessmentChanged: a.Assessment != b.Assessment,
 		ProblemsBefore:    a.problemCount(), ProblemsAfter: b.problemCount(),
 	}
-	codes := slices.Concat(a.Issues, b.Issues)
+	codes := slices.Concat(a.Issues, b.Issues, recoveryGaps(a, b))
 	if a.QueriedAt.IsZero() || b.QueriedAt.IsZero() || !a.QueriedAt.Before(b.QueriedAt) {
 		codes = append(codes, "comparison_out_of_order")
 	}
@@ -224,4 +224,43 @@ func (r *Runtime) batches(ctx context.Context, path, module, before string, rows
 			return answer(page), nil
 		}
 	}
+}
+
+// A later request can return the same cached values. A transition to up
+// requires both sources to advance on the same bound interface.
+func recoveryGaps(a, b Snapshot) []string {
+	if b.Assessment != "observed_up" || a.Assessment == "observed_up" {
+		return nil
+	}
+	if a.Netdisco == nil || b.Netdisco == nil || a.Netdisco.IfIndex == nil || b.Netdisco.IfIndex == nil ||
+		*a.Netdisco.IfIndex != *b.Netdisco.IfIndex {
+		return []string{"interface_unverified"}
+	}
+	var gaps []string
+	if before, after := a.Netdisco.DiscoveredAt(), b.Netdisco.DiscoveredAt(); before.IsZero() || !after.After(before) {
+		gaps = append(gaps, "discovery_time_not_advanced")
+	}
+	left, right := a.linkSample(), b.linkSample()
+	if left == nil || right == nil || left.ItemID == "" || left.ItemID != right.ItemID {
+		gaps = append(gaps, "monitoring_identity_unverified")
+	} else if left.ObservedAt == nil || left.ObservedAt.IsZero() || right.ObservedAt == nil || !right.ObservedAt.After(*left.ObservedAt) {
+		gaps = append(gaps, "monitoring_time_not_advanced")
+	}
+	return gaps
+}
+
+func (s *Snapshot) linkSample() *sample {
+	if s.Zabbix == nil {
+		return nil
+	}
+	var found *sample
+	for n := range s.Zabbix.Samples {
+		if s.Zabbix.Samples[n].Role == "oper_status" {
+			if found != nil {
+				return nil
+			}
+			found = &s.Zabbix.Samples[n]
+		}
+	}
+	return found
 }

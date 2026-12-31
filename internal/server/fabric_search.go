@@ -155,6 +155,9 @@ func (q fabricText) maintenance() bool {
 }
 
 func (q fabricText) crossDomain() bool {
+	if q.has("fabric", "vxlan") && q.has("交换网和", "和交换网", "交换网与", "与交换网") {
+		return true
+	}
 	return q.has("跨域", "跨模块", "跨来源", "跨系统", "联合定位", "联查", "关联排查", "交换台账", "有线接入", "端到端", "全链路", "swtele", "监控", "策略快照", "防火墙", "安全策略", "firemon", "zabbix", "netdisco", "地址登记", "ipam", "bam", "无线接入")
 }
 
@@ -243,6 +246,9 @@ func (q fabricText) networkRoute(fabric, device, protocol, path bool, endpoints 
 }
 
 func (q fabricText) impactRoute() (string, []string) {
+	if q.has("哪些设备", "哪些交换机", "设备清单") {
+		return "", []string{"fabric.impact", "fabric.maintenance.assess"}
+	}
 	if q.has("布线", "连线", "物理拓扑") {
 		return "impact", []string{"fabric.impact", "fabric.workflow", "fabric.maintenance.assess"}
 	}
@@ -261,7 +267,7 @@ func (q fabricText) infrastructure(fabric, protocol, path bool) (string, []strin
 		return "", []string{"fabric.capacity"}
 	case q.has("影响", "受损"):
 		return q.impactRoute()
-	case q.has("拓扑", "连接图", "物理连接"):
+	case q.has("拓扑", "连接图", "物理连接", "接线图", "布线图"):
 		return "", []string{"fabric.topology"}
 	case q.has("下一跳", "最长前缀", "路由查询", "路由表") && !path:
 		return "", []string{"fabric.route.lookup"}
@@ -394,7 +400,7 @@ func fabricEndpointQuestion(q, task string, fields map[string]any) string {
 		case len(seen) == 0 || missingContext.MatchString(q):
 			return "请提供起点和终点的 " + raw + refs + "。"
 		case len(seen) == 1:
-			return "请补充另一端的地址，并确认起点和终点。"
+			return "请补充另一端的地址（对端 " + raw + refs + "），并确认起点和终点。"
 		case len(seen) > 2:
 			return "发现多个地址，请指定本次查询的起点和终点。"
 		}

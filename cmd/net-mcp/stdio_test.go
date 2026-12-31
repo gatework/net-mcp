@@ -76,7 +76,7 @@ func TestStdio(t *testing.T) {
 		t.Fatalf("registered %d of %d tools", len(names), len(want))
 	}
 	// Personal sessions retain the port workflow but do not offer the managed watch.
-	checkPrompts(ctx, t, s, names, "", 63)
+	checkPrompts(ctx, t, s, names, "", 64)
 	for _, tc := range []struct {
 		name    string
 		args    map[string]any
@@ -87,6 +87,8 @@ func TestStdio(t *testing.T) {
 		{"netops_locate", map[string]any{"target": "192.0.2.50", "environment": "test"}, "partial", false},
 		{"netops_diagnose", map[string]any{"target": "192.0.2.50", "environment": "test"}, "partial", false},
 		{"netops_diagnose", map[string]any{"target": "192.0.2.50", "collect": true}, "invalid", true},
+		{"netops_diagnose_endpoint", map[string]any{"target": "192.0.2.50", "environment": "test"}, "partial", false},
+		{"netops_diagnose_endpoint", map[string]any{"target": "192.0.2.50", "collect": true}, "invalid", true},
 		{"netops_locate", map[string]any{"target": "192.0.2.50", "script": "input"}, "invalid", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

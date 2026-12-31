@@ -382,9 +382,48 @@ func cleanActionList(node map[string]any, allow func(map[string]any) bool) bool 
 		delete(node, "next_actions")
 		return true
 	}
-	// The projector may also rewrite rows that it allows.
-	node["next_actions"] = slices.DeleteFunc(rows, func(x any) bool { return !allowedSuggestion(x, allow) })
-	return len(rows) != 0
+	// A handoff indexes the authorized envelope. Keep the relative order
+	// of surviving actions and translate their old indices in the same pass.
+	result, _ := node["result"].(map[string]any)
+	links, _ := result["handoffs"].([]any)
+	if len(links) == 0 {
+		node["next_actions"] = slices.DeleteFunc(rows, func(x any) bool { return !allowedSuggestion(x, allow) })
+		return len(rows) != 0
+	}
+	indices := make([]int, len(rows))
+	visible := rows[:0]
+	for i, row := range rows {
+		indices[i] = -1
+		if allowedSuggestion(row, allow) {
+			indices[i] = len(visible)
+			visible = append(visible, row)
+		}
+	}
+	clear(rows[len(visible):])
+	node["next_actions"] = visible
+	projectHandoffs(result, links, indices)
+	return true
+}
+
+func projectHandoffs(result map[string]any, links []any, indices []int) {
+	links = slices.DeleteFunc(links, func(v any) bool {
+		link, _ := v.(map[string]any)
+		field := "action_index"
+		if _, ok := link[field]; !ok {
+			field = "action" // Endpoint incident and current views.
+		}
+		n, ok := wireNumber(link[field])
+		if !ok || n < 0 || n >= float64(len(indices)) || n != float64(int(n)) || indices[int(n)] < 0 {
+			return true
+		}
+		link[field] = indices[int(n)]
+		return false
+	})
+	if len(links) == 0 {
+		delete(result, "handoffs")
+	} else {
+		result["handoffs"] = links
+	}
 }
 
 func operationAction(value any) bool {
@@ -414,7 +453,7 @@ func (m *Managed) invoke(ctx context.Context, op operator.Operation, args map[st
 			return nil, operator.ErrDenied
 		}
 		ctx = scoped
-		if op.ID == overviewID {
+		if isOverview(op.ID) {
 			ctx = m.patrolContext(ctx, id)
 		}
 	}

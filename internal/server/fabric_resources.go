@@ -24,7 +24,7 @@ func registerFabricGuides(srv *mcp.Server, items []capability) {
 	var examples []example
 	risk := false
 	for _, c := range items {
-		if c.Operation == overviewID || !usesFabricIdentity(c.Operation) {
+		if isOverview(c.Operation) || !usesFabricIdentity(c.Operation) {
 			continue
 		}
 		args, hasRiskGuide := fabricExampleArgs(c)
@@ -77,7 +77,7 @@ func fabricExampleArgs(c capability) (map[string]any, bool) {
 		args["collection_id"], args["ip"], args["vrf"] = "route-receipt-id", "192.0.2.8", "PROD"
 	case "fabric.gateway.inspect", "fabric.peers.inspect":
 		args["region"] = "west"
-	case "fabric.patrol", "fabric.collections":
+	case "fabric.review", "fabric.patrol", "fabric.collections":
 		args = map[string]any{}
 	case fabricCompliance:
 		args = map[string]any{"fabric_collection_id": "fabric-batch", "baseline_collection_id": "baseline-batch", "subject_id": "device-ref"}
@@ -127,23 +127,27 @@ func registerJSON(server *mcp.Server, uri, name, description string, value any) 
 	})
 }
 
-// Direct Fabric and patrol tools share nested evidence structures. Keep
+// Direct reports and network diagnostics share nested evidence structures. Keep
 // the typed page, envelope and every field name in tools/list. Serve the full
-// wire schema only for an operation visible in the current projection.
+// wire schema only for an operation in this authorized compact projection.
 func compactToolSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation) {
-	isPatrol := strings.HasSuffix(op.ID, ".patrol") || op.ID == switchReview
-	if !isPatrol && !fabricoperator.IsAtomic(op.ID) {
+	isReport := isSummary(op.ID)
+	diagnostic := op.ID == pathID || op.ID == endpointDiagnosis
+	if !isReport && !diagnostic && !fabricoperator.IsAtomic(op.ID) {
 		return
 	}
 	fields, _ := op.OutputSchema["properties"].(map[string]any)
 	result, _ := fields["result"].(map[string]any)
 	variants, _ := result["anyOf"].([]any)
-	if len(variants) == 0 {
+	if len(variants) != 2 {
 		return
 	}
 	page, _ := variants[0].(map[string]any)
 	props, _ := page["properties"].(map[string]any)
-	if !isPatrol && !workflowLookupID(op.ID) && (props["coverage"] == nil || props["gap_count"] == nil) {
+	if !isReport && !diagnostic && !workflowLookupID(op.ID) && (props["coverage"] == nil || props["gap_count"] == nil) {
+		return
+	}
+	if len(props) == 0 {
 		return
 	}
 	shape := maps.Clone(page)
@@ -169,23 +173,25 @@ func compactToolSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation) {
 			projected[key] = fields[key]
 		}
 	}
+	if diagnostic {
+		// Task envelopes also describe evidence and follow-up actions.
+		native := maps.Clone(fields)
+		native["result"] = projected["result"]
+		envelope["properties"] = native
+	}
 	uri := "gatework://fabric/schemas/" + op.ID
-	if isPatrol {
+	if isReport {
 		uri = "gatework://patrol/schemas/" + op.ID
+	} else if diagnostic {
+		uri = "gatework://netops/schemas/" + op.ID
 	}
 	registerJSON(srv, uri, op.ID+" output schema", "当前授权操作的完整 JSON 输出契约。", tool.OutputSchema)
 	tool.Meta["gatework.dev/output_schema"] = uri
-	if isPatrol {
-		// The standard envelope already permits null on a transport failure.
-		// Keep one copy of its common fields and publish the full schema by URI.
-		tool.OutputSchema = operator.WithResultSchema(shape)
-		return
-	}
 	// A failed dispatch has the same operation ID, a null result and
 	// result_version 1. The typed v1 envelope already covers that case.
 	// Older failure envelopes still need a separate branch on v2 routes.
 	version, _ := fields["result_version"].(map[string]any)
-	if version["const"] == 1 {
+	if !diagnostic && version["const"] == 1 {
 		tool.OutputSchema = envelope
 		return
 	}

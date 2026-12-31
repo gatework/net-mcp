@@ -8,15 +8,6 @@ import (
 const switchReview = "swtele.review"
 
 var (
-	endpointTarget    = regexp.MustCompile(`([0-9]{1,3}\.){3}[0-9]{1,3}|([0-9a-f]{2}[:-]){5}[0-9a-f]{2}|([0-9a-f]{4}[.-]){2}[0-9a-f]{4}|([0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|([0-9a-f]{1,4}:)*[0-9a-f]*::[0-9a-f:]+`)
-	gatewayIntent     = regexp.MustCompile(`网关|首跳|第一跳|gateway`)
-	accessSymptom     = regexp.MustCompile(`不能上网|上不[了去]|断网|掉线|不通|丢包|访问不了|无法访问|无法上网|没网|故障|中断|断连|连不上|断线|上不了网|网络异常|接入异常|排障|事发|不稳定|网络不通|时好时坏`)
-	explicitFabric    = regexp.MustCompile(`fabric|leaf|vtep|分布式网关|anycast|vni`)
-	missingScope      = regexp.MustCompile(`(重叠|重了|重复|同一个地址|两个|多个|不确定|不清楚|忘了).*(vrf|区域|站点|租户|园区)|(vrf|区域|站点|租户).*(重叠|不清楚|不确定|忘了|分不清|不知道)`)
-	missingBatch      = regexp.MustCompile(`(原来|之前|那|上个班|指定|固定|锁定|按).{0,8}((wireless|baseline|swtele|fabric) *)?(批次|两批|原批|那批|一批)|回放|重放|还原.*批次`)
-	namedBatch        = regexp.MustCompile(`(wireless|baseline|swtele|fabric)\s*=[a-z0-9]|批次\s*[a-z0-9_-]+|[a-z][a-z0-9_.-]*[-0-9][a-z0-9_.-]*\s*批次`)
-	mutatingIntent    = regexp.MustCompile(`变更|创建|新增|删除|更新|修改|部署|回滚|写入|批量`)
-	namedScope        = regexp.MustCompile(`(vrf|site|region|站点|园区)[ =：:]+[a-z0-9_-]+`)
 	switchRecovery    = regexp.MustCompile(`\breview\b|复盘|业务恢复|恢复验证|业务验证|恢复证据|(值班|故障|整改|交接)复核|交接步骤|是否恢复|恢复了吗|已恢复吗`)
 	switchPatrol      = regexp.MustCompile(`\bpatrol\b|交接班|日常巡检|例行巡检|每日巡检|巡检总览`)
 	switchContext     = regexp.MustCompile(`swtele|交换(机|网|侧|拓扑|遥测|台账)|园区网|接入层|聚合口|聚合链路|聚合成员|堆叠|上联口|下联口|物理端口|园区链路|lldp|cdp|lacp|irf|eth-trunk|bridge-aggregation`)

@@ -16,8 +16,9 @@ var guides = []struct {
 	anchor, routing string
 	workflows       []workflowPrompt
 }{
+	{"netops.review", " 复核故障恢复用 netops_review。分列配置、运行和业务验证。没有同目标端到端记录时保留待验证，交接步骤仅供人工执行。", nil},
 	{"netops.patrol", " 日常巡检或交接班先用 netops_patrol，报告授权范围、最近未完成轮次及证据中断，按严重度和已证影响安排处理。", []workflowPrompt{
-		{"netops_shift_review", "交接班巡检", "scope", "关注的业务范围", "先用 netops_patrol 读取授权范围。先列证据缺口，区分规则命中、影响待核实和证据不足。按业务严重度、已证影响和新增恶化排序。记录来源、两批 ID、范围和观测时间。需要下钻时用结果中的模块再次调用 netops_patrol，带 module 和 detail=true。只在 comparable 为真且该项 change 可比时描述变化。按返回的 next_action 复核，不据此核销。"},
+		{"netops_shift_review", "交接班巡检", "scope", "关注的业务范围", "先用 netops_patrol 读取授权范围。先列证据缺口，区分规则命中、影响待核实和证据不足。按业务严重度、已证影响和新增恶化排序。记录来源、两批 ID、范围和观测时间。需要下钻时用结果中的模块再次调用 netops_patrol，带 module 和 detail=true。只在 comparable 为真且该项 change 可比时描述变化。按返回的 next_action 下钻，不据此核销。优先用 result.handoffs 的 item_index、action_index 对应明细和 next_actions，按 mode=fixed 交接两批与对象。换身份时按原批次和授权线索人工重选，不能唯一匹配则停止。其他周期更新仅提示另行复核。"},
 	}},
 	{"fabric.patrol", " Fabric 日常变化先查 fabric_patrol，按 region 下钻，分清证据中断与故障。", nil},
 	{"fabric.peers.inspect", " 用 fabric_peers_inspect 检查 underlay 或 overlay 邻接，issues=true 包含待核。", nil},
@@ -60,6 +61,9 @@ var guides = []struct {
 		{"baseline_verify_configuration", "复验配置偏差", "finding_id", "原报告中的问题标识", baselineProof},
 	}},
 	{"bam.ip", bamRouting, bamWorkflows},
+	{endpointDiagnosis, " 单终端访问故障先用 netops_diagnose_endpoint 核对到第一跳的离线证据。事发时段用含时区的 from 和 until，网关候选不能证明业务恢复。", []workflowPrompt{
+		{"netops_endpoint_evidence", "分辨事发与当前的终端接入", "target", "终端 IP 或 MAC、事发时段和已知网络范围", "用 netops_diagnose_endpoint 核对接入、授权、上联和网关候选。缺目标或事发起止时间与时区时追问。from 和 until 成对使用 RFC3339。整批回放用 collection，不与时间混用。交接复验按 handoffs 的 action 下标读取 next_actions，只传原 target 和 recheck，先核对 verification.status，缺批或结论变化时停止，禁止改查最新批次。按批次和实采时间分列事发、当前、待核证据与下一步。配置、运行和业务分别陈述，不用当前端口倒推历史，不自动补采或访问外部服务。"},
+	}},
 	{"netops.locate", netopsRouting, netopsWorkflows},
 }
 

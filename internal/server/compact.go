@@ -47,12 +47,12 @@ func nativeName(id string) string {
 }
 
 func (e catalogEntry) direct() bool {
-	if strings.HasSuffix(e.op.ID, ".patrol") || e.op.ID == switchReview || e.atomicTool || fabricQuery(e.op.ID) || e.op.ID == fabricCompliance {
+	if isSummary(e.op.ID) || e.atomicTool || fabricQuery(e.op.ID) || e.op.ID == fabricCompliance {
 		return true
 	}
 	switch e.op.ID {
 	case "fabric.collection.plan", "fabric.collection.submit", "fabric.collection.status", "fabric.collection.cancel",
-		"assurance.port.observe", "assurance.endpoint.locate", "netops.port.check", "netops.diagnose", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
+		"assurance.port.observe", "assurance.endpoint.locate", "netops.port.check", "netops.diagnose", "netops.diagnose.endpoint", "netops.locate", "netops.path", "netops.check", "netops.inventory.list",
 		"wireless.find", "wireless.auth", "fabric.locate", "swtele.ledger.list",
 		"swtele.locate", "swtele.route", "baseline.check", "baseline.assess", "firemon.search", "bam.ip", "bam.dns.lookup":
 		return true
@@ -129,6 +129,9 @@ func compactServer(version string, entries []catalogEntry, audit catalogAudit) *
 		dir.add(e.op, e.entrypoint(), permission)
 		if e.direct() {
 			tool := toolDefinition(e.op, true)
+			// The operation ID is already in _meta. A duplicate title adds no
+			// information to a compact directory.
+			tool.Title = ""
 			compactToolSchema(srv, tool, e.op)
 			tool.Description += index.directHint(e.op.ID)
 			tool.Meta["gatework.dev/permission"] = permission
@@ -219,10 +222,11 @@ func (idx *operationIndex) dispatch(name string, audit catalogAudit) mcp.ToolHan
 		}
 		e, ok := idx.byID[input.Operation]
 		if !ok || (e.op.Effect == "read") != (name == readTool) || e.op.Effect == "deploy" {
-			if audit != nil && audit(ctx, input.Operation, "denied", "tool_unavailable") != nil {
-				return failure(ctx, id, "audit_unavailable"), nil //nolint:nilerr // Return a sanitized tool error for an uncommitted audit.
+			code := "tool_unavailable"
+			if audit != nil && audit(ctx, input.Operation, "denied", code) != nil {
+				code = "audit_unavailable"
 			}
-			return failure(ctx, id, "tool_unavailable"), nil
+			return failure(ctx, id, code), nil
 		}
 		inner := *req.Params
 		inner.Name, inner.Arguments = nativeName(e.op.ID), input.Arguments

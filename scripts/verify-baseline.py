@@ -597,6 +597,10 @@ def online(binary, cli, directory, fixture, source):
         initial = call(client, "collect", select=selected, export=True)
         require(initial["result"]["receipts"][0]["source"] == "collected" and initial["artifacts"], "expected real collection")
         reads = commands(directory).count("display current-configuration")
+        review = call(client, "review")
+        require(review["operation"] == "baseline.review" and all(
+            x["service"]["status"] == "not_verified" and x["verification_steps"] for x in review["result"]["items"]),
+            "configuration compliance cannot prove service recovery")
         patrol = call(client, "patrol")
         report, = patrol["result"]["reports"]
         expected = native(cli, directory, "patrol")["result"]
