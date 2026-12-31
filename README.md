@@ -1,6 +1,22 @@
 # net-mcp
 
-日常交班可从提示 `netops_shift_review` 或工具 `netops_patrol` 开始。只返回获权范围，优先核对证据中断，再查看确认异常和变化。通过 `<模块>_patrol` 下钻，基线需敏感读取权限。变化筛选示例为 `{"change":["new","worse"]}`。紧凑目录的完整输出定义见 `gatework://patrol/schemas/<模块>.patrol`。
+单终端上不了网或掉线时，在个人 stdio 或受管目录检索 `netops.diagnose.endpoint`，调用 `netops_diagnose_endpoint`。可用提示词 `netops_endpoint_evidence`。只读环境库。按终端 IP 或 MAC 查询当前，或按以下参数分别查看事发与当前。时间为含时区的左闭右开区间。只回放已知批次时，改用 `{"target":"192.0.2.71","collection":["swtele=incident-a"]}`。
+
+```json
+{"target":"192.0.2.71","gateway":"192.0.2.254","from":"2026-01-15T12:00:00Z","until":"2026-01-15T12:05:00Z"}
+```
+
+个人 stdio 经授权后启动 `net-mcp --allow ip,mac,hostname,interface_description`。受管身份还需 NetOps、SWTele、Wireless、Fabric、Baseline 全范围读取及以上明文字段授权。缺权限时隐藏操作。依次核对 `incident`、`current` 或 `replay` 中的批次、`usable`、配置与运行结论、`gaps` 和 `next_step`。网关候选不能证明实际默认路由或业务可达。业务保持 `not_verified`，外部端口联查需独立授权。单个物理口的认证复核使用另行授权的 `netops.access.check`。
+
+值班交接使用 `netops_review`。参数 `{"case":"endpoint"}`、`{"case":"dns"}`、`{"case":"monitor"}` 分别用于终端、域名和监控。通过获权的 `<模块>_review` 查看两批明细，使用同一授权上下文的 `subject_key` 和 `pins` 数组固定对象，如 `{"case":"endpoint","pins":["fabric=前批,后批,对象键"]}`。缺证时保留 `service.status=not_verified`，核对 `verification_steps`。工具不会触发补采、执行变更或核销。基线需要敏感读取权限，BAM 写入回执由人工使用 CLI 查阅。
+
+交接时按 `result.handoffs` 中从零开始的 `item_index`、`action_index` 对应本页明细和顶层 `next_actions`，优先用 `mode=fixed`。保留原动作的 `basis` 核对 BAM 和 Firemon 当时的判定条件。`case` 和 `module` 只能选一个。`pins` 仅用于工单，对象键使用原响应的 64 位小写十六进制串，可按 `模块=前批,后批,对象键,basis` 传递依据。遇到 `review_basis_changed` 时请另作重评。不可用空数组表示固定批次。
+
+紧凑目录将路径和终端诊断的嵌套证据结构放在授权资源中。可读取工具声明的 `_meta["gatework.dev/output_schema"]`，或用完整操作 ID 检索 `wire_output_schema`。
+
+`netops_operation_search` 可按指定来源限制候选。例如“今天只查无线巡检，不查防火墙”。只给排除项、并列多个模块或范围冲突时先澄清。请逐域查询，避免直接运行无筛选的总览。授权范围内没有匹配项时停止。运行 `python3 -B scripts/verify-scoped-intent.py --netops /path/to/netops --net-mcp /path/to/net-mcp` 可在一次性项目核验 CLI 空参数、六域排除组合、有限授权及 stdio / HTTP 行为。
+
+日常交班可从提示 `netops_shift_review` 或工具 `netops_patrol` 开始。只返回获权范围，优先核对证据中断，再查看确认异常和变化。通过 `<模块>_patrol` 下钻，基线需敏感读取权限。变化筛选示例为 `{"change":["new","worse"]}`。紧凑目录和 `baseline-ai` 目录的巡检与复核工具可按 `_meta["gatework.dev/output_schema"]` 读取完整输出定义，例如 `gatework://patrol/schemas/baseline.review`。
 
 [套件版本、能力发现、兼容性与回滚](docs/suite-contracts.md)
 

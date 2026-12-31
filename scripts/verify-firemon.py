@@ -393,7 +393,7 @@ def check_ai(binary, directory, env, snapshot):
             session = stdio_client.Session(process)
             names = set(session.catalog)
             require("firemon_search" in names and "netops_operation_run" in names, "missing stdio AI routes")
-            require(names == {"firemon_patrol", "firemon_search", "netops_operation_search", "netops_operation_read",
+            require(names == {"firemon_review", "firemon_patrol", "firemon_search", "netops_operation_search", "netops_operation_read",
                               "netops_operation_run"}, "unrelated operation in AI catalog")
             def call(tool, args):
                 return session.rpc("tools/call", {"name": tool, "arguments": args})
@@ -437,6 +437,8 @@ def patrol_checks(client, binary, env, directory, snapshot):
     path.parent.mkdir(mode=0o700, exist_ok=True)
     path.write_text("targets:\n  - name: private-flow\n" +
                     "".join(f"    {k}: {v}\n" for k, v in FLOW.items()) + "    expected: allow\n")
+    review = client.call("firemon_review", {})
+    require(review["result"]["items"] and all(i["service"]["status"]=="not_verified" for i in review["result"]["items"]), "policy mistaken for service state")
     doc = client.call("firemon_patrol", {})
     require_result(doc, "firemon.patrol", 1)
     p = subprocess.run([binary, "patrol", "--json"], cwd=directory, env=env,

@@ -135,7 +135,7 @@ func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.O
 }
 
 func (m *Managed) authorizeDeviceFilter(ctx context.Context, id Identity, op operator.Operation, permission string) context.Context {
-	if op.ID == m.module+".patrol" {
+	if op.ID == m.module+".patrol" || op.ID == m.module+".review" {
 		key := id.Policy.CatalogAccess(id.Token)
 		if key.Allows(m.module, permission, true) {
 			ctx = patrol.WithFullSchedule(ctx, m.module)

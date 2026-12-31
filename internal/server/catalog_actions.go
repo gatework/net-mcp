@@ -135,6 +135,11 @@ func (e catalogEntry) followup(row, original map[string]any) (catalogAction, boo
 		args[k] = v
 	}
 	for _, k := range []string{"environment", "snapshot", "batch", "collection", "reference", "select", "exclude", "dimension"} {
+		// Endpoint rechecks already contain the original selection. Adding
+		// filters would turn an exact handoff into a different request.
+		if e.op.ID == endpointDiagnosis && args["recheck"] != nil && k != "environment" {
+			continue
+		}
 		if value, ok := original[k]; ok && props[k] != nil && args[k] == nil {
 			args[k] = value
 		}
@@ -167,6 +172,13 @@ func validationReason(op operator.Operation, properties map[string]any, err erro
 		for key := range inputs[0] {
 			if _, ok := properties[key]; !ok {
 				return "", "unknown_field"
+			}
+		}
+		if op.ID == "netops.review" {
+			for _, key := range []string{"pins", "case"} {
+				if _, present := inputs[0][key]; present && properties[key] != nil {
+					return key, reason
+				}
 			}
 		}
 		required, _ := op.InputSchema["required"].([]string)

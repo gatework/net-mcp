@@ -73,11 +73,11 @@ func TestBaselineAtomicDiscovery(t *testing.T) {
 		profile, allow string
 		count          int
 	}{
-		{"", "", 4}, {"", "sensitive_read", 12 + extra},
-		{"default", "sensitive_read,collect", 13 + extra},
-		{"compact", "sensitive_read", 12 + extra},
+		{"", "", 4}, {"", "sensitive_read", 13 + extra},
+		{"default", "sensitive_read,collect", 14 + extra},
+		{"compact", "sensitive_read", 13 + extra},
 		{"baseline-ai", "", 4}, {"baseline-ai", "collect", 5},
-		{"baseline-ai", "sensitive_read", 12 + extra}, {"baseline-ai", "sensitive_read,collect", 13 + extra},
+		{"baseline-ai", "sensitive_read", 13 + extra}, {"baseline-ai", "sensitive_read,collect", 14 + extra},
 	} {
 		ctx, s, _ := dialCatalog(t, tc.allow, tc.profile)
 		seen := map[string]bool{}
@@ -99,7 +99,7 @@ func TestBaselineAtomicDiscovery(t *testing.T) {
 				params.Cursor = page.NextCursor
 			}
 		}
-		const patrolURI = "gatework://patrol/schemas/baseline.patrol"
+		const schemaBase = "gatework://patrol/schemas/"
 		for tool, err := range s.Tools(ctx, nil) {
 			if err != nil {
 				t.Fatal(err)
@@ -117,8 +117,14 @@ func TestBaselineAtomicDiscovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tool.Name == "baseline_patrol" && tool.Meta["gatework.dev/output_schema"] != patrolURI {
-				t.Fatal("missing patrol schema reference")
+			if tool.Name == "baseline_patrol" || tool.Name == "baseline_review" {
+				uri := schemaBase + strings.Replace(tool.Name, "_", ".", 1)
+				if tool.Meta["gatework.dev/output_schema"] != uri {
+					t.Fatal("missing schema reference for", tool.Name)
+				}
+				if _, err := s.ReadResource(ctx, &mcp.ReadResourceParams{URI: uri}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			size += len(data)
 			prompt, err := json.Marshal(map[string]any{"name": tool.Name, "description": tool.Description, "inputSchema": tool.InputSchema})
@@ -131,8 +137,10 @@ func TestBaselineAtomicDiscovery(t *testing.T) {
 		grants := strings.Split(tc.allow, ",")
 		sensitive := slices.Contains(grants, "sensitive_read")
 		if !sensitive {
-			if _, err := s.ReadResource(ctx, &mcp.ReadResourceParams{URI: patrolURI}); err == nil {
-				t.Fatal("patrol schema was visible without sensitive_read")
+			for _, id := range []string{"baseline.patrol", "baseline.review"} {
+				if _, err := s.ReadResource(ctx, &mcp.ReadResourceParams{URI: schemaBase + id}); err == nil {
+					t.Fatal(id, "schema was visible without sensitive_read")
+				}
 			}
 		}
 		guide := s.InitializeResult().Instructions
@@ -142,7 +150,7 @@ func TestBaselineAtomicDiscovery(t *testing.T) {
 		}
 		if len(seen) != tc.count || size >= 80<<10 || inputSize >= 32<<10 || seen["baseline_report_list"] != (reports && sensitive) || seen["baseline_risk_compare"] != (reports && sensitive) || !seen["baseline_rules"] ||
 			seen["baseline_device_resolve"] != (discovery && sensitive) || seen["baseline_sources"] != (discovery && sensitive) ||
-			seen["baseline_standard_explain"] != (governance && sensitive) || seen["baseline_finding_repair_preview"] != (governance && sensitive) || seen["baseline_patrol"] != sensitive || seen["baseline_assess"] != sensitive || seen["baseline_recheck"] != sensitive ||
+			seen["baseline_standard_explain"] != (governance && sensitive) || seen["baseline_finding_repair_preview"] != (governance && sensitive) || seen["baseline_review"] != sensitive || seen["baseline_patrol"] != sensitive || seen["baseline_assess"] != sensitive || seen["baseline_recheck"] != sensitive ||
 			seen["baseline_refresh_one"] != slices.Contains(grants, "collect") || seen["baseline_collect"] || seen["baseline_check"] {
 			t.Fatalf("profile=%q size=%d tools=%v", tc.profile, size, seen)
 		}

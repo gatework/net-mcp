@@ -30,6 +30,13 @@ def cli(binary, directory, env, *args):
 
 
 def patrol_checks(client, binary, directory, env):
+    for task in ("endpoint", "dns", "monitor"):
+        review = client.call("netops_review", {"case": task})
+        native = cli(binary, directory, env, "review", "--case", task)
+        require(review["result"]["case"] == task and review["result"]["handoff"]
+                and [r["module"] for r in native["result"]["reports"]] == [r["module"] for r in review["result"]["reports"]]
+                and all(i["service"]["status"] == "not_verified" and i["verification_steps"] for i in review["result"]["items"]),
+                "review must preserve scope and require end-to-end evidence")
     doc = client.call("netops_patrol", {})
     common["require_result"](doc, "netops.patrol", 1)
     data = doc["result"]
@@ -308,6 +315,8 @@ def exercise(args, directory):
                 ("check", ["check", "--select", "site=campus"], {"select": ["site=campus"]}),
                 ("diagnose", ["diagnose", SOURCE, "--collection", "swtele=swtele-fixture"],
                  {"target": SOURCE, "collection": ["swtele=swtele-fixture"]}),
+                ("diagnose_endpoint", ["diagnose", "endpoint", SOURCE, "--collection", "swtele=swtele-fixture"],
+                 {"target": SOURCE, "collection": ["swtele=swtele-fixture"]}),
                 ("path", ["path", SOURCE, DEST, "--collection", "swtele=swtele-fixture"],
                  {"source": SOURCE, "destination": DEST, "collection": ["swtele=swtele-fixture"]}),
             ]:
@@ -327,6 +336,10 @@ def exercise(args, directory):
                     edge_key = actual["result"][0]["device_key"]
                 if key == "check":
                     require(any(r.get("rule") == "fixture.crc" for r in actual["result"]) and actual["issues"], "check lost its finding or missing controller coverage")
+                if key == "diagnose_endpoint":
+                    replay = actual["result"]["replay"]
+                    require([r["collection_id"] for r in replay["collections"]] == ["swtele-fixture"] and
+                            replay["service"] == "not_verified", "first-hop replay changed scope")
                 if key == "diagnose":
                     require([r["collection_id"] for r in actual["result"]["collections"]] == ["swtele-fixture"]
                             and not actual["next_actions"], "diagnosis left the pinned batch")

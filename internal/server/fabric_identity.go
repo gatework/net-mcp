@@ -18,24 +18,24 @@ import (
 const fabricCompliance = "netops.fabric.compliance"
 
 func fabricQuery(id string) bool {
-	return strings.HasPrefix(id, "fabric.") && (id == "fabric.patrol" || fabric.IsAtomic(id) || id == "fabric.collect.preview" || id == "fabric.collections")
+	return strings.HasPrefix(id, "fabric.") && (id == "fabric.patrol" || id == "fabric.review" || fabric.IsAtomic(id) || id == "fabric.collect.preview" || id == "fabric.collections")
 }
 
-// A review binds subject keys and subsequent pages to its caller. It does
-// not belong to the Fabric resource catalog.
+// Use one scoped key for direct review and authorized cross-module handoff.
+// Only Fabric operations participate in the separate Fabric resource catalog.
 func needsScopedCaller(id string) bool {
-	return usesFabricIdentity(id) || id == switchReview
+	return usesFabricIdentity(id) || isSummary(id)
 }
 
 func usesFabricIdentity(id string) bool {
-	return id == overviewID || fabricQuery(id) || id == fabricCompliance
+	return isOverview(id) || fabricQuery(id) || id == fabricCompliance
 }
 
 // Unprojected legacy reports may contain identifiers inside opaque vendor text.
 // Authorize the whole result before registration, never redact serialized JSON.
 func requiresFabricFields(id string) bool {
 	switch id {
-	case "netops.locate", "netops.diagnose", "netops.path", "netops.check", "netops.compare",
+	case "netops.locate", "netops.diagnose", "netops.diagnose.endpoint", "netops.path", "netops.check", "netops.compare",
 		"netops.change.show", "netops.change.verify":
 		return true
 	case "fabric.change.apply", "fabric.settings.import", "fabric.refresh", "fabric.current", "fabric.collections", "fabric.collect.preview":
@@ -87,9 +87,8 @@ func personalIdentity(ops []operator.Operation, grants operator.Grants) error {
 			caller := base
 			home, _ := os.UserHomeDir()
 			app := "fabric"
-			if item.ID == switchReview {
-				app = "swtele"
-				caller.Fields, caller.SensitiveRead = nil, false
+			if isSummary(item.ID) {
+				app, _, _ = strings.Cut(item.ID, ".")
 			}
 			env := bootstrap.Env{App: app, Home: home, Environ: bootstrap.Environ(os.Environ())}
 			name, _ := args["environment"].(string)
@@ -102,8 +101,12 @@ func personalIdentity(ops []operator.Operation, grants operator.Grants) error {
 			if err != nil {
 				return nil, err
 			}
-			if item.ID == overviewID {
+			if isOverview(item.ID) {
 				ctx = personalPatrol(ctx, ops, grants)
+			} else if app != "fabric" {
+				// The key must match the aggregate handoff. A direct summary
+				// does not inherit the Fabric grants used to scope that key.
+				scoped.Fields, scoped.SensitiveRead = nil, false
 			}
 			return item.Invoke(operator.WithCaller(ctx, scoped), args)
 		}
@@ -116,11 +119,17 @@ func (m *Managed) withFabricIdentity(ctx context.Context, id Identity) (context.
 		Actor: id.Token.Actor, TokenID: id.Token.ID, Environment: id.Token.Environment,
 		PolicyDigest: id.Policy.Digest(), Managed: true,
 	}
-	// SWTele review needs only a caller-bound identity for its subject keys.
-	if m.module != "swtele" {
-		key := id.Policy.CatalogAccess(id.Token)
-		caller.Fields = fabricFields(func(name string) bool { return m.ceiling[name] && key.Field(name) })
-		caller.SensitiveRead = m.ceiling["sensitive_read"] && key.Allows("fabric", "sensitive_read", true)
+	key := id.Policy.CatalogAccess(id.Token)
+	caller.Fields = fabricFields(func(name string) bool { return m.ceiling[name] && key.Field(name) })
+	caller.SensitiveRead = m.ceiling["sensitive_read"] && key.Allows("fabric", "sensitive_read", true)
+	scoped, err := m.store.WithCaller(ctx, caller)
+	if err != nil || m.module == "netops" || m.module == "fabric" {
+		return scoped, err
 	}
-	return m.store.WithCaller(ctx, caller)
+	bound, ok := operator.CallerFrom(scoped)
+	if !ok {
+		return ctx, operator.ErrDenied
+	}
+	bound.Fields, bound.SensitiveRead = nil, false
+	return operator.WithCaller(scoped, bound), nil
 }

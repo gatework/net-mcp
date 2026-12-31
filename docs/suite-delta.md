@@ -1,5 +1,44 @@
 # 托管访问契约逐项审查
 
+## v0.31.0 值班交接与终端诊断
+
+| 目录 | v0.30.0 | v0.31.0 | 既有指纹变化数 |
+|---|---:|---:|---:|
+| 托管访问声明 | 530 | 538 | 11 |
+| Baseline AI 托管 | 19 | 20 | 1 |
+| CLI | 544 | 552 | 11 |
+| 默认 stdio | 295 | 301 | 7 |
+| 完整 stdio | 300 | 306 | 7 |
+| Baseline AI stdio | 4 | 4 | 0 |
+
+既有操作均保留，权限和作用域不变。表中指纹取托管声明的前 12 位。Baseline AI 复用相同的基线声明。个人 stdio 目录按无额外授权统计。
+
+| 操作 | 旧托管指纹 | 新托管指纹 | 权限 | 范围 |
+|---|---|---|---|---|
+| `bam.patrol` | `2b7139335ec6` | `9ac1f13b3695` | `read` | `environment` |
+| `bam.receipt` | `新增` | `67c41002edd9` | `operator_cli` | `environment` |
+| `bam.review` | `新增` | `118a5e337656` | `read` | `environment` |
+| `baseline.patrol` | `ab56ee531cbe` | `a32ceb620a66` | `sensitive_read` | `environment` |
+| `baseline.review` | `新增` | `cc6c0a376f86` | `sensitive_read` | `environment` |
+| `fabric.patrol` | `ee5ccf37d4de` | `16d444013f1d` | `read` | `device_filter` |
+| `fabric.review` | `新增` | `5159b93141a4` | `read` | `device_filter` |
+| `firemon.patrol` | `85791f9f9624` | `e6c0fd4acf87` | `read` | `environment` |
+| `firemon.review` | `新增` | `416ec8d56d57` | `read` | `environment` |
+| `netops.check` | `f32d308e2ae2` | `9b78d944a034` | `read` | `device_filter` |
+| `netops.diagnose` | `654e0e927585` | `bd688a2a7765` | `read` | `diagnostic_sources` |
+| `netops.diagnose.endpoint` | `新增` | `507c205837c4` | `read` | `diagnostic_sources` |
+| `netops.path` | `c395a46c2551` | `498abcc20016` | `read` | `path_sources` |
+| `netops.patrol` | `39f68691cdbd` | `856e50b0ff11` | `read` | `patrol_sources` |
+| `netops.review` | `新增` | `2964fab908b0` | `read` | `patrol_sources` |
+| `swtele.patrol` | `beb461bf9c3a` | `c2744690ab00` | `read` | `environment` |
+| `swtele.review` | `0b7212ad7541` | `19f5c5cae65e` | `read` | `environment` |
+| `wireless.patrol` | `85f2e1c06c37` | `b6ff1969590f` | `read` | `device_filter` |
+| `wireless.review` | `新增` | `c6c8123147ae` | `read` | `device_filter` |
+
+`netops.review` 只复核已授权来源。基线复核需要 `sensitive_read`。Fabric 和 Wireless 按设备授权过滤。`bam.receipt` 仅向人工 CLI 交接。原动作带有 `basis` 时，复核必须保留该依据、前后批次与对象键。条件改变时停止，不能删除依据后自动重试。
+
+`netops.diagnose.endpoint` 需要 IP、MAC、主机名和接口描述字段授权。托管身份还需 NetOps、SWTele、Wireless、Fabric、Baseline 的完整读取权限。缺权时不显示该工具。接入或网关观测不能代替业务验证。升级后重新读取当前授权目录和结果定义，见[终端诊断及交接示例](../README.md)。
+
 ## v0.30.0 交换网络检修
 
 | 目录 | v0.29.0 | v0.30.0 | 既有指纹变化数 |

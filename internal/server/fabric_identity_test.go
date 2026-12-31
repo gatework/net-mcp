@@ -118,3 +118,76 @@ func TestPersonalCallerLifetime(t *testing.T) {
 		t.Fatal("persistent keys must be stable only within one permission scope")
 	}
 }
+
+func TestPersonalPatrolAndReviewShareScope(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, name := range []string{"GATEWORK_HOME", "GATEWORK_ENVIRONMENT", "GATEWORK_IDENTITY_KEY_FILE", "FABRIC_CONFIG"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("GATEWORK_CONFIG_HOME", filepath.Join(home, "conf"))
+	t.Setenv("GATEWORK_DATA_HOME", filepath.Join(home, "data"))
+	var expected []byte
+	var ops []operator.Operation
+	for _, module := range []string{"netops", "baseline", "swtele", "fabric", "wireless", "firemon", "bam"} {
+		for _, suffix := range []string{".patrol", ".review"} {
+			op := sampleOperation(module+suffix, "read")
+			op.Invoke = func(ctx context.Context, _ map[string]any) (map[string]any, error) {
+				c, ok := operator.CallerFrom(ctx)
+				if !ok || len(c.Key) != 32 || expected != nil && !bytes.Equal(expected, c.Key) {
+					t.Fatalf("scope mismatch in %s%s", module, suffix)
+				}
+				expected = c.Key
+				return nil, ctx.Err()
+			}
+			ops = append(ops, op)
+		}
+	}
+	if err := personalIdentity(ops, operator.Grants{"read": true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range ops {
+		if _, err := op.Invoke(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPersonalPatrolResolvesEntryEnvironment(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, name := range []string{"GATEWORK_HOME", "GATEWORK_ENVIRONMENT", "GATEWORK_IDENTITY_KEY_FILE"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("GATEWORK_CONFIG_HOME", filepath.Join(home, "conf"))
+	t.Setenv("GATEWORK_DATA_HOME", filepath.Join(home, "data"))
+	// A standalone app may have its own configured default. Do not look up
+	// unrelated Fabric configuration for a non-Fabric summary.
+	file := filepath.Join(home, "swtele.yml")
+	if err := os.WriteFile(file, []byte("environment: campus\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SWTELE_CONFIG", file)
+	t.Setenv("FABRIC_CONFIG", filepath.Join(home, "absent"))
+	ops := []operator.Operation{sampleOperation("swtele.patrol", "read"), sampleOperation("swtele.review", "read")}
+	var first []byte
+	for i := range ops {
+		ops[i].Invoke = func(ctx context.Context, _ map[string]any) (map[string]any, error) {
+			caller, ok := operator.CallerFrom(ctx)
+			if !ok || caller.Environment != "campus" || first != nil && !bytes.Equal(first, caller.Key) {
+				t.Fatal("wrong application scope")
+			}
+			first = caller.Key
+			return nil, ctx.Err()
+		}
+	}
+	if err := personalIdentity(ops, operator.Grants{"read": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ops[0].Invoke(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ops[1].Invoke(t.Context(), map[string]any{"environment": "campus"}); err != nil {
+		t.Fatal(err)
+	}
+}

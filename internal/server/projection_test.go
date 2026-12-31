@@ -80,18 +80,21 @@ actors:
 	if err != nil {
 		t.Fatal(err)
 	}
-	op := operator.Operation{ID: "netops.diagnose", Effect: "read"}
-	m := Managed{module: "netops", access: map[string]access{op.ID: {Permission: "read", Scope: "diagnostic_sources"}}, ceiling: map[string]bool{"ip": true, "mac": true, "hostname": true, "interface_description": true, "read": true}}
-	for _, actor := range []string{"complete", "masked", "limited", "path", "partial"} {
-		who := Identity{Policy: p, Token: security.Token{Limits: security.Limits{Fields: operator.IdentityFields()}, Actor: actor, Environment: "lab", ExpiresAt: time.Now().Add(time.Hour)}}
-		if m.visible(who, op) != (actor == "complete") {
-			t.Errorf("wrong coverage for %s", actor)
-		}
-		who.Token.Limits.Scope = []string{"id=ac1"}
-		if m.visible(who, op) {
-			t.Errorf("scoped token for %s saw unrestricted diagnosis", actor)
+	for _, id := range []string{"netops.diagnose", "netops.diagnose.endpoint"} {
+		op := operator.Operation{ID: id, Effect: "read"}
+		m := Managed{module: "netops", access: map[string]access{op.ID: {Permission: "read", Scope: "diagnostic_sources"}}, ceiling: map[string]bool{"ip": true, "mac": true, "hostname": true, "interface_description": true, "read": true}}
+		for _, actor := range []string{"complete", "masked", "limited", "path", "partial"} {
+			who := Identity{Policy: p, Token: security.Token{Limits: security.Limits{Fields: operator.IdentityFields()}, Actor: actor, Environment: "lab", ExpiresAt: time.Now().Add(time.Hour)}}
+			if m.visible(who, op) != (actor == "complete") {
+				t.Errorf("wrong coverage for %s", actor)
+			}
+			who.Token.Limits.Scope = []string{"id=ac1"}
+			if m.visible(who, op) {
+				t.Errorf("scoped token for %s saw unrestricted diagnosis", actor)
+			}
 		}
 	}
+
 }
 
 func TestPortSourcePermissions(t *testing.T) {

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/gatework/netops-cli/suite"
@@ -368,5 +369,139 @@ func TestCrossDomainAssessmentDiscovery(t *testing.T) {
 		if got.Clarification != "" || len(got.Matches) == 0 || got.Matches[0].Operation != "netops.check" {
 			t.Errorf("assessment query %q: %v", query, got)
 		}
+	}
+}
+
+func TestSearchOperatorLanguage(t *testing.T) {
+	t.Parallel()
+	var entries []catalogEntry
+	for _, op := range suite.Operations() {
+		entries = append(entries, catalogEntry{op: op})
+	}
+	idx := newOperationIndex(entries)
+	t.Run("original view requires its reference", func(t *testing.T) {
+		got := idx.search("带原诊断引用复验终端 192.0.2.33 当时的证据", 3)
+		if len(got.Matches) == 0 || got.Matches[0].Operation != endpointDiagnosis || !strings.Contains(got.Clarification, "recheck") {
+			t.Errorf("missing target-specific recheck guidance: %+v", got)
+		}
+	})
+	for _, tc := range []struct{ name, query, want string }{
+		{"published locations", "终端 192.0.2.11 昨天掉线了，先合并手里有线无线的位置证据", "netops.locate"},
+		{"dns zones", "内网 DNS 里指定视图 4 有哪些区域？", "bam.dns.zone.list"},
+		{"port auth", "检查单个物理口的接入认证和授权会话", "netops.access.check"},
+		{"overview", "汇总日常巡检", "netops.patrol"},
+		{"duty report changes", "早班配置基线巡检，请列出和上轮的差异", "baseline.patrol"},
+		{"duty report unavailable", "基线日常巡检，没有检查报告能算本班全部符合吗", "baseline.patrol"},
+		{"shift report", "开班巡检先看 Fabric，每页一条，按两批对照", "fabric.patrol"},
+		{"night shift", "夜班例检看无线", "wireless.patrol"},
+		{"risk summary at handoff", "交接时请看无线巡检风险汇总", "wireless.risk.summary"},
+		{"routine with guidance", "Fabric 例检列出前三项，留下每个对象的复核办法", "fabric.patrol"},
+		{"report as source", "用基线例检资料找出漏检设备", "baseline.coverage"},
+		{"routine by key", "用例检里的对象键复核 Fabric 两批状态", "fabric.review"},
+		{"focused after overview", "跨域工单稍后处理。先只复核 Fabric，两批之一已回收", "fabric.review"},
+		{"scoped overview", "跨域复核总览只看无线模块", "netops.review"},
+		{"domain page", "翻到 SWTele 巡检列表的下一页", "swtele.patrol"},
+		{"coverage not patrol", "从基线巡检资料找缺失的设备和检查项", "baseline.coverage"},
+		{"metric not patrol", "交换机端口反复上下线，先查历史巡检结果", "swtele.flap"},
+		{"duty report", "所有域合看，日巡简报", "netops.patrol"},
+		{"review by case", "上个班 DNS 故障复盘，需要交接", "netops.review"},
+		{"review by provider", "只复盘 BAM 的 DNS 交接记录", "bam.review"},
+		{"review business", "复查 Fabric 两次快照可以说业务正常吗", "fabric.review"},
+		{"monitor case", "监控工单请复核，留给接班人", "netops.review"},
+		{"dns with policy", "交班工单需要复核 DNS 与防火墙记录", "netops.review"},
+		{"endpoint multiple sources", "交接时再核终端掉线，无线和机房的证据齐吗", "netops.review"},
+		{"monitor evidence", "复查监控整改工单，实测与基线是否一致", "netops.review"},
+		{"single provider case", "交接复核只看无线模块的终端掉线", "wireless.review"},
+		{"domain routine", "Fabric 例行检查，两轮观测作对照", "fabric.patrol"},
+		{"overview scoped", "巡检总览只看无线模块", "netops.patrol"},
+		{"handover report", "给我无线例行巡检结果，交接未处理的故障", "wireless.patrol"},
+		{"handover check", "上一班留下的证据，接班复核", "netops.review"},
+		{"scoped review", "用对象标识复查 fabric 的故障", "fabric.review"},
+		{"first hop", "今天终端 192.0.2.33 网关不通，定位第一跳故障", endpointDiagnosis},
+		{"between endpoints", "核对 198.51.100.1 到 203.0.113.7 的逐跳路径和每一跳", "netops.path"},
+		{"evidence substitution", "重放 swtele=s1 和 wireless=w1 复核终端 192.0.2.14 到网关的状态，不要用交换机证据代替无线记录", endpointDiagnosis},
+		{"pinned access", "只回放 wireless=w1 和 swtele=s1 两批当时终端 192.0.2.45 到网关的状态", endpointDiagnosis},
+		{"domain patrol", "无线例行巡检的异常情况", "wireless.patrol"},
+		{"multiple sites", "新域名上线后部分网点打不开", "netops.review"},
+		{"unattributed", "终端反复断网，想查一下", "netops.review"},
+		{"missing pair", "Fabric 前后快照有一侧已回收", "fabric.review"},
+		{"overview review", "值班复核业务是否已恢复", "netops.review"},
+		{"domain handover", "夜班交接，域名切换后有用户打不开", "netops.review"},
+		{"endpoint handover", "终端间歇掉线，需要交接调查进度", "netops.review"},
+		{"service verification", "整改后监控恢复了没有", "netops.review"},
+		{"pinned verification", "用前后两批 Fabric 记录检查能否判定恢复", "fabric.review"},
+		{"domain review", "无线故障过后，业务恢复了吗", "wireless.review"},
+		{"risk recovery", "无线两批风险是否恢复", "wireless.risk.compare"},
+		{"risk comparison", "无线风险复验是否已恢复", "wireless.risk.compare"},
+		{"order review", "防火墙工单复核", "firemon.order.verify"},
+		{"discovery", "无线 AP 配置发现", "wireless.config.aps"},
+		{"locate", "查查这个 MAC 现在接哪儿，有线无线都找找", "netops.locate"},
+		{"path", "有线和 WiFi 两端连通要经过哪些设备", "netops.path"},
+		{"inventory", "资产清单里都有哪些交换机和控制器", "netops.inventory.list"},
+		{"flap", "交换机哪些接口频繁掉线", "swtele.flap"},
+		{"optics", "交换机有哪些端口的光功率不正常", "swtele.optics"},
+		{"roam", "无线终端切换历史", "wireless.roam"},
+		{"congestion", "哪些 AP 信道最拥挤", "wireless.rf"},
+		{"impact", "数据中心交换机下电影响哪些设备", "fabric.impact"},
+		{"topology", "机房里交换机的接线图", "fabric.topology"},
+		{"policy", "防火墙会拦截 TCP 流量吗", "firemon.search"},
+		{"archive", "列出防火墙的配置归档记录", "firemon.snapshot.list"},
+		{"coverage", "基线巡检还有哪些设备漏检了", "baseline.coverage"},
+		{"owner", "这个 IP 分配给谁了", "bam.ip"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result := idx.search(tc.query, 3)
+			var ids []string
+			for _, hit := range result.Matches {
+				ids = append(ids, hit.Operation)
+			}
+			if len(ids) == 0 || ids[0] != tc.want || result.Clarification != "" {
+				t.Errorf("%q: got %v, clarification %q, want %s", tc.query, ids, result.Clarification, tc.want)
+			}
+		})
+	}
+}
+
+func TestSearchReviewProjection(t *testing.T) {
+	t.Parallel()
+	idx := newOperationIndex([]catalogEntry{
+		{op: sampleOperation("fabric.review", "read")},
+		{op: sampleOperation("fabric.change.preview", "read")},
+	})
+	for _, q := range []string{"fabric change preview", "Fabric 证据缺口", "查看配置和运行记录"} {
+		for _, hit := range idx.search(q, 10).Matches {
+			if hit.Operation == "fabric.review" {
+				t.Errorf("%q unexpectedly proposed review", q)
+			}
+		}
+	}
+	result := idx.search("故障复核", 10)
+	if len(result.Matches) != 1 || result.Matches[0].Operation != "fabric.review" {
+		t.Fatal("review should only suggest the projected domain")
+	}
+}
+
+func TestIncidentMissingReceipt(t *testing.T) {
+	t.Parallel()
+	for _, q := range []string{"按当时锁定的 wireless 批次查看故障终端 192.0.2.4 到网关", "还原用户 192.0.2.1 不通那会的 swtele 批次"} {
+		if got := incidentQuestion(q, endpointDiagnosis); !strings.Contains(got, "批次") {
+			t.Errorf("missing batch question for %q, got %q", q, got)
+		}
+	}
+}
+
+func TestSearchWiredAuthWithoutGrant(t *testing.T) {
+	t.Parallel()
+	entries := []catalogEntry{}
+	for _, op := range suite.Operations() {
+		if op.ID != "netops.access.check" {
+			entries = append(entries, catalogEntry{op: op})
+		}
+	}
+	idx := newOperationIndex(entries)
+	result := idx.search("核对接入交换机物理端口的 802.1x 认证会话", 10)
+	if len(result.Matches) != 0 || !strings.Contains(result.Clarification, "授权范围") || strings.Contains(result.Clarification, "netops.") {
+		t.Fatalf("unexpected fallback %+v", result)
 	}
 }

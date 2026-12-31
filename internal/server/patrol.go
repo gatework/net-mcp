@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/gatework/net-mcp/internal/security"
 	"github.com/gatework/netops/v2/operator"
@@ -10,6 +11,12 @@ import (
 )
 
 const overviewID = "netops.patrol"
+
+func isOverview(id string) bool { return id == overviewID || id == "netops.review" }
+func isSummary(id string) bool {
+	m, _, _ := strings.Cut(id, ".")
+	return id == m+".patrol" || id == m+".review"
+}
 
 // Environment-only readers cannot safely be invoked with a device subset.
 // Require full access in both the overview and source domains for those.

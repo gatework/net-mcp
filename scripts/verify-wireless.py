@@ -480,6 +480,9 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
                 require(cli["result"].get(field) == page.get(field), f"{action}: different {field} from CLI")
         return page
 
+    review = call(client, "review", {"before": earlier, "after": later})
+    private_projection(review)
+    require(review["result"]["items"] and all(x["service"]["status"] == "not_verified" for x in review["result"]["items"]), "association is not proof of recovery")
     patrol = call(client, "patrol", {"before": earlier, "after": later})
     private_projection(patrol)
     report, = patrol["result"]["reports"]
@@ -519,9 +522,32 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
     for result in (patrol, automatic):
         page = result["result"]
         require(0 <= page["needs_verification"] <= page["failures"], "inconsistent verification count")
+        # Fixed review links are keyed to a particular visible finding.
+        # Native suggestions remain independent atomic reads with a purpose.
+        pointers = page.get("handoffs", [])
+        by_action = {p["action_index"]: p for p in pointers}
+        require(len(pointers) == len(by_action) and all(
+            0 <= n < len(result["next_actions"]) and 0 <= p["item_index"] < len(page["items"])
+            and result["next_actions"][n]["operation"] == "wireless.review"
+            for n, p in by_action.items()), "invalid patrol action reference")
         actions = [*result["next_actions"], *(i["next_action"] for i in page["items"] if "next_action" in i)]
-        for link in actions:
+        for n, link in enumerate(actions):
             operation, args = link["operation"], link["arguments"]
+            if operation == "wireless.review":
+                require(n in by_action and by_action[n]["mode"] == "fixed", "unbound wireless review")
+                item = page["items"][by_action[n]["item_index"]]
+                require(args.get("environment") == ("lab" if client.stdio else None)
+                        and (args["before"], args["after"]) == (earlier, later)
+                        and args["rule"] == item["rule"] and len(args["subject_key"]) == 64,
+                        "wireless review changed scope")
+                replay = call(client, "review", args)
+                private_projection(replay)
+                row, = replay["result"]["items"]
+                require(replay["result"]["matched"] == 1 and row["subject_key"] == args["subject_key"]
+                        and row["subject"] == item["subject"] and row["rule"] == item["rule"]
+                        and row["service"]["status"] == "not_verified", "wireless review target drift")
+                checked.add("review")
+                continue
             follow = operation.removeprefix("wireless.").replace(".", "_")
             require(link["purpose"] and operation.startswith("wireless.") and follow in ATOMIC, "not an atomic read")
             require(args.get("environment") == ("lab" if client.stdio else None), "incorrect patrol environment")

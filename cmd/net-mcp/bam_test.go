@@ -94,8 +94,8 @@ func TestBAMReviewedAccess(t *testing.T) {
 		if permission == "" || scope == "" || !slices.Equal(rules[op.ID], want) {
 			t.Errorf("reviewed %s = %v, native declaration = %v", op.ID, rules[op.ID], want)
 		}
-		if op.ID == "bam.patrol" {
-			if permission != "read" || scope != "environment" || !slices.Equal(op.Route, []string{"bam", "patrol"}) || operator.InputValidator(op.InputSchema)(map[string]any{"live": true}) == nil {
+		if op.ID == "bam.patrol" || op.ID == "bam.review" {
+			if permission != "read" || scope != "environment" || !slices.Equal(op.Route, strings.Split(op.ID, ".")) || operator.InputValidator(op.InputSchema)(map[string]any{"live": true}) == nil {
 				t.Fatalf("patrol must be offline: %v", op.Route)
 			}
 		} else if slices.Contains(op.Route, "--offline") != (permission == "read") {

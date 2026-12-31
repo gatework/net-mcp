@@ -103,7 +103,7 @@ func checkFrozenProjection(t *testing.T, s *mcp.ClientSession, compact bool) str
 			Arguments       map[string]any
 		}
 	}
-	if err := json.Unmarshal([]byte(read("gatework://fabric/examples")), &guides); err != nil || len(guides.Examples) != 37 {
+	if err := json.Unmarshal([]byte(read("gatework://fabric/examples")), &guides); err != nil || len(guides.Examples) != 38 {
 		t.Fatalf("examples: %v count=%d", err, len(guides.Examples))
 	}
 	if !slices.Contains(names, "fabric_workflow_refresh_preview") || slices.Contains(names, "fabric_workflow_refresh") {

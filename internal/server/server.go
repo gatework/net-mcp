@@ -65,13 +65,18 @@ func personalPermission(op operator.Operation) string {
 	return op.Effect
 }
 
-// Direct Baseline AI sessions share the compact patrol schema. The full
+// Direct Baseline AI sessions share the compact duty report schemas. The full
 // catalog retains inline results. Both use the original invocation handler.
 func directTool(srv *mcp.Server, op operator.Operation, allowed bool, permission string, visible []operator.Operation) *mcp.Tool {
 	tool := toolDefinition(op, allowed)
 	tool.Meta["gatework.dev/permission"] = permission
-	if op.ID == "baseline.patrol" && atomicBaseline(visible) {
-		compactToolSchema(srv, tool, op)
+	if strings.HasPrefix(op.ID, "baseline.") && atomicBaseline(visible) {
+		// The atomic catalog already carries the exact ID in its operation
+		// metadata. Avoid repeating that ID as a title on every tool.
+		tool.Title = ""
+		if isSummary(op.ID) {
+			compactToolSchema(srv, tool, op)
+		}
 	}
 	return tool
 }
@@ -202,9 +207,17 @@ func includesBaselineFailure(domain map[string]any) bool {
 }
 
 func wireSchema(domain map[string]any) map[string]any {
-	errSchema := map[string]any{"allOf": []any{operator.ResultSchema(), map[string]any{"properties": map[string]any{
-		"status": map[string]any{"enum": []string{"invalid", "denied", "failed", "interrupted"}}, "result": map[string]string{"type": "null"},
-	}}}}
+	// ResultSchema returns a fresh envelope. Narrow the two fields in
+	// place instead of repeating their definitions in an allOf branch
+	// for every tool in the directory. The native schema stays intact.
+	errSchema := operator.ResultSchema()
+	fields, _ := errSchema["properties"].(map[string]any)
+	status, ok := fields["status"].(map[string]any)
+	if !ok || status == nil {
+		panic("operator result envelope must define a status schema")
+	}
+	status["enum"] = []string{"invalid", "denied", "failed", "interrupted"}
+	fields["result"] = map[string]any{"type": "null"}
 	wire := map[string]any{"type": "object", "anyOf": []any{domain, errSchema}}
 	if includesBaselineFailure(domain) {
 		wire["anyOf"] = []any{domain}
@@ -349,7 +362,7 @@ func personalDescriptors(ops []operator.Operation, allowed operator.Grants) ([]o
 			return nil, err
 		}
 		permission, _ := op.ManagedAccess()
-		if (op.ID == "baseline.patrol" || permission == "sensitive_read" || op.ID == fabricCompliance) && !allowed["sensitive_read"] {
+		if (op.ID == "baseline.patrol" || op.ID == "baseline.review" || permission == "sensitive_read" || op.ID == fabricCompliance) && !allowed["sensitive_read"] {
 			continue
 		}
 		if permitted && (allFields || !requiresFabricFields(op.ID)) {

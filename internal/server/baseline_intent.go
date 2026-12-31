@@ -102,6 +102,12 @@ func baselineRequest(q string, has containsWord, named, report bool) string {
 	case has("链路", "管理状态", "时钟同步", "授权会话"):
 		return ""
 	}
+	// An explicit daily patrol can mention missing reports or a difference
+	// since the previous shift without asking for a formal report comparison.
+	if named && has("日常巡检", "例行巡检", "基线巡检", "班巡检", "基线例检") &&
+		!has("正式报告", "正式巡检", "巡检报告", "巡检历史", "覆盖", "漏检", "巡检资料", "例检资料") {
+		return "baseline.patrol"
+	}
 	if op := comparisonIntent(has, shift, report); op != "" {
 		return op
 	}
