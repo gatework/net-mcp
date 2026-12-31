@@ -31,7 +31,8 @@ func TestSwitchReadRouting(t *testing.T) {
 		clarify, maintenance bool
 	}{
 		{"明天检修 SW01 的 GE1/0/1 会影响哪些下游", "impact", false, true},
-		{"SW01 的 Eth-Trunk5 拔一根会怎么样", "impact", false, true},
+		{"SW01 的 Po1 整组检修", "impact", false, true},
+		{"SW01 拔一根会怎么样", "impact", true, true},
 		{"核心交换机下电会影响什么", "impact", true, true},
 		{"SW01 检修这个聚合口", "impact", true, true},
 		{"SW01 下联故障波及哪些设备", "impact", false, false},
@@ -43,6 +44,8 @@ func TestSwitchReadRouting(t *testing.T) {
 		{"检修 Eth-Trunk5 哪些终端会受影响", "impact", true, true},
 		{"SW01 GE1/0/2 端口状态", "port", false, false},
 		{"交换网络态势", "situation", false, false},
+		{"交换机值班交接", "triage", false, false},
+		{"交换机终端丢包", "diagnose", true, false},
 		{"交换机故障复核，业务恢复了吗", "review", false, false},
 		{"SW01 接口配置漂移", "drift", false, false},
 		{"两个园区都有 SW01，维护影响如何", "impact", true, true},
@@ -55,7 +58,7 @@ func TestSwitchReadRouting(t *testing.T) {
 			}
 		})
 	}
-	for _, q := range []string{"数据中心交换机下电影响哪些设备", "维护 DC1-LEF01，按布线和交换拓扑看影响", "SW01 端口认证状态", "核对交换机单端口的配置和实测管理状态，为什么链路断开", "需要实时采集交换机拓扑", "修改 SW01 拓扑"} {
+	for _, q := range []string{"无线值班交接", "终端丢包", "交换机终端丢包，跨域查询路径", "数据中心交换机下电影响哪些设备", "维护 DC1-LEF01，按布线和交换拓扑看影响", "SW01 端口认证状态", "核对交换机单端口的配置和实测管理状态，为什么链路断开", "需要实时采集交换机拓扑", "修改 SW01 拓扑"} {
 		if _, ok := idx.routeSwitch(strings.ToLower(q)); ok {
 			t.Errorf("intercepted %s", q)
 		}
@@ -196,4 +199,29 @@ func TestSwitchPreviewRendersOnlyAuthorizedArguments(t *testing.T) {
 		return
 	}
 	t.Fatal("missing preview")
+}
+
+func TestSwitchMemberSelection(t *testing.T) {
+	t.Parallel()
+	op := sampleOperation("swtele.impact", "read")
+	props := op.InputSchema["properties"].(map[string]any)
+	props["maintenance"] = map[string]any{"type": "boolean"}
+	query := "SW01 的 Eth-Trunk5 拔一根会怎么样"
+	idx := newOperationIndex([]catalogEntry{{op: op}})
+	if result := idx.search(query, 1); len(result.Matches) != 1 || result.Clarification == "" {
+		t.Fatalf("older read would remove the whole bundle: %+v", result)
+	}
+	props["each-member"] = map[string]any{"type": "boolean"}
+	idx = newOperationIndex([]catalogEntry{{op: op}})
+	for _, tc := range []struct{ q, tip string }{
+		{query, "each-member=true"},
+		{"SW01 Po1 拔掉一根", "each-member=true"},
+		{"SW01 Po1 检修 GE1/0/2", "指定的物理成员口"},
+		{"检修 SW01 Po1 会怎样", "整组退出"},
+	} {
+		got := idx.search(tc.q, 1)
+		if len(got.Matches) != 1 || got.Clarification != "" || !strings.Contains(got.Matches[0].Description, tc.tip) {
+			t.Errorf("%s: %+v", tc.q, got)
+		}
+	}
 }

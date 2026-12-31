@@ -9,9 +9,9 @@ require (
 	github.com/gatework/firemon v0.36.0
 	github.com/gatework/go-netdisco v0.5.1
 	github.com/gatework/go-zabbix v0.11.1
-	github.com/gatework/netops-cli v0.29.0
+	github.com/gatework/netops-cli v0.30.0
 	github.com/gatework/netops/v2 v2.17.0
-	github.com/gatework/swtele v0.31.0
+	github.com/gatework/swtele v0.32.0
 	github.com/gatework/wireless v0.33.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/spf13/cobra v1.10.2
@@ -48,7 +48,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/gatework/bam v0.7.0 // indirect
 	github.com/gatework/expect v0.12.1 // indirect
-	github.com/gatework/net-connector v0.32.0 // indirect
+	github.com/gatework/net-connector v0.33.0 // indirect
 	github.com/gatework/netparse v0.6.0 // indirect
 	github.com/gobwas/glob v1.1.0 // indirect
 	github.com/gofrs/flock v0.13.2 // indirect
