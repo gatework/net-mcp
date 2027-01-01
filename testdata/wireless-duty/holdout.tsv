@@ -1,0 +1,17 @@
+id	operation	ticket
+H01	netops.diagnose	同事换了办公区以后 WiFi 就经常掉线
+H02	wireless.patrol	今早接手无线值班，先盯哪些问题
+H03	netops.diagnose	手机接无线获取不到地址
+H04	wireless.redundancy	双 AC 的主备和声明是否一致
+H05	netops.diagnose	无线报障，账号无法登录
+H06	wireless.patrol	只看 AP 当班新增事件
+H07	netops.patrol	无线与接入交换机的上联告警能一起看吗
+H08	netops.diagnose	笔记本使用 WLAN 速度很慢
+H09	wireless.coverage	昨天无线采集哪些控制器不可达
+H10	netops.diagnose	无线报障，办公网能上，业务系统访问不了
+H11	wireless.patrol	按站点汇总无线值班告警
+H12	netops.diagnose	切换接入点漫游后掉线
+H13	wireless.ap.peers	这台 AP 的主备隧道是否配对
+H14	netops.patrol	交接班跨域看哪些无线与交换机异常关联
+H15	netops.diagnose	接入无线后无法访问 198.51.100.12
+H16	wireless.risk.compare	无线复验是否已恢复

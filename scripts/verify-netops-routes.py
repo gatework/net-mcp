@@ -38,7 +38,7 @@ def patrol_checks(client, binary, directory, env):
                 and all(i["service"]["status"] == "not_verified" and i["verification_steps"] for i in review["result"]["items"]),
                 "review must preserve scope and require end-to-end evidence")
     doc = client.call("netops_patrol", {})
-    common["require_result"](doc, "netops.patrol", 1)
+    common["require_result"](doc, "netops.patrol", 2)
     data = doc["result"]
     reports = {r["module"]: r for r in data["reports"]}
     require(data["scope"] == "authorized" and doc["status"] == "partial"
@@ -48,6 +48,15 @@ def patrol_checks(client, binary, directory, env):
     require(doc["status"] == native["status"] and
             all(not r["comparable"] for r in data["reports"]),
             "patrol inferred changes from unscheduled evidence")
+    common["require_result"](native, "netops.patrol", 2)
+    missing = "e_" + "0" * 32
+    recheck = client.call("netops_patrol", {"module": "wireless", "event": missing})
+    common["require_result"](recheck, "netops.patrol", 2)
+    require(recheck["status"] == "partial" and not recheck["result"]["items"]
+            and recheck["result"]["matched"] == 0 and recheck["result"]["reports"][0]["gaps"],
+            "an unknown event suppressed missing controller evidence")
+    invalid = client.send("tools/call", {"name": "netops_patrol", "arguments": {"event": "display-name"}})
+    require(invalid.get("isError"), "patrol accepted a display label as an event reference")
     by_module = {r["module"]: r for r in native["result"]["reports"]}
     for module in ("bam", "firemon"):
         expected = by_module[module]
@@ -65,6 +74,71 @@ def patrol_checks(client, binary, directory, env):
     require(invalid.get("isError"), "overview accepted wireless focus without wireless module")
     invalid = client.send("tools/call", {"name": "netops_patrol", "arguments":{"before": "unpaired"}})
     require(invalid.get("isError"), "overview accepted an unpaired batch")
+
+
+def diagnosis_checks(client, tools, binary, directory, env):
+    fields = tools["netops_diagnose"]["inputSchema"]["properties"]
+    symptoms = {"auto", "connect", "slow", "disconnect", "roam", "address", "unreachable"}
+    require(set(fields["symptom"]["enum"]) == symptoms and "collect" not in fields,
+            "unexpected ticket symptoms or online collection option")
+    # The controller fixture is incomplete. No endpoint may be inferred from
+    # an unobserved client, including one found in a different wired batch.
+    pin = "wireless=wireless-fixture"
+    for symptom in sorted(symptoms):
+        args = {"target": SOURCE, "symptom": symptom, "collection": [pin]}
+        argv = ["diagnose", SOURCE, "--symptom", symptom, "--collection", pin]
+        if symptom == "unreachable":
+            args["to"] = DEST
+            argv.extend(["--to", DEST])
+        doc = client.call("netops_diagnose", args)
+        common["require_result"](doc, "netops.diagnose", 2)
+        result = doc["result"]
+        require(doc["status"] == "partial" and result == cli(binary, directory, env, *argv)["result"]
+                and result["symptom"] == symptom and result["impact"]["scope"] == "unverified"
+                and not result["facts"] and not result["exclusions"] and not result["hypotheses"]
+                and result["gaps"] and result["next_steps"] and not doc["next_actions"]
+                and doc["evidence"] == ["wireless-fixture"],
+                f"{symptom}: offline diagnosis guessed an identity or changed scope")
+    login = "fixture-private-user"
+    args = {"account": login, "symptom": "connect", "collection": [pin]}
+    response = client.send("tools/call", {"name": "netops_diagnose", "arguments": args})
+    require(login not in json.dumps(response), "diagnosis disclosed the supplied account")
+    if "account" in fields:
+        doc = response["structuredContent"]
+        common["require_result"](doc, "netops.diagnose", 2)
+        expected = cli(binary, directory, env, "diagnose", "--account", login,
+                       "--symptom", "connect", "--collection", pin)
+        require(doc["result"] == expected["result"] and doc["status"] == "partial"
+                and "wireless.incomplete_account_scope" in doc["result"]["gaps"]
+                and not doc["result"]["target"] and not doc["result"]["steps"]
+                and not doc["next_actions"], "unverified account crossed domains")
+    else:
+        require(response.get("isError"), "ungranted account lookup was accepted")
+    ticket = "wireless=wireless-ticket"
+    args["collection"] = [ticket]
+    response = client.send("tools/call", {"name": "netops_diagnose", "arguments": args})
+    require(login not in json.dumps(response) and "AP-Ticket" not in json.dumps(response),
+            "account diagnosis disclosed private labels")
+    if "account" in fields:
+        doc = response["structuredContent"]
+        result = doc["result"]
+        expected = cli(binary, directory, env, "diagnose", "--account", login,
+                       "--symptom", "connect", "--collection", ticket)
+        require(result == expected["result"] and result["impact"]["scope"] == "endpoint"
+                and result["target"] == "02:00:5e:10:00:01"
+                and any(f["code"] == "wireless.account_resolved" for f in result["facts"])
+                and any(h["code"] == "wireless.vlan_conflict" for h in result["hypotheses"]),
+                "verified ticket missing the identity or VLAN evidence")
+        for claim in result["facts"] + result["hypotheses"] + result["exclusions"]:
+            require(claim["evidence"] and set(claim["evidence"]) <= set(result["evidence"]),
+                    "claim lost its observation references")
+        print("Verified authorized account resolution and VLAN evidence without private labels", flush=True)
+    else:
+        require(response.get("isError"), "ungranted verified account lookup was accepted")
+    for invalid in ({"target": SOURCE, "symptom": "unreachable"},
+                    {"target": SOURCE, "symptom": "slow", "collect": True}):
+        response = client.send("tools/call", {"name": "netops_diagnose", "arguments": invalid})
+        require(response.get("isError"), "invalid ticket accepted")
 
 
 def handoffs(client, tools):
@@ -310,6 +384,9 @@ def exercise(args, directory):
             before = tele["trace_commands"](trace)
             patrol_checks(client, args.cli, directory, env)
             require(tele["trace_commands"](trace) == before, "patrol triggered collection")
+            subprocess.run([args.fixture, "ticket", data / "environment.sqlite"], check=True)
+            diagnosis_checks(client, tools, args.cli, directory, env)
+            require(tele["trace_commands"](trace) == before, "diagnosis triggered collection")
             for key, cli_args, fields in [
                 ("locate", ["locate", SOURCE], {"target": SOURCE}),
                 ("check", ["check", "--select", "site=campus"], {"select": ["site=campus"]}),

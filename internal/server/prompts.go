@@ -18,7 +18,7 @@ var guides = []struct {
 }{
 	{"netops.review", " 复核故障恢复用 netops_review。分列配置、运行和业务验证。没有同目标端到端记录时保留待验证，交接步骤仅供人工执行。", nil},
 	{"netops.patrol", " 日常巡检或交接班先用 netops_patrol，报告授权范围、最近未完成轮次及证据中断，按严重度和已证影响安排处理。", []workflowPrompt{
-		{"netops_shift_review", "交接班巡检", "scope", "关注的业务范围", "先用 netops_patrol 读取授权范围。先列证据缺口，区分规则命中、影响待核实和证据不足。按业务严重度、已证影响和新增恶化排序。记录来源、两批 ID、范围和观测时间。需要下钻时用结果中的模块再次调用 netops_patrol，带 module 和 detail=true。只在 comparable 为真且该项 change 可比时描述变化。按返回的 next_action 下钻，不据此核销。优先用 result.handoffs 的 item_index、action_index 对应明细和 next_actions，按 mode=fixed 交接两批与对象。换身份时按原批次和授权线索人工重选，不能唯一匹配则停止。其他周期更新仅提示另行复核。"},
+		{"netops_shift_review", "交接班巡检", "scope", "关注的业务范围", "先用 netops_patrol 读取授权范围。无线事件按 event.priority 和 event.related 复查。关联组按规则条数统计，不能当作故障数或人数。可传 event 引用复核，查不到不等于恢复。先列证据缺口，区分规则命中、影响待核实和证据不足。按业务严重度、已证影响和新增恶化排序。记录来源、两批 ID、范围和观测时间。需要下钻时用结果中的模块再次调用 netops_patrol，带 module 和 detail=true。只在 comparable 为真且该项 change 可比时描述变化。按返回的 next_action 下钻，不据此核销。优先用 result.handoffs 的 item_index、action_index 对应明细和 next_actions，按 mode=fixed 交接两批与对象。换身份时按原批次和授权线索人工重选，不能唯一匹配则停止。其他周期更新仅提示另行复核。"},
 	}},
 	{"fabric.patrol", " Fabric 日常变化先查 fabric_patrol，按 region 下钻，分清证据中断与故障。", nil},
 	{"fabric.peers.inspect", " 用 fabric_peers_inspect 检查 underlay 或 overlay 邻接，issues=true 包含待核。", nil},
@@ -42,7 +42,7 @@ var guides = []struct {
 	{"fabric.diagnose", "", fabricScenarios},
 	{"fabric.change.verify", "", fabricVerification},
 	{"wireless.patrol", " 无线接班先查 wireless_patrol，分别报告采集覆盖、历史参考和影响待核实项。", []workflowPrompt{
-		{"wireless_shift_review", "无线值班交接", "scope", "关注的无线业务或风险", "先用 wireless_patrol 查看授权范围。需要时用 focus=ap 或 redundancy 聚焦。assessment 只描述观测变化，单侧可见不能证明失去保护。核对 coverage.latest、评估批次、观测时间和 gaps。coverage.reference 是同批或历史 AP 清单，checks 是历史参考，不能加到当前异常。failures 包含 needs_verification，规则命中本身不能证明业务中断。优先用返回的 next_action 原参数复核，同批 ap.peers 核实主备，重复 MAC 保留授权范围。没有两轮可比证据不能确认恢复。禁止自动补采、处置和核销。"},
+		{"wireless_shift_review", "无线值班交接", "scope", "关注的无线业务或风险", "先用 wireless_patrol 查看授权范围。需要时用 focus=ap 或 redundancy 聚焦。按 event.ref 跟踪事件。event.related 表示同一时间窗的关联线索，保留每条原始告警。rule_passed 只表示本轮规则通过。assessment 只描述观测变化，单侧可见不能证明失去保护。核对 coverage.latest、评估批次、观测时间和 gaps。coverage.reference 是同批或历史 AP 清单，checks 是历史参考，不能加到当前异常。failures 包含 needs_verification，规则命中本身不能证明业务中断。优先用返回的 next_action 原参数复核，同批 ap.peers 核实主备，重复 MAC 保留授权范围。没有两轮可比证据不能确认恢复。禁止自动补采、处置和核销。"},
 	}},
 	{"wireless.coverage", " 核对采集覆盖用 wireless_coverage，区分最近尝试、回退与实际观测时间。", nil},
 	{"wireless.redundancy", " 核对主备全貌用 wireless_redundancy，先检查覆盖与时效，单侧可见仅供核实。", nil},
@@ -65,6 +65,9 @@ var guides = []struct {
 		{"netops_endpoint_evidence", "分辨事发与当前的终端接入", "target", "终端 IP 或 MAC、事发时段和已知网络范围", "用 netops_diagnose_endpoint 核对接入、授权、上联和网关候选。缺目标或事发起止时间与时区时追问。from 和 until 成对使用 RFC3339。整批回放用 collection，不与时间混用。交接复验按 handoffs 的 action 下标读取 next_actions，只传原 target 和 recheck，先核对 verification.status，缺批或结论变化时停止，禁止改查最新批次。按批次和实采时间分列事发、当前、待核证据与下一步。配置、运行和业务分别陈述，不用当前端口倒推历史，不自动补采或访问外部服务。"},
 	}},
 	{"netops.locate", netopsRouting, netopsWorkflows},
+	{diagnosisID, " 无线报障先用 netops_diagnose 核对 symptom 和报障时段，仅联查已授权来源。", []workflowPrompt{
+		{"netops_wireless_ticket", "无线用户报障与跨模块核查", "symptom", "现象、发生时段和目标服务，避免填写账号或凭据", "先核实报障现象和发生时段，按授权参数用 netops_diagnose 查询终端 IP 或 MAC。连接失败选 connect，网速慢选 slow，频繁掉线选 disconnect，漫游异常选 roam，地址异常选 address，服务不可达选 unreachable 并传目标 to。先根据 symptom_assessment 的 state 和 summary 说明能否核实报障现象，再列出证据和下一步。掉线或漫游未给时间时先问发生时段和时区。只在授权参数支持时按时段查询，仅用时段内证据确认 IP 或已授权账号对应的终端，身份冲突时请提供当时的完整 MAC。仅有失败回执时先核实采集，单次未见、缺采、换 AP 或重关联均不能证明掉线，不用当前状态解释过去。若有 window.presence，请区分单台未见与整轮未见。seen_again 只表示同一 SSID 再次观察到关联。在线会话、VLAN 相符、端口 Up 都不能确认业务恢复，保活计数变化只能作为线索。按 facts、exclusions、hypotheses、impact、gaps 和 next_steps 区分相关证据和旁证，不复述账号，不自动补采或处置。"},
+	}},
 }
 
 func (p workflowPrompt) arguments() []*mcp.PromptArgument {

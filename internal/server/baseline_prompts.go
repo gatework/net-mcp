@@ -14,6 +14,11 @@ const (
 	baselineAIRouting  = " 用 baseline_collections 和 baseline_members 核对已有批次和设备键，baseline_assess 离线巡检。沿用原来源和规则。用 baseline_gaps 单列缺证，不能由空列表推断合规。用 baseline_findings 按风险顺序列出问题。把同一来源、device_key 和 finding_id 交给 baseline_diagnose。用 baseline_compare 比较对象观测，只有 baseline_recheck 的 config_resolved 可用于配置销项，业务恢复另验。"
 	baselineSources    = " 用 baseline_device_resolve 按设备名、资产 ID 或管理地址精确匹配设备键，重名请用户补充。用 baseline_sources 查看已有报告和配置，只有明确要求最近可信观测时才传 latest=true。未唯一确定时请用户选定，报告按 report_ref 固定。复验筛选同时传 device_key、report_ref 和 finding_id。"
 	baselineShift      = " 用 baseline_report_list 查正式报告。仅明确要求最近两份且范围、顺序唯一才用 latest=true 的配对建议，其他情况请用户选定。用 baseline_risk_compare 指定 before_ref 和 after_ref，比对同一偏差，先查可比范围。observed_pass 不能销项。用 baseline_findings 按 group_by 分组，原报告与 group_ref 一起下钻。按展示顺序保留每项的报告、分组或问题引用。“展开第二项”沿用上次展示的第二项，不重新排序或猜测。无原列表或版本变化时请用户重新选择。动态评估沿用 assessment_ref，判定依据变化时重新评估。"
-	baselineGovernance = " 先区分改标准和改设备。全网问题、站点待办和近期整改先看概览。按概览序号展开时，使用上次对应 priority 行的 group_ref 和 next_actions，保持原范围，禁止自行更换证据。仅在统一目录授权时可查 baseline.status、baseline.waivers、baseline.standard.show 和 baseline.standard.suggest。改标准用 baseline.standard.preview 限定单个站点或设备试算，列明范围、放宽和缺证，仅用户提出保存本轮试算时才请求 baseline.standard.save。改设备按原报告预览全部关联项。用户明确要求生成计划后传 report_ref、完整 finding_ids 和 scope_sha256。确认由本机表单完成，不让用户抄写摘要。收到 requires_operator 表示尚未保存，交回本机复核，拒绝或取消后停止。发布、回退和执行交给人工。用 baseline_standard_explain 核实指定设备和规则的生效标准及参数来源。用 baseline_finding_repair_preview 预览原报告中的一条问题。遇到关联项先列明影响，等待明确选择全部必要对象。预览不签发计划或下发。"
+	baselineGovernance = " 先区分改标准和改设备。用 baseline_standard_explain 核实设备生效要求，用 baseline_finding_repair_preview 预览正式报告中的问题或关联组。续页沿用原始范围和 revision，列全关联项及阻塞原因。预览不签发计划，不下发。等待确认、询问影响或附条件的请求只做只读预览。目录中缺少的操作请交由获授权的统一目录或本机操作员处理。发布、回退、验收登记和执行交给人工。"
+	baselineOverview   = " 全网问题、近期整改用 baseline_status。查询待验传 pending=true，区分登记数、去重设备数和明细行数。按序号下钻沿用上次 priority 行的 group_ref 和 next_actions，不自行更换证据。系统已核验与人工验收分列，外部工单由人工关闭。"
+	baselineStandards  = " 用 baseline_standard_show 看现行要求，baseline_standard_suggest 查现网共识，baseline_standard_preview 限定单个站点或设备试算，列明范围、放宽和缺证。"
+	baselineSave       = " 仅用户明确确认保存本轮试算才请求 baseline_standard_save，保留同一试算摘要。"
+	baselinePlan       = " 仅用户明确确认生成整改计划后用 baseline_change_plan，沿用 report_ref、完整 finding_ids 和 scope_sha256，缺项先重新预览。"
+	baselineConsent    = " 确认由本机表单完成，不让用户抄写摘要。收到 requires_operator 表示尚未保存，交回本机复核，拒绝或取消后停止。"
 	baselineProof      = " 先核对原报告、设备和问题，标识不足时请用户补充。用 baseline_recheck 指定原报告、device_key、finding_id 和更晚的独立 snapshot_id 或 collection_id。只有 config_resolved 表示配置销项，业务恢复另验。"
 )

@@ -8,18 +8,18 @@
       "version": "v0.7.0"
     },
     "bam-cli": {
-      "commit": "4a675a6540a1002e89e88942106d725a613f6435",
-      "go_mod_sum": "h1:s8wiqJsBbXuLs9YDbvB6REYToAW9J/hHZQ2NncnHvnY=",
+      "commit": "79d90268717e0eef957f9e5c1f4457aefdeefb6f",
+      "go_mod_sum": "h1:TUY28axxYjxsM4vdXe5hzfT1yrLN3ps65Cc/lyDz7Bw=",
       "path": "github.com/gatework/bam-cli",
-      "sum": "h1:/kK74i/xPrr8dKoDlc/kFO3MYfUASiwDj2PHG/V/PwE=",
-      "version": "v0.12.0"
+      "sum": "h1:lxiz4evUtSkO995hwyAaB9whqGB0LzMRY6k0aJdUC6A=",
+      "version": "v0.12.1"
     },
     "baseline": {
-      "commit": "80d591d1702360a91cce04fe6a5af036407656ca",
-      "go_mod_sum": "h1:Ybm5XVL/85FIFzaEq1ev5R9EeG7BSEPE09p2djjlhgc=",
+      "commit": "458f3b775ee9c092e2a1f39ceb57d71b09ebbb68",
+      "go_mod_sum": "h1:8gI0uu546uWwu016IelJjjwOH0Js55MoLPwrts/eav8=",
       "path": "github.com/gatework/baseline",
-      "sum": "h1:f3mYJZg50mBqkDib59NqszUSzaUyUHcHzOZf65qMPRE=",
-      "version": "v0.29.0"
+      "sum": "h1:O7bB50ncQKaXfGh9pCDx8NYtS9XpElQfCIgUnYga7D8=",
+      "version": "v0.30.0"
     },
     "expect": {
       "commit": "8ce8ae414a0dc0a7b9ad81f6e3f4403131ac4e99",
@@ -29,18 +29,18 @@
       "version": "v0.12.1"
     },
     "fabric": {
-      "commit": "7b2e818f8a1fd55959115c89af19f95b8d5b9c57",
-      "go_mod_sum": "h1:5L9IGt5SblEqYbxm/2y32jqVtUh/MrPdczYSCVCLFsQ=",
+      "commit": "a68663cd95fd2852f81b604a257438796d47e1a6",
+      "go_mod_sum": "h1:k+1QbZpq/CGlBjKlkp6txTfdBvmhss7jjoc2GoHhTj4=",
       "path": "github.com/gatework/fabric",
-      "sum": "h1:ihibm0SxtQgGV5W3ttYC7VJnHzY1kcMov8TUru7AwMs=",
-      "version": "v0.37.0"
+      "sum": "h1:6vnc3rTL1CY0qGcqQFZZ2AaKLzz7H4CX2x9pOD/tN6U=",
+      "version": "v0.37.1"
     },
     "firemon": {
-      "commit": "79eeb9508ef12f716786bab3bddcff5e972ff913",
-      "go_mod_sum": "h1:h0orVu3GqUGYyIEzwN7OKUvA2yls0hxzZt+3piUXqf0=",
+      "commit": "bfe71e88cdad1606a1dc2111886c156300ddc133",
+      "go_mod_sum": "h1:lpkIYbLuIAKsaEVtKF4hN4dfHsnkM6vQ9JEybhXOkKs=",
       "path": "github.com/gatework/firemon",
-      "sum": "h1:JTD7nPLpue95zxdq2kD1B5HnxFeHACBfeCjfpDVwAVk=",
-      "version": "v0.37.0"
+      "sum": "h1:Cntd4UCr6NAY+TuCRh2aGChurFYfQvDQkOa5YkS4jMA=",
+      "version": "v0.37.1"
     },
     "go-netdisco": {
       "commit": "a60109d313e22ce5f9194837d6421ee94767eed6",
@@ -71,23 +71,23 @@
       "version": "v0.33.0"
     },
     "net-mcp": {
-      "commit": "bdb043b5f787dba7cf23705c41b5348944adfc21",
+      "commit": "461ad5eb685c58d1bda3ffee7a2774aaf583d4de",
       "path": "github.com/gatework/net-mcp",
-      "version": "v0.30.0"
+      "version": "v0.31.0"
     },
     "netops": {
-      "commit": "eb84db869cb87dc4a318f25b65bd9d24fa1b7793",
+      "commit": "5a2bb0c746dd25c644f6dcfd361af8f445e2c147",
       "go_mod_sum": "h1:DAqw7fU2RkBxaTRtdcweHUl1BmdHXS0tpS80EUN23Ew=",
       "path": "github.com/gatework/netops/v2",
-      "sum": "h1:JjIh0ixsD4hp0nXGyBpB6HHpxqYrfpSBWWNPNefPKL0=",
-      "version": "v2.18.0"
+      "sum": "h1:eCSglAmmQAE1aNRKjRKAdOO/4Y+PbajO4/zg1ZhNiWo=",
+      "version": "v2.19.0"
     },
     "netops-cli": {
-      "commit": "86d01a06852e0f52c54957c1a19f01f3c3b21042",
-      "go_mod_sum": "h1:y+WyeGNtqzP3UNt+1ljkUskXlp3bt4BM2q7o18DG2Xc=",
+      "commit": "96f96656010b439a7950a169a321a881efc3a6b5",
+      "go_mod_sum": "h1:FWzvNKYBtCjcIIYkdK/eXD9eCIZ8reJsVf/qz/L5fYw=",
       "path": "github.com/gatework/netops-cli",
-      "sum": "h1:oC+keYIcG/ct9ZmPYjFKPbI6BYCTHqeVW7+cYwBC8nU=",
-      "version": "v0.31.0"
+      "sum": "h1:H2768lmntp2g9A6kyrNXnuLUsGk+fW0V9TueI/1cMgw=",
+      "version": "v0.32.0"
     },
     "netparse": {
       "commit": "811a6cc21aa5251dd2a96334585bc1f1ddc58607",
@@ -97,21 +97,21 @@
       "version": "v0.6.0"
     },
     "swtele": {
-      "commit": "cbb9f26bf90dc0c52c7c3242d44fbf2654456bd8",
-      "go_mod_sum": "h1:l1bZ3i6m+UdswNTbFR4Rv0Yxism9NsPdk2oeJ2qQFW8=",
+      "commit": "f443824f2fa5594eae4b0ff9fbd7bc6796835ae9",
+      "go_mod_sum": "h1:l2Lo1q9Yg53CszCxlnVbxwHBG1Q+4dgLi/iS63xaWVA=",
       "path": "github.com/gatework/swtele",
-      "sum": "h1:UGnAhxzVUgHs3HSdPQ4mj1VeVbOGAA9YcG/LsFjoA04=",
-      "version": "v0.33.0"
+      "sum": "h1:QJR1DUNKPpHru6rpcO9nyxD76/qvl2rtAGC+IyZqyAk=",
+      "version": "v0.34.0"
     },
     "wireless": {
-      "commit": "f1806f5738d80dbc43d14dc37fd6bc7e61717ab1",
-      "go_mod_sum": "h1:UEpfbhllHVtxF0Rxufiw/TsTjvJ0a1Tlg0p4z5Drt30=",
+      "commit": "56f92355c795ccb90a30567fa70b5bf14e691ea5",
+      "go_mod_sum": "h1:3S4y2+bhskfTFXy9gYbUriFGnXB4NMn5SbC0Tk2fKvQ=",
       "path": "github.com/gatework/wireless",
-      "sum": "h1:j/c7DN1XokDoOmUTw8ClYk0cSIir0bIgyml27jfYoJA=",
-      "version": "v0.34.0"
+      "sum": "h1:zc+LF9rxVcXqYWmRKTL+MLbWKcvbpLqD038JCp061cA=",
+      "version": "v0.35.0"
     }
   },
-  "baseline_ai_sha256": "8e31d90d7432fd8057d24637e9cd781ac9a47dbd26e096d605c6e456f0f69b65",
+  "baseline_ai_sha256": "58fb528f8fae1af4676c5c800b2941b2c3c0f2832fd8addfb3d4c88aa4f4d722",
   "binaries": {
     "bam": [
       "github.com/gatework/bam",
@@ -309,7 +309,7 @@
       "baseline.explain": "c8defae7691a239de6244e003c9d14a506584f50985a1cac9bd7902b886243ed",
       "baseline.explain.live": "e7ee5c5dbd8bb21fe3cfdd4a3bc92026c744316ed013d9cf77c01ce2603b9c31",
       "baseline.finding.recheck": "ee2e97a0594afc3bcfded29b5b46b638a577b3bcfaee0b173700bee1b666fb7f",
-      "baseline.finding.repair_preview": "bc94722a9edb26839728283ecbecb52c3c5755f457b699a9442fe0834df34b04",
+      "baseline.finding.repair_preview": "25c3481cdfd2e25ea423d97d60ec28c36c8b4bc0bbc92a1f34b700bb4befcff4",
       "baseline.findings": "74fdadf84608d97f8462b8dc6b41f270b602dd2d4b94ef987d001372f6aee5dc",
       "baseline.gaps": "ee314db06e9a6a152e57ace47fbb456b3a76b0bc1055df97823ef49927efeb63",
       "baseline.members": "a3478853e0fc86087b86b07d1218e0877537d62f69b24d33a09d8eda425c7dbb",
@@ -337,11 +337,11 @@
       "baseline.snapshot.show": "9a365d89633ec848021ff3a19820c20586841e1dc5b6a9afedc37e86f3b4930b",
       "baseline.sources": "572414bf6fcd532166022954116883e4bec230a2c93eb94d32cfdc5ec98ebf6f",
       "baseline.standard.explain": "303e7f93c782e51fae509f81ded207413a3d9f0c06907a6c251e8a84d6d831d9",
-      "baseline.standard.preview": "9efb9584d2d933ef36e948153decb92f734849a76983dee54ee84635c7596d34",
-      "baseline.standard.save": "1785e33275b899392aa6ef949962f2e5e7f926bc94def5c26e5a381ea5c31032",
+      "baseline.standard.preview": "a96d4e712b0aa3ec473de1a32a2d66ac258be30febf8def121581130aae62429",
+      "baseline.standard.save": "2525b5522e6fed3d9121b6a980ac64944cdc9aae6bb07c8b6354b85b20429c66",
       "baseline.standard.show": "21261d10a32e7648daefe523048e6a278926e1d3138ff086635b25bee3fdd0c9",
       "baseline.standard.suggest": "743f1b5eed0870c15088591b91585eca7b50e7abbb3172c0f9bb98c54638a930",
-      "baseline.status": "5268cbf662f805fa2f072f0f933e6eabeb1384b016378c632206bef907ba53f9",
+      "baseline.status": "5ff74e0d8320ce966e37481e00155721d6c5aa11402ffbe5d2c010385ddbce0c",
       "baseline.survey": "c048a66980076004f2828c931c854801b441720ad58d6e2d342b4ce1d9d74412",
       "baseline.survey.draft": "9a31e845f9367ea1d48242d00d5da4fb39e06099d36fde2256caa2564fcd7be1",
       "baseline.survey.live": "c573de0b9bce8b609c7d2d331ce69f0272eb13a59cd4f663dc8e1f9a3716eac7",
@@ -504,8 +504,8 @@
       "netops.collect.commands": "2f5df1ecf16a03af9029bcc32feb5bb67b65dcda9fdc37b076f6834a461257f6",
       "netops.compare": "1a017321effc34d3ce538e94ed0cd361facdb8b1bccff15701cae73c7f3c0f80",
       "netops.describe": "ca58f2865b8a1ae1ee3e9283e2f48c6e0d0c74bbd36f53cb3c5a4c6bb744435a",
-      "netops.diagnose": "2dc76b3c96af6cc61c3ba54cb52bbf3b6f71a85c806d8a47ee6b88890f09b07e",
-      "netops.diagnose.endpoint": "40782776ca63c73f4d9653e741dd12b5fe51597704c976f1120bd2937d1157da",
+      "netops.diagnose": "c5f4315ebf3cb0b12bef33ccbadee718aa71b565347c657db66fb0185180df0f",
+      "netops.diagnose.endpoint": "5c72136114e9d9afd3bf0b93f73602781c0e488f315ca9972fc7c708155863bf",
       "netops.exec.plan": "91c47e22bd65726a30c81bdb0b14f006fd597cc51157a84c8a2cda00a4d0ab9a",
       "netops.export": "209aaf77ae47c3d7f249fb56ae9bae46e5db27d798998513bb597dab682c5582",
       "netops.fabric.compliance": "1e907619c24ca38ca1009653952eb7a5e31fc5f609790937294748e461610e69",
@@ -515,7 +515,7 @@
       "netops.jobs.status": "e77956044259b56d91cd8fc9e992cca7f058afc9f2994adaade7adf9128dc3b2",
       "netops.locate": "8b23fd55c41418f514b4f1e1aa5eaa7273fbce45c6af18b512b19510ed1f5596",
       "netops.path": "45586ab7930c1891d6d83e5af610632e8bb7a3e6b5c8ef6818004458cb3c73a7",
-      "netops.patrol": "c1ef8e6145c66417a6ee938b20e275949badb3778fc6dabdf9c4eb8cf16b2be1",
+      "netops.patrol": "bad88d6835d7530de3bf358aa6fa41e6870575971e115920d08b12ad20cc9941",
       "netops.port.check": "c8d33336f41a67420cdf1f64f2cafda144a2a713232932b121312dd1b0a49d76",
       "netops.review": "a617364d638bc6289263ea8a12954d3bdffb4fd640f016a44bd6bb06d3491cf3",
       "netops.schedule.sample.status": "5e93eca61a757bdc0ddf321ecc57e4450649c9ba3c0f11bc0fbe275e134fd977",
@@ -680,7 +680,7 @@
       "wireless.ap.list": "378e0b90402a035f9c572e732452b237c873736f8390989279b7193d99ad9eb2",
       "wireless.ap.live": "ceec28fca41245dc955cf5e1cf8ff3fa31743a89b0e83feb9ea337d19b2abf16",
       "wireless.ap.peers": "ddc2b6a2cb0728441de8aa4d9c910f4558fd75fa34f5ad55f0b19a431bd38963",
-      "wireless.assessment.list": "1de93f9f12f1f454c4e00f00a6bece140135457ca28111b5d54ef4cf0c06e696",
+      "wireless.assessment.list": "9aab679bc2bd1a5669240fe6d88a5e3c85eeadd77cd8200ff2fd64034a0154fa",
       "wireless.auth": "1d8da410b9431957c28193bb44e7fcb965ea6d8482c9e00554b169e364b1abc8",
       "wireless.auth.live": "4527e9130b1ed1a03083192122baf5c62ce6cc15c8d5769144eb369b9fc5af65",
       "wireless.auth.sessions": "c6bd7468cdd79c8c03b78eaeb3cefd2ce72c90f3e8fbfe00abba935bd45c5982",
@@ -703,7 +703,7 @@
       "wireless.client.live": "2b554033598e94c6818559287615015f1bd6a6bcd5d2775674144c686d6a5bea",
       "wireless.collect": "e921dfb2ae80599e136c028da2b66514bba0c71b7ca765b13d7bb8193e0ee9d3",
       "wireless.collect.preview": "8f36c2f26a0aeae43067307c7f92f05133f290ed09a901dda469ce45f6a36aa3",
-      "wireless.collection.resolve": "f8a654e0bd89947857be9888fdec8ae1d39820283c61bc9010fa85dd29dd5b13",
+      "wireless.collection.resolve": "f490bc66b5520b071b7f1b62986e1431a29a9aa327c131c5fc3a4e762ed21616",
       "wireless.collections": "448a41ab0fb44a0a4aa1e7f482764fb0494fe6c1acb4c19673fd5ec947c96e16",
       "wireless.config.aps": "cd09bf62ccf4fd12e3cd4ebe81de3f4044a4a309786954f9c4571957e3cff67f",
       "wireless.config.services": "ceb0b09305b8a296463eb4d2f39a22df4e28c82b8a3c7cbc669476abeb821232",
@@ -722,16 +722,16 @@
       "wireless.lookup.live": "824c52fc207c076533187e4375112a917e4efc678ac023288abc40c38f882bfe",
       "wireless.members": "26d757d54727b1b1bd2829f4ecbcd3f030b34c91b78a28a51846a04d27dce26a",
       "wireless.model": "438b84c19384ebc7697ecc8af07da19037cf1f7d13a652a3287ad56e08fa5579",
-      "wireless.patrol": "f149a8e3b3219e7d035ec6b7fc1f32a631fa3af6f05a7d3c82134f3eb93544ed",
+      "wireless.patrol": "06ac7eeebe350f86df402901161c62b5318190aade256d255a5f2451ef364576",
       "wireless.radio.check": "c932f85e31e7aed540bcda842c607ca0d675860b956383ffaae846dca1104314",
       "wireless.radio.list": "e0108fd5aa985f5dee5f4589d5bf11c8ecdb86fd6da5214e396c146a8d62270e",
-      "wireless.redundancy": "7f56172ac490a77e7785e0505b6bff32245560e09aff6a0c61ec141bae84c178",
+      "wireless.redundancy": "99cabb207962e701e9e5aa1f5685f2c44a224dd7a630112a2e44117957c1d110",
       "wireless.refresh": "50f2290a89c6e670311eb6cccacec2932c694758e71dcc00856aab45d6aecc0f",
       "wireless.reproject": "966af7829f6b6fb245f62ccd0e40b0c3e51213dc010c99b99396b1dbe6c94caf",
       "wireless.review": "8471c170a156bc4ba261389ea235b035e8d64c4cd2280c72cf2c713ebbf3b394",
       "wireless.rf": "3c12b4da8739d8bc932ca5a1d72a10b46e9114337fe8bd81a40b35c443dfdf84",
       "wireless.rf.live": "ded9805b27da9265f2620a9f0c563540bcaf46d5471dd3bc116afe957b45d940",
-      "wireless.risk.compare": "862412e37ba7027e710f8742d4c4f2533581fa7308150eca4afdce9316cd46a1",
+      "wireless.risk.compare": "e33337bada8ff1065f00ee554f782f56bff6f9641b0933d6763c99ff0ecb4ea0",
       "wireless.risk.list": "85cf951d7d3751a00beb238a4ee26890db5a932342920eb8cae62968034b7ce6",
       "wireless.risk.summary": "0a5541adbd3479ab8988f9b35847b8f0f40c7aaf9a7163e5972d70ceb62d7544",
       "wireless.roam": "158c2f94e5ad5e4a8b689464a584f93f2173f4d89913b5d36cff3057cb7c7646",
@@ -901,7 +901,7 @@
       "netops.history.status": "4a4e2b565081cdbd80bc5a7e7a49ead2f85df6bc16e6c386226c364be53ceb3c",
       "netops.inventory.list": "f1e4b4524f27c13952c5342d2411b58b91e48c2558c295cc019caf58e4a6cb0f",
       "netops.jobs.status": "e77956044259b56d91cd8fc9e992cca7f058afc9f2994adaade7adf9128dc3b2",
-      "netops.patrol": "c1ef8e6145c66417a6ee938b20e275949badb3778fc6dabdf9c4eb8cf16b2be1",
+      "netops.patrol": "bad88d6835d7530de3bf358aa6fa41e6870575971e115920d08b12ad20cc9941",
       "netops.review": "a617364d638bc6289263ea8a12954d3bdffb4fd640f016a44bd6bb06d3491cf3",
       "netops.schedule.sample.status": "5e93eca61a757bdc0ddf321ecc57e4450649c9ba3c0f11bc0fbe275e134fd977",
       "netops.settings.defaults": "31da67ba99abad12c3104ca5f4eecfe27d4161f5fcdffbb61094807c849e0fa9",
@@ -1007,7 +1007,7 @@
       "wireless.ap.get": "e87e367f7b963eb4a3a8e37f60bba1aeb40e3f014a2d1cf3b2df2318180db053",
       "wireless.ap.list": "378e0b90402a035f9c572e732452b237c873736f8390989279b7193d99ad9eb2",
       "wireless.ap.peers": "ddc2b6a2cb0728441de8aa4d9c910f4558fd75fa34f5ad55f0b19a431bd38963",
-      "wireless.assessment.list": "1de93f9f12f1f454c4e00f00a6bece140135457ca28111b5d54ef4cf0c06e696",
+      "wireless.assessment.list": "9aab679bc2bd1a5669240fe6d88a5e3c85eeadd77cd8200ff2fd64034a0154fa",
       "wireless.auth": "0246304111e140db231c2c35ad177c9b726e164460a94556143c1d5e2a4a9577",
       "wireless.auth.sessions": "c6bd7468cdd79c8c03b78eaeb3cefd2ce72c90f3e8fbfe00abba935bd45c5982",
       "wireless.block.list": "9dcbaf932bed68b776f50b66f1edd3abba4554dfa5e5fb400844c5272860bdb1",
@@ -1022,7 +1022,7 @@
       "wireless.client.diagnose": "0ae476bb465250fc216f55b2be174191326fbbb0a4f7021e5199e1c584726781",
       "wireless.client.list": "99d8c7ce6228ee1959434625fdb9167314c178af148404cba07ec1e242599dab",
       "wireless.collect.preview": "9cdb3b22e4971834d2b6b684576144c6ac1948f1c3fd4711bd97bada5483aa81",
-      "wireless.collection.resolve": "f8a654e0bd89947857be9888fdec8ae1d39820283c61bc9010fa85dd29dd5b13",
+      "wireless.collection.resolve": "f490bc66b5520b071b7f1b62986e1431a29a9aa327c131c5fc3a4e762ed21616",
       "wireless.collections": "448a41ab0fb44a0a4aa1e7f482764fb0494fe6c1acb4c19673fd5ec947c96e16",
       "wireless.config.aps": "cd09bf62ccf4fd12e3cd4ebe81de3f4044a4a309786954f9c4571957e3cff67f",
       "wireless.config.services": "ceb0b09305b8a296463eb4d2f39a22df4e28c82b8a3c7cbc669476abeb821232",
@@ -1036,14 +1036,14 @@
       "wireless.lookup": "89831fb3dbaaba887fa00c0d9739ba2ba9dfb8f922da502fa19ac22871552758",
       "wireless.members": "26d757d54727b1b1bd2829f4ecbcd3f030b34c91b78a28a51846a04d27dce26a",
       "wireless.model": "438b84c19384ebc7697ecc8af07da19037cf1f7d13a652a3287ad56e08fa5579",
-      "wireless.patrol": "f149a8e3b3219e7d035ec6b7fc1f32a631fa3af6f05a7d3c82134f3eb93544ed",
+      "wireless.patrol": "06ac7eeebe350f86df402901161c62b5318190aade256d255a5f2451ef364576",
       "wireless.radio.check": "c932f85e31e7aed540bcda842c607ca0d675860b956383ffaae846dca1104314",
       "wireless.radio.list": "e0108fd5aa985f5dee5f4589d5bf11c8ecdb86fd6da5214e396c146a8d62270e",
-      "wireless.redundancy": "7f56172ac490a77e7785e0505b6bff32245560e09aff6a0c61ec141bae84c178",
+      "wireless.redundancy": "99cabb207962e701e9e5aa1f5685f2c44a224dd7a630112a2e44117957c1d110",
       "wireless.reproject": "966af7829f6b6fb245f62ccd0e40b0c3e51213dc010c99b99396b1dbe6c94caf",
       "wireless.review": "8471c170a156bc4ba261389ea235b035e8d64c4cd2280c72cf2c713ebbf3b394",
       "wireless.rf": "47ca6d996b03d5edbf0acca28f442c7f860d3ce24706593de26d4f5672bb331d",
-      "wireless.risk.compare": "862412e37ba7027e710f8742d4c4f2533581fa7308150eca4afdce9316cd46a1",
+      "wireless.risk.compare": "e33337bada8ff1065f00ee554f782f56bff6f9641b0933d6763c99ff0ecb4ea0",
       "wireless.risk.list": "85cf951d7d3751a00beb238a4ee26890db5a932342920eb8cae62968034b7ce6",
       "wireless.risk.summary": "0a5541adbd3479ab8988f9b35847b8f0f40c7aaf9a7163e5972d70ceb62d7544",
       "wireless.roam": "06e7c479fe408a1b776a861f9b5063e3ef227b4f865f8e76508b70550f9a7d31",
@@ -1209,7 +1209,7 @@
       "netops.history.status": "4a4e2b565081cdbd80bc5a7e7a49ead2f85df6bc16e6c386226c364be53ceb3c",
       "netops.inventory.list": "f1e4b4524f27c13952c5342d2411b58b91e48c2558c295cc019caf58e4a6cb0f",
       "netops.jobs.status": "e77956044259b56d91cd8fc9e992cca7f058afc9f2994adaade7adf9128dc3b2",
-      "netops.patrol": "c1ef8e6145c66417a6ee938b20e275949badb3778fc6dabdf9c4eb8cf16b2be1",
+      "netops.patrol": "bad88d6835d7530de3bf358aa6fa41e6870575971e115920d08b12ad20cc9941",
       "netops.review": "a617364d638bc6289263ea8a12954d3bdffb4fd640f016a44bd6bb06d3491cf3",
       "netops.schedule.sample.status": "5e93eca61a757bdc0ddf321ecc57e4450649c9ba3c0f11bc0fbe275e134fd977",
       "netops.settings.defaults": "31da67ba99abad12c3104ca5f4eecfe27d4161f5fcdffbb61094807c849e0fa9",
@@ -1315,7 +1315,7 @@
       "wireless.ap.get": "e87e367f7b963eb4a3a8e37f60bba1aeb40e3f014a2d1cf3b2df2318180db053",
       "wireless.ap.list": "378e0b90402a035f9c572e732452b237c873736f8390989279b7193d99ad9eb2",
       "wireless.ap.peers": "ddc2b6a2cb0728441de8aa4d9c910f4558fd75fa34f5ad55f0b19a431bd38963",
-      "wireless.assessment.list": "1de93f9f12f1f454c4e00f00a6bece140135457ca28111b5d54ef4cf0c06e696",
+      "wireless.assessment.list": "9aab679bc2bd1a5669240fe6d88a5e3c85eeadd77cd8200ff2fd64034a0154fa",
       "wireless.auth": "0246304111e140db231c2c35ad177c9b726e164460a94556143c1d5e2a4a9577",
       "wireless.auth.sessions": "c6bd7468cdd79c8c03b78eaeb3cefd2ce72c90f3e8fbfe00abba935bd45c5982",
       "wireless.block.list": "9dcbaf932bed68b776f50b66f1edd3abba4554dfa5e5fb400844c5272860bdb1",
@@ -1330,7 +1330,7 @@
       "wireless.client.diagnose": "0ae476bb465250fc216f55b2be174191326fbbb0a4f7021e5199e1c584726781",
       "wireless.client.list": "99d8c7ce6228ee1959434625fdb9167314c178af148404cba07ec1e242599dab",
       "wireless.collect.preview": "9cdb3b22e4971834d2b6b684576144c6ac1948f1c3fd4711bd97bada5483aa81",
-      "wireless.collection.resolve": "f8a654e0bd89947857be9888fdec8ae1d39820283c61bc9010fa85dd29dd5b13",
+      "wireless.collection.resolve": "f490bc66b5520b071b7f1b62986e1431a29a9aa327c131c5fc3a4e762ed21616",
       "wireless.collections": "448a41ab0fb44a0a4aa1e7f482764fb0494fe6c1acb4c19673fd5ec947c96e16",
       "wireless.config.aps": "cd09bf62ccf4fd12e3cd4ebe81de3f4044a4a309786954f9c4571957e3cff67f",
       "wireless.config.services": "ceb0b09305b8a296463eb4d2f39a22df4e28c82b8a3c7cbc669476abeb821232",
@@ -1344,14 +1344,14 @@
       "wireless.lookup": "89831fb3dbaaba887fa00c0d9739ba2ba9dfb8f922da502fa19ac22871552758",
       "wireless.members": "26d757d54727b1b1bd2829f4ecbcd3f030b34c91b78a28a51846a04d27dce26a",
       "wireless.model": "438b84c19384ebc7697ecc8af07da19037cf1f7d13a652a3287ad56e08fa5579",
-      "wireless.patrol": "f149a8e3b3219e7d035ec6b7fc1f32a631fa3af6f05a7d3c82134f3eb93544ed",
+      "wireless.patrol": "06ac7eeebe350f86df402901161c62b5318190aade256d255a5f2451ef364576",
       "wireless.radio.check": "c932f85e31e7aed540bcda842c607ca0d675860b956383ffaae846dca1104314",
       "wireless.radio.list": "e0108fd5aa985f5dee5f4589d5bf11c8ecdb86fd6da5214e396c146a8d62270e",
-      "wireless.redundancy": "7f56172ac490a77e7785e0505b6bff32245560e09aff6a0c61ec141bae84c178",
+      "wireless.redundancy": "99cabb207962e701e9e5aa1f5685f2c44a224dd7a630112a2e44117957c1d110",
       "wireless.reproject": "966af7829f6b6fb245f62ccd0e40b0c3e51213dc010c99b99396b1dbe6c94caf",
       "wireless.review": "8471c170a156bc4ba261389ea235b035e8d64c4cd2280c72cf2c713ebbf3b394",
       "wireless.rf": "47ca6d996b03d5edbf0acca28f442c7f860d3ce24706593de26d4f5672bb331d",
-      "wireless.risk.compare": "862412e37ba7027e710f8742d4c4f2533581fa7308150eca4afdce9316cd46a1",
+      "wireless.risk.compare": "e33337bada8ff1065f00ee554f782f56bff6f9641b0933d6763c99ff0ecb4ea0",
       "wireless.risk.list": "85cf951d7d3751a00beb238a4ee26890db5a932342920eb8cae62968034b7ce6",
       "wireless.risk.summary": "0a5541adbd3479ab8988f9b35847b8f0f40c7aaf9a7163e5972d70ceb62d7544",
       "wireless.roam": "06e7c479fe408a1b776a861f9b5063e3ef227b4f865f8e76508b70550f9a7d31",
@@ -1369,7 +1369,7 @@
     }
   },
   "go": "1.27.0",
-  "managed_sha256": "3bc961ea84f200c422ebc8311cddf639522c3508a0f4fb2899d54667a637c1b3",
+  "managed_sha256": "42c124d480f68f1ca6b1b241f23d80fa8e59cc95add2a24c1dc37d8e67933c8a",
   "operation": "gatework.operation.v2",
   "platforms": [
     "darwin/arm64",

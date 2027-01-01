@@ -69,3 +69,51 @@ func TestProviderScopeIsNotAuthorization(t *testing.T) {
 		}
 	}
 }
+
+func TestScopedReadIntents(t *testing.T) {
+	t.Parallel()
+	var entries []catalogEntry
+	for _, op := range suite.Operations() {
+		entries = append(entries, catalogEntry{op: op})
+	}
+	idx := newOperationIndex(entries)
+	hidden := newOperationIndex([]catalogEntry{
+		{op: sampleOperation("fabric.template", "read")},
+		{op: sampleOperation("baseline.check", "read")},
+		{op: sampleOperation("bam.ip", "read")},
+		{op: sampleOperation("netops.locate", "read")},
+		{op: sampleOperation("netops.path", "read")},
+		{op: sampleOperation("swtele.patrol", "read")},
+		{op: sampleOperation("swtele.locate", "collect")},
+	})
+	for _, tc := range []struct{ query, want string }{
+		{"交换机 SW02 端口 GE1/0/1 不通", "swtele.diagnose"},
+		{"交换机 192.0.2.2 的 Eth1/7 丢包", "swtele.diagnose"},
+		{"只查交换机，终端 192.0.2.4 丢包", "swtele.diagnose"},
+		{"只看交换台账，192.0.2.1 接在哪", "swtele.locate"},
+		{"交换遥测中 0000.5e00.5301 的接入口", "swtele.locate"},
+		{"只看交换台账，192.0.2.1 到 192.0.2.2 之间的路径", "swtele.path"},
+		{"Fabric 接线模板列表", "fabric.template.list"},
+		{"列举机房可用的布线模板", "fabric.template.list"},
+		{"有哪些基线检查专项", "baseline.checks"},
+		{"配置合规的检查类别清单", "baseline.checks"},
+		{"IPAM 网段列表", "bam.ipam.network.list"},
+		{"列出 BlueCat 里已有的子网", "bam.ipam.network.list"},
+	} {
+		got := idx.search(tc.query, 3)
+		if len(got.Matches) != 1 || got.Matches[0].Operation != tc.want || got.Matches[0].Effect != "read" || got.Clarification != "" {
+			t.Errorf("%s: %v", tc.query, got)
+		}
+		if other := hidden.search(tc.query, 3); len(other.Matches) > 0 {
+			t.Errorf("substitution for unavailable %s: %s", tc.query, other.Matches[0].Operation)
+		}
+	}
+	for _, q := range []string{
+		"给交换机生成布线模板列表", "无线服务模板清单", "基线检查主题哪些缺证", "列出 DNS 网络区域",
+		"IPAM 刷新网段清单", "IPAM 列出 192.0.2.1 所在的网络", "防火墙和 IPAM 的网段列表",
+	} {
+		if id := listReadIntent(strings.ToLower(q)); id != "" {
+			t.Errorf("unexpected catalog for %s: %s", q, id)
+		}
+	}
+}

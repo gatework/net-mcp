@@ -160,3 +160,42 @@ func TestLocalConfirmationNamesOnlyExplicitScope(t *testing.T) {
 		t.Fatal(label)
 	}
 }
+
+func TestCompleteReviewAcrossPages(t *testing.T) {
+	t.Parallel()
+	digest := strings.Repeat("b", 64)
+	args := map[string]any{"scope_sha256": digest, "finding_ids": []string{"a", "b"}}
+	body := map[string]any{"scope_sha256": digest, "devices": 2, "ready": 2, "total": 2, "required_findings": []string{"b", "a"}, "rows": []baselineReviewAction{{Rule: "ntp.servers"}}}
+	doc := map[string]any{"status": "ok", "result": body}
+	for _, partial := range [][]baselineReviewAction{nil, {{Rule: "ntp.servers", Count: 1}}, {{Rule: "ntp.servers", Count: 3}}} {
+		body["action_summary"] = partial
+		if _, err := reviewMessage(issuePlan, args, doc); err == nil {
+			t.Fatal("incomplete page summarized as complete")
+		}
+	}
+	body["action_summary"] = []baselineReviewAction{{Rule: "ntp.servers", Count: 1}, {Rule: "ntp.source", Change: "align_source_interface", Count: 1}}
+	msg, err := reviewMessage(issuePlan, args, doc)
+	if err != nil || !strings.Contains(msg, "ntp.source（调整来源接口） × 1") {
+		t.Fatal(msg, err)
+	}
+	msg = reviewedParameters(map[string]any{"params": map[string]any{"servers": []any{"192.0.2.9", "192.0.2.3"}, "private-secret": "private-data"}})
+	if !strings.Contains(msg, "2 个") || strings.Contains(msg, "192.0.2.") || strings.Contains(msg, "private") {
+		t.Fatal(msg)
+	}
+}
+
+func TestBaselineInstructionsPerGrant(t *testing.T) {
+	t.Parallel()
+	grants := map[string]bool{"baseline_standard_explain": true, "baseline_finding_repair_preview": true}
+	if text := baselineInstructions(grants); strings.Contains(text, "baseline.") || strings.Contains(text, "baseline_standard_save") || strings.Contains(text, "baseline_status") || !strings.Contains(text, "获授权") {
+		t.Fatal(text)
+	}
+	grants["baseline_status"] = true
+	if text := baselineInstructions(grants); !strings.Contains(text, "pending=true") || strings.Contains(text, "baseline_change_plan") {
+		t.Fatal(text)
+	}
+	grants["baseline_change_plan"] = true
+	if text := baselineInstructions(grants); !strings.Contains(text, "requires_operator") || !strings.Contains(text, "scope_sha256") {
+		t.Fatal(text)
+	}
+}

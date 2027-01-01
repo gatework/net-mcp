@@ -35,6 +35,7 @@ func TestUnifiedUsesProjectedCatalogAndNativeAuthorization(t *testing.T) {
 	}
 	t.Logf("authorized compact directory, %d tools in %d bytes", len(directory.Tools), len(wire))
 	restricted := session(reader.Secret)
+	checkDiagnosisSchema(t, directory.Tools, admin, restricted)
 	for _, tc := range []struct {
 		session *mcp.ClientSession
 		file    bool
@@ -135,4 +136,25 @@ func TestUnifiedUsesProjectedCatalogAndNativeAuthorization(t *testing.T) {
 		t.Fatal("missing or unsanitized delegated denial audit")
 	}
 
+}
+
+func checkDiagnosisSchema(t *testing.T, tools []*mcp.Tool, admin, restricted *mcp.ClientSession) {
+	t.Helper()
+	const uri = "gatework://netops/schemas/netops.diagnose"
+	index := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == "netops_diagnose" })
+	if index < 0 || tools[index].Meta["gatework.dev/output_schema"] != uri {
+		t.Fatal("missing diagnosis schema link")
+	}
+	summary, err := json.Marshal(tools[index].OutputSchema)
+	if err != nil || !bytes.Contains(summary, []byte(`"hypotheses"`)) || bytes.Contains(summary, []byte(`"authorized_vlan"`)) {
+		t.Fatal("expected compact typed diagnosis")
+	}
+	request := &mcp.ReadResourceParams{URI: uri}
+	full, err := admin.ReadResource(t.Context(), request)
+	if err != nil || len(full.Contents) != 1 || !strings.Contains(full.Contents[0].Text, `"authorized_vlan"`) {
+		t.Fatal("incomplete diagnosis resource", err)
+	}
+	if _, err := restricted.ReadResource(t.Context(), request); err == nil {
+		t.Fatal("diagnosis resource visible outside projection")
+	}
 }

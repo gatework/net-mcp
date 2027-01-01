@@ -15,7 +15,7 @@ func baselineIntent(q string, domains map[string]bool) string {
 			return ""
 		}
 	}
-	if op := managementIntent(has); op != "" {
+	if op := managementIntent(q, has); op != "" {
 		return op
 	}
 	if !has("执行", "下发", "补采", "导出", "审批", "生成计划") {

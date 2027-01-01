@@ -37,28 +37,28 @@ func unclearBaseline(q string) string {
 	return ""
 }
 
-func unconfirmedTask(has containsWord) bool {
-	return has("不确认", "不保存", "不要", "别", "还没", "没有确认", "不想", "不打算", "不同意", "还未", "没确认", "未确认", "先不", "暂不", "取消", "能否", "如何", "不需要", "不生成", "不必", "可以吗", "吗", "是否", "怎么", "禁止", "只想", "暂缓", "？", "?")
-}
+// Only a direct, present-tense instruction is a positive search signal.
+// Matching the entire request keeps conditions, reported speech, negations,
+// questions and later qualifications out of the write recommendations.
+// Discovery does not substitute for consent on the transport.
+var (
+	confirmPlan  = regexp.MustCompile(`^(我|本人)?(确认|同意)[，,]?(请)?(按(本次|刚才的|上述)预览)?(生成|制定|创建)(基线)?(整改|修复)计划[。！!]?$`)
+	confirmDraft = regexp.MustCompile(`^(我|本人)?(确认|同意)((本次|刚才的|上述)试算)?[，,]?(请)?保存(为)?(标准草案|候选标准|基线候选|基线草案|草案)[。！!]?$`)
+)
 
-// Require an affirmative intent for discovery. The transport independently
-// replays the preview and requests consent before any persistence.
-func confirmedTask(has containsWord) string {
-	if !has("确认", "同意") || unconfirmedTask(has) {
-		return ""
-	}
+func managementIntent(q string, has containsWord) string {
+	normalized := strings.Join(strings.Fields(q), "")
 	switch {
-	case has("生成", "制定", "创建") && has("整改计划", "修复计划"):
+	case confirmPlan.MatchString(normalized):
 		return issuePlan
-	case has("保存") && has("标准草案", "候选标准", "基线候选", "基线草案") || has("试算") && has("保存为草案", "保存候选"):
+	case confirmDraft.MatchString(normalized) && has("标准", "基线", "试算"):
 		return saveStandard
-	}
-	return ""
-}
-
-func managementIntent(has containsWord) string {
-	if op := confirmedTask(has); op != "" {
-		return op
+	case has("整改计划", "修复计划") && has("生成", "创建", "制定", "确认", "同意") && !has("执行", "下发"):
+		return "baseline.finding.repair_preview"
+	case has("标准", "基线", "试算") && has("保存") && has("草案", "候选", "试算"):
+		return "baseline.standard.preview"
+	case has("待验", "没验完", "未验收", "还没验", "待核验", "未核验", "待复验", "人工验收") && has("整改", "基线", "站点", "工单", "验收", "待验明细"):
+		return "baseline.status"
 	}
 	if has("下发", "执行", "导出", "采集", "补采", "审批", "发布", "回退") {
 		return ""
@@ -76,7 +76,7 @@ func managementIntent(has containsWord) string {
 		return "baseline.findings"
 	case has("设备", "交换机", "站点", "园区", "基线", "ntp") && has("应该怎么配置", "应该如何配置", "现行标准", "现在要求是什么", "应该配什么") && !has("整改", "改成", "改为", "符合"):
 		return "baseline.standard.show"
-	case has("标准", "基线", "草案") && has("保存") && unconfirmedTask(has):
+	case has("标准", "基线", "草案") && has("保存") && !has("保存的", "保存过", "保存了", "已保存"):
 		return "baseline.standard.preview"
 	case has("设备", "交换机", "配置", "ntp", "标准", "基线"):
 		return changeDirection(has)
@@ -94,7 +94,7 @@ func changeDirection(has containsWord) string {
 	if keepStandard {
 		return "baseline.standard.show"
 	}
-	if has("以后", "今后", "统一使用") && has("ntp", "授时", "日志服务器", "syslog", "时间源") && has("使用", "采用", "换成", "调整", "改用") {
+	if has("以后", "今后", "统一使用") && has("ntp", "授时", "日志服务器", "syslog", "时间源") && has("使用", "采用", "换成", "调整", "改用", "以后用", "今后用") {
 		return "baseline.standard.preview"
 	}
 	if has("标准", "基线") && has("改为", "改成", "改标准", "调整站点", "试算局部", "修改基线", "改站点", "调整基线", "修改标准", "调整标准", "改基线", "换成") {

@@ -1,7 +1,7 @@
 [
   {
     "id": "netops.operation.search",
-    "description": "按中文运维意图、CLI 名称或完整 operation ID 检索当前授权目录。默认 3 项，limit 范围为 1 至 10。结果给出入口及输入参数，精确匹配还返回输出契约。",
+    "description": "按中文运维意图、CLI 名称或完整 operation ID 检索当前授权目录。默认 3 项，limit 范围为 1 至 10。结果给出入口及输入参数，精确匹配还返回输出契约。标有 resolve_collection 的读取允许首查自动选择批次。",
     "effect": "read",
     "input_schema": {
       "type": "object",
@@ -50,7 +50,7 @@
   },
   {
     "id": "netops.operation.read",
-    "description": "执行已检索到的离线只读操作。传入原生 operation ID 和符合其 input_schema 的 arguments。",
+    "description": "执行离线读取，传入 operation 和 arguments。检索命中标有 resolve_collection 且首次查询未给批次时，在 arguments 外传 resolve_collection=true，省略 collection_id。续页和复查沿用首批 ID。",
     "effect": "read",
     "input_schema": {
       "type": "object",
@@ -59,6 +59,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128
+        },
+        "resolve_collection": {
+          "type": "boolean",
+          "description": "仅用于检索标明支持的首次读取。按原授权范围查找唯一推荐批次，缺证时返回选择结果。固定批次和翻页不可开启。"
         },
         "arguments": {
           "type": "object"

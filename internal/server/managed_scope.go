@@ -122,6 +122,8 @@ func (m *Managed) authorizeScope(ctx context.Context, id Identity, op operator.O
 	case "receipt":
 		ref, _ := args["reference"].(string)
 		return m.authorizeReceipt(ctx, id, op, ref)
+	case "diagnostic_sources":
+		return m.authorizeDiagnosis(ctx, id, op, args)
 	case "path_sources":
 		ctx = m.pathScope(ctx, id, op)
 		if pathPolicyDenied(ctx, args) {

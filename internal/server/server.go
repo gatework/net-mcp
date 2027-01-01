@@ -151,6 +151,9 @@ func baselinePageSize(ops []operator.Operation) int {
 
 func runtimeHint(op operator.Operation) string {
 	props, _ := op.InputSchema["properties"].(map[string]any)
+	if op.ID == diagnosisID && props["since"] != nil && props["until"] != nil {
+		return " netops_diagnose 查报障时段可用 since=30m 或带时区的 RFC3339 起点，until 为可选的 RFC3339 终点，左闭右开，最长 24h，不能与 collection 或补采同用。答复时说明 window 中的实际起止时间。"
+	}
 	if (op.ID == "netops.port.check" || op.ID == "netops.access.check") && props["object_key"] != nil {
 		return " " + nativeName(op.ID) + " 可用 object_key 代替 port，二者互斥。使用对象键须同时提供 configuration_id 和 runtime_id，不得使用 current。"
 	}
@@ -323,6 +326,7 @@ func personalCatalog(ops []operator.Operation, allowed operator.Grants) ([]opera
 		return nil, err
 	}
 	visible = bindPersonalPath(visible)
+	visible = bindPersonalDiagnosis(visible, allowed["sensitive_read"])
 	if err := personalIdentity(visible, allowed); err != nil {
 		return nil, err
 	}

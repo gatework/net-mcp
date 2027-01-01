@@ -18,6 +18,18 @@
 
 日常交班可从提示 `netops_shift_review` 或工具 `netops_patrol` 开始。只返回获权范围，优先核对证据中断，再查看确认异常和变化。通过 `<模块>_patrol` 下钻，基线需敏感读取权限。变化筛选示例为 `{"change":["new","worse"]}`。紧凑目录和 `baseline-ai` 目录的巡检与复核工具可按 `_meta["gatework.dev/output_schema"]` 读取完整输出定义，例如 `gatework://patrol/schemas/baseline.review`。
 
+收到无线报障后可使用提示 `netops_wireless_ticket`。优先提供终端 IP 或 MAC，用 `netops_diagnose` 的 `symptom` 选择 `connect`、`slow`、`disconnect`、`roam`、`address` 或 `unreachable`。目标服务不可达时还需填写 `to`。逐条核实 `facts`、`exclusions`、`hypotheses` 中的证据引用，结合 `impact`、`gaps` 和 `next_steps` 交接。请勿将账号填入检索关键词或提示文本。
+
+在紧凑目录里，“今天接班，用户反馈无线频繁掉线”优先处理终端报障，“交班时只列 AP 清单”优先查询 AP。缺少批次时先看 `netops_operation_search` 的 `resolve_collection` 标记。只有返回 `true` 的读取支持首次自动选择。向 `netops_operation_read` 传入以下参数即可查询合成示例中的终端。
+
+```json
+{"operation":"wireless.client.associations","resolve_collection":true,"arguments":{"target":"192.0.2.10"}}
+```
+
+入口先按当前权限查 `wireless.collection.resolve`，仅在同一范围有唯一推荐时继续。目标格式有误会在选批前返回参数错误。选批后若当前清单或历史授权中的设备发生变化，返回 `collection_changed`，请重试原始请求。返回结果若仍是选择操作，请报告缺证。续页或复查时直接使用上次的环境和 `result.scope.collection_id`，移除 `resolve_collection`。原子工具仍要求显式批次。用户无需提供内部编号，缺少终端信息时询问其 IP 或完整 MAC。
+
+`netops_patrol` 和 `wireless_patrol` 的 v2 结果保留原始告警。将 `event.ref` 或 `event.related[].ref` 作为 `event` 参数复查。关联数字按原始告警计数。只查到 `rule_passed` 仍需验证业务恢复，列表为空也不能结案。见[无线工单检索验收](testdata/wireless-duty/README.md)。
+
 [套件版本、能力发现、兼容性与回滚](docs/suite-contracts.md)
 
 `net-mcp` 通过 Streamable HTTP 或 stdio 提供 Gatework 网络运维工具。业务工具对应套件已登记的操作。`tools/list` 展示当前目录，统一入口还支持按中文意图检索已授权操作。
@@ -325,3 +337,11 @@ net-mcp --version
 ### 诊断权限
 
 `netops.diagnose` 是离线读操作。托管目录只向具备 netops、wireless、swtele、fabric、baseline 全环境读权限的身份显示。选择器用于缩小本次查询范围，不能提高权限。系统拒绝对该工具传 `collect`。需要新证据时，按返回的 `next_actions` 分别申请并调用已授权的采集操作，再按返回的批次 ID 复查。旧批次、原始设备文本和认证账号不会通过诊断结果自动导出。
+
+在紧凑目录中，诊断结果保留所有顶层字段和类型。需要查看每条判断的嵌套结构时，从本次 `tools/list` 读取 `_meta["gatework.dev/output_schema"]` 并在同一会话请求 `gatework://netops/schemas/netops.diagnose`。资源随诊断授权一起投影。
+
+先在当前会话查 `tools/list`。跨模块诊断沿用对 `ip`、`mac`、`hostname` 和 `interface_description` 四项身份字段的授权要求。缺任一字段时，个人 stdio 与托管服务都不会展示 `netops_diagnose`。在目录允许时，可以从 `wireless_client_associations` 查看授权范围内的无线候选。切换完整目录不会增加授权。
+
+账号只用于本次身份解析。托管服务要求 netops 与 wireless 端点均开放敏感读取、身份具备全环境 wireless 敏感读取，并能访问同环境的无线关联查询。个人 stdio 需启用敏感读取且目录含无线关联查询。授权不足时请用 IP 或 MAC。账号应仅通过 `account` 工具参数传入。
+
+地址登记还需同环境 BAM 读取和可见的 `bam.ip`。指定 `policy-snapshot` 与 `service` 需要同环境 Firemon 读取和可见的 `firemon.search`。不可用的可选参数会从目录隐藏，手动传入也会拒绝。只提供诊断读取权限不会获得采集或设备变更能力。

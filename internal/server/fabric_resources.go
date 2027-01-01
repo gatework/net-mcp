@@ -132,7 +132,7 @@ func registerJSON(server *mcp.Server, uri, name, description string, value any) 
 // wire schema only for an operation in this authorized compact projection.
 func compactToolSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation) {
 	isReport := isSummary(op.ID)
-	diagnostic := op.ID == pathID || op.ID == endpointDiagnosis
+	diagnostic := op.ID == pathID || op.ID == endpointDiagnosis || op.ID == diagnosisID
 	if !isReport && !diagnostic && !fabricoperator.IsAtomic(op.ID) {
 		return
 	}
@@ -166,6 +166,10 @@ func compactToolSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation) {
 		summary[key] = map[string]any{"type": typ}
 	}
 	shape["properties"] = summary
+	if op.ID == diagnosisID {
+		publishDiagnosisSchema(srv, tool, op, fields, result, variants, shape)
+		return
+	}
 	envelope := operator.WithResultSchema(shape)
 	projected, _ := envelope["properties"].(map[string]any)
 	for _, key := range []string{"operation", "result_version"} {
@@ -195,5 +199,22 @@ func compactToolSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation) {
 		tool.OutputSchema = envelope
 		return
 	}
+	tool.OutputSchema = wireSchema(envelope)
+}
+
+// Keep the task-specific issues, evidence and next-action schemas unchanged.
+// Only the nested claim and step definitions move to the authorized resource.
+func publishDiagnosisSchema(srv *mcp.Server, tool *mcp.Tool, op operator.Operation, fields, result map[string]any, variants []any, shape map[string]any) {
+	const uri = "gatework://netops/schemas/" + diagnosisID
+	registerJSON(srv, uri, op.ID+" output schema", "当前授权诊断的完整 JSON 输出契约。", tool.OutputSchema)
+	tool.Meta["gatework.dev/output_schema"] = uri
+	envelope := maps.Clone(op.OutputSchema)
+	fields = maps.Clone(fields)
+	result = maps.Clone(result)
+	variants = slices.Clone(variants)
+	variants[0] = shape
+	result["anyOf"] = variants
+	fields["result"] = result
+	envelope["properties"] = fields
 	tool.OutputSchema = wireSchema(envelope)
 }

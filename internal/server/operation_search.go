@@ -310,17 +310,18 @@ func searchTerms(text string) []string {
 }
 
 type searchHit struct {
-	Operation        string         `json:"operation"`
-	Tool             string         `json:"tool"`
-	Source           string         `json:"source"`
-	Description      string         `json:"description"`
-	Effect           string         `json:"effect"`
-	Permission       string         `json:"permission,omitempty"`
-	Required         any            `json:"required,omitempty"`
-	InputSchema      map[string]any `json:"input_schema"`
-	OutputSchema     map[string]any `json:"output_schema,omitempty"`
-	WireOutputSchema map[string]any `json:"wire_output_schema,omitempty"`
-	Usage            string         `json:"usage,omitempty"`
+	ResolveCollection bool           `json:"resolve_collection,omitempty"`
+	Operation         string         `json:"operation"`
+	Tool              string         `json:"tool"`
+	Source            string         `json:"source"`
+	Description       string         `json:"description"`
+	Effect            string         `json:"effect"`
+	Permission        string         `json:"permission,omitempty"`
+	Required          any            `json:"required,omitempty"`
+	InputSchema       map[string]any `json:"input_schema"`
+	OutputSchema      map[string]any `json:"output_schema,omitempty"`
+	WireOutputSchema  map[string]any `json:"wire_output_schema,omitempty"`
+	Usage             string         `json:"usage,omitempty"`
 }
 
 func (e catalogEntry) hit() searchHit {
@@ -341,6 +342,15 @@ type searchResult struct {
 }
 
 func (idx *operationIndex) search(query string, limit int) searchResult {
+	result := idx.matches(query, limit)
+	for i := range result.Matches {
+		hit := &result.Matches[i]
+		_, hit.ResolveCollection = idx.collectionReader(hit.Operation)
+	}
+	return result
+}
+
+func (idx *operationIndex) matches(query string, limit int) searchResult {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if id, ok := idx.byWire[q]; ok {
 		q = id
@@ -371,7 +381,15 @@ func (idx *operationIndex) search(query string, limit int) searchResult {
 		result.Clarification = question
 		return result
 	}
-	scope.action = handoffIntent(q)
+	action := handoffIntent(q)
+	if action != "review" {
+		// A handover may request a specific wireless table. Apply source
+		// restrictions before inferring a generic patrol action.
+		if r, routed := idx.wirelessDuty(q); routed {
+			return scope.constrain(r)
+		}
+	}
+	scope.action = action
 	if r, routed := idx.workflow(q, limit, scope); routed {
 		return scope.constrain(r)
 	}
