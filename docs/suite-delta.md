@@ -1,5 +1,58 @@
 # 托管访问契约逐项审查
 
+## v0.32.0 无线工单、基线验收与诊断检索
+
+| 目录 | v0.31.0 | v0.32.0 | 既有指纹变化数 |
+|---|---:|---:|---:|
+| 托管访问声明 | 538 | 538 | 11 |
+| Baseline AI 托管 | 20 | 20 | 1 |
+| CLI | 552 | 552 | 12 |
+| 默认 stdio | 301 | 301 | 6 |
+| 完整 stdio | 306 | 306 | 6 |
+| Baseline AI stdio | 4 | 4 | 0 |
+
+既有操作的权限与作用域保持不变。下表列出两份托管声明中发生变化的全部操作，指纹取前 12 位。个人 stdio 目录按无额外授权统计。升级后请重新发现当前授权范围内的工具。
+
+| 操作 | 旧托管指纹 | 新托管指纹 | 权限 | 范围 |
+|---|---|---|---|---|
+| `baseline.finding.repair_preview` | `2df789c98a5f` | `6a761991c1d6` | `sensitive_read` | `environment` |
+| `baseline.standard.preview` | `f9e058e81efc` | `47feac1afbf4` | `sensitive_read` | `environment` |
+| `baseline.standard.save` | `106ecc7dad38` | `12d7bc64ccd1` | `plan+save+sensitive_read` | `environment` |
+| `baseline.status` | `bfffe83fbb53` | `897131ea39f9` | `sensitive_read` | `environment` |
+| `netops.diagnose` | `bd688a2a7765` | `f4d23f7f99c3` | `read` | `diagnostic_sources` |
+| `netops.diagnose.endpoint` | `507c205837c4` | `8761da4fcfd1` | `read` | `diagnostic_sources` |
+| `netops.patrol` | `856e50b0ff11` | `43d0e0d98059` | `read` | `patrol_sources` |
+| `wireless.assessment.list` | `6bd6b0cf38e4` | `70a29af3e5b6` | `read` | `device_filter` |
+| `wireless.collection.resolve` | `421de2da4066` | `f1d67dd6f9b2` | `read` | `device_filter` |
+| `wireless.patrol` | `b6ff1969590f` | `5a719ed44ffe` | `read` | `device_filter` |
+| `wireless.redundancy` | `0559bb137ecf` | `69f5b4b6e961` | `read` | `device_filter` |
+| `wireless.risk.compare` | `1c97a99a03fd` | `4f1270857af0` | `read` | `device_filter` |
+
+### 基线验收
+
+CLI 目录覆盖以下四项，托管访问声明涉及前三项，Baseline AI 托管声明涉及最后一项。
+
+| 操作 | 变化 | 权限 |
+|---|---|---|
+| `baseline.status` | 待验原因、去重计数与人工验收字段 | sensitive_read |
+| `baseline.standard.preview` | 标记是否核对过指定计划 | sensitive_read |
+| `baseline.standard.save` | 回显计划复核标记 | plan+save+sensitive_read |
+| `baseline.finding.repair_preview` | 增加全批动作汇总 | sensitive_read |
+
+现场工单、验收和 NTP 运行回执仅限本机。详见[用户交互与确认](baseline-coverage.md)。
+
+### 无线工单与事件复核
+
+`netops.diagnose.endpoint` 继续负责第一跳诊断，使用已核准的数据源和原有时段参数。它和无线工单共享诊断范围，参数分别核对。
+
+`netops.diagnose` 在结果 v2 增加 `symptom_assessment`，指定 `since` 时返回 `window`。只有同环境诊断来源与 `wireless.timeline` 读取授权齐备才暴露 `since` 和 `until`，执行时重新判断。账号仍需另有敏感读取授权。历史查询不建议现场补采。`window.presence` 区分单台与整轮未见，`supplemental_gaps` 标出辅助表缺证，`ap_echo` 使用去标识的同一 AP 保活计数差。在线会话、VLAN 和上联接口状态使用既有诊断来源，均不证明业务恢复。
+
+诊断返回 `controller_coverage`，按当前清单或固定批次分别解释。紧凑目录的首次离线读取可显式请求 `resolve_collection`，只对同时具有选择操作和目标操作权限的目录标记可用。两个原生操作分别校验并审计，未改变设备过滤范围。原子操作仍须固定批次。
+
+迁移时先看 `result_version`。`netops.diagnose`、`netops.patrol`、`wireless.patrol`、`wireless.redundancy` 与 `wireless.assessment.list` 使用 v2。其余五个业务模块的巡检保持 v1。`wireless.collection.resolve` 与 `wireless.risk.compare` 仍使用 v1，缺证时检查 `issues`、`evidence` 和 `next_actions`。
+
+默认与完整 stdio 视图按无额外授权核对，均不含要求四项身份字段的 `netops.diagnose`。另用授权的 stdio、HTTP 与原生 CLI 对比固定批次。测试分别验证缺证不回退、账号唯一定位、VLAN 偏差和证据引用。详情见[无线工单验收](../testdata/wireless-duty/README.md)。
+
 ## v0.31.0 值班交接与终端诊断
 
 | 目录 | v0.30.0 | v0.31.0 | 既有指纹变化数 |

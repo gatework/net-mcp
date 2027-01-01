@@ -58,6 +58,11 @@ func parseSearchScope(q string) (string, searchScope, bool) {
 		}
 		selected := scope.only
 		if !strings.HasPrefix(verb, "只") && !strings.HasPrefix(verb, "仅") {
+			// A declined table ("不看无线认证记录") leaves other
+			// wireless reads available. A bare provider remains excluded.
+			if providerName(q[m[4]:m[5]]) == "wireless" && declinedWirelessTable(q[m[0]:], q[m[1]:]) {
+				continue
+			}
 			selected = scope.exclude
 			clean.WriteString(q[offset:m[0]])
 			clean.WriteByte(' ')
@@ -117,7 +122,22 @@ func (idx *operationIndex) workflow(q string, limit int, scope searchScope) (sea
 			}
 		}
 	}
-	if scope.action == "patrol" || accessIncident(q) || caseHandoff(q) {
+	if scope.action == "patrol" || caseHandoff(q) {
+		return searchResult{}, false
+	}
+	if scope.action == "" {
+		if id := switchEvidenceRead(q, scope.only["swtele"]); id != "" {
+			result := idx.requestedRead(id)
+			if len(result.Matches) > 0 {
+				result.Clarification = switchScopeQuestion(q)
+			}
+			return result, true
+		}
+		if id := listReadIntent(q); id != "" {
+			return idx.requestedRead(id), true
+		}
+	}
+	if accessIncident(q) {
 		return searchResult{}, false
 	}
 	if result, routed := idx.routeSwitch(q); routed {
@@ -127,4 +147,37 @@ func (idx *operationIndex) workflow(q string, limit int, scope searchScope) (sea
 		return searchResult{}, false
 	}
 	return idx.searchFabric(q, limit)
+}
+
+// A request to enumerate existing objects is not a request to build a
+// template, assess devices or look up a single IP. Keep competing domains,
+// mutations and online refreshes in their specialized routes.
+func listReadIntent(q string) string {
+	has := taskWords(q)
+	if !has("哪些", "列出", "列举", "罗列", "清单", "目录", "列表", "种类") ||
+		requestedOnline(q) && !explicitlyOffline(q) || mutatingIntent.MatchString(q) ||
+		has("生成", "导入", "导出", "执行", "下发", "审批", "缺证", "缺失", "覆盖率", "查询详情") {
+		return ""
+	}
+	domains, _ := intentDomains(q)
+	if len(domains) != 1 {
+		return ""
+	}
+	switch {
+	case domains["fabric"] && has("布线模板", "接线模板", "布线的模板", "接线的模板"):
+		return "fabric.template.list"
+	case domains["baseline"] && has("检查主题", "检查专项", "规则主题", "检查项分类", "检查类别", "检查分类"):
+		return "baseline.checks"
+	case domains["bam"] && has("网络", "网段", "子网") && !has("dns", "dhcp", "主机", "空闲", "地址池", "ipv6", "地址块", "地址清单") && !endpointTarget.MatchString(q):
+		return "bam.ipam.network.list"
+	}
+	return ""
+}
+
+func (idx *operationIndex) requestedRead(id string) searchResult {
+	entry, ok := idx.byID[id]
+	if !ok || entry.op.Effect != "read" {
+		return searchResult{Matches: []searchHit{}, Clarification: "当前目录没有匹配的只读查询，请核对范围和权限。"}
+	}
+	return searchResult{Matches: []searchHit{entry.hit()}}
 }

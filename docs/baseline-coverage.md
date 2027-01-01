@@ -61,9 +61,11 @@ python3 scripts/verify-baseline.py
 
 “全网目前哪些配置不符合要求”和“上周整改还有哪些未完成”先查看 `baseline.status`。展示时按当前顺序保存每条 `priority` 的 `group_ref` 和对应的 `next_actions`。用户说“展开第二项”时，沿用上次展示的第二项请求，保持环境、筛选和证据不变。若上次展示经过重排，使用展示后的对应行。没有列表、序号越界或原版本失效时，请用户先确认列表。检索工具只负责查找操作，不能自行恢复会话。
 
-追问“上周整改还有哪些设备没验完”时，在 `baseline.status` 上传入 `pending=true`，令 `since` 和 `until` 分别为上周的 UTC 登记起止日期（YYYY-MM-DD，含首尾两天），展示所用日期。读取 `pending_changes.rows`，每行是一台设备的一次登记，按 `device_key` 区分设备。沿用 `next_actions` 翻页，旧引用过期时重新查询。首页的 `tracking` 是所选范围的汇总，不使用明细日期过滤。若 `tracking.partial` 为真，说明历史读取不完整，不能把空页解释成全部完成。登记编号、工单和设备名称仅供本地核对。
+追问“上周整改还有哪些设备没验完”时，在 `baseline.status` 上传入 `pending=true`，令 `since` 和 `until` 分别为上周的 UTC 登记起止日期（YYYY-MM-DD，含首尾两天），展示所用日期。读取 `pending_changes.rows`，每行是一台设备的一次登记，按 `device_key` 区分设备。沿用 `next_actions` 翻页，旧引用过期时重新查询。可用 `reason` 限定待验原因，如 `manual_pending` 或 `runtime_pending`。`tracking` 与明细使用相同的登记日期、原因和设备范围。分别展示 `pending_devices` 台设备、`pending` 次登记和 `pending_rows` 条明细。`complete` 仅统计系统已核验，`manual_accepted` 另计人工验收。外部工单交给人工关闭。若 `tracking.partial` 为真，说明历史读取不完整，不能把空页解释成全部完成。登记编号、工单和设备名称仅供本地核对。
 
-“把站点的 NTP 标准改为这两台服务器”走标准试算。“把设备的 NTP 改成当前标准”走设备整改。只说“把 NTP 换成这两台”时，先问用户要调整今后的检查要求，还是按现行标准整改设备。不要从“别保存”或“怎样保存”推断同意。
+“把站点的 NTP 标准改为这两台服务器”走标准试算。“把设备的 NTP 改成当前标准”走设备整改。只说“把 NTP 换成这两台”时，先问用户要调整今后的检查要求，还是按现行标准整改设备。“等我确认后再生成”、“确认一下保存的影响”和“等主管同意再保存”都只读。检索命中仅代表建议操作，无法授权持久化。专用原子目录不含待验和草案操作，可交由获授权的统一目录或本机处置。
+
+跨页预览时用 `action_summary` 展示全量动作及每类组数。核对 `total` 和所有关联的 `required_findings`。若长选区没有内联续页动作，沿用原参数及 `revision`，把 `next_offset` 传为 `offset`。`split_review_required` 要求拆分并逐批重新预览，不得缩短选择后沿用旧摘要。标准试算返回的 `plans_reviewed=false` 表示没有核对指定计划，不能解释为没有受影响的计划。
 
 ### 何时可以保存
 

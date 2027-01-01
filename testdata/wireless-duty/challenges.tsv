@@ -1,0 +1,21 @@
+id	operation	ticket
+A01	netops.diagnose	无线值班交接，用户报障 WiFi 连不上，怎么排查
+A02	netops.diagnose	我是无线值班员，有人连上 WiFi 拿不到 IP
+A03	netops.diagnose	今天接班，无线用户 192.0.2.10 频繁掉线
+A04	netops.diagnose	无线今天一会儿好一会儿坏
+A05	netops.diagnose	无线满格，上不了网
+A06	netops.diagnose	笔记本连接 WiFi 后一直转圈
+A07	netops.diagnose	WiFi 老是断，帮忙排查
+A08	netops.diagnose	无线网时好时坏，帮我查下
+A09	netops.diagnose	无线 192.0.2.10 看网页特别慢
+A10	netops.diagnose	连上无线后只能访问内网
+A11	netops.diagnose	无线用户 192.0.2.10 昨天上午十点断了三次
+A12	netops.diagnose	公司 WiFi 一直提示正在获取 IP
+A13	wireless.auth.sessions	无线值班，请只查这个终端的认证会话
+A14	wireless.auth.sessions	交接班，只看无线认证记录，不看告警
+A15	wireless.ap.list	无线交班，只列 AP 清单
+A16	wireless.risk.compare	无线风险昨晚整改，今天好了吗
+A17	wireless.patrol	哪些 AP 需要优先处理
+A18	wireless.coverage	哪些无线控制器没有采到数据
+A19	wireless.redundancy	无线主备两台各自管理，AP 统计是否重复
+A20	wireless.assessment.list	无线巡检有哪几次可以比较

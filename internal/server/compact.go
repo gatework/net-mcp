@@ -213,11 +213,16 @@ func (idx *operationIndex) searchHandler(audit catalogAudit) mcp.ToolHandler {
 func (idx *operationIndex) dispatch(name string, audit catalogAudit) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var input struct {
-			Operation string
-			Arguments json.RawMessage
+			Operation         string
+			Arguments         json.RawMessage
+			ResolveCollection bool `json:"resolve_collection"`
 		}
 		id := strings.ReplaceAll(name, "_", ".")
-		if !decodeControl(req.Params.Arguments, &input, "operation", "arguments") || len(input.Operation) == 0 || len(input.Operation) > 128 || len(input.Arguments) == 0 || input.Arguments[0] != '{' {
+		keys := []string{"operation", "arguments"}
+		if name == readTool {
+			keys = append(keys, "resolve_collection")
+		}
+		if !decodeControl(req.Params.Arguments, &input, keys...) || len(input.Operation) == 0 || len(input.Operation) > 128 || len(input.Arguments) == 0 || input.Arguments[0] != '{' {
 			return catalogResult(ctx, audit, id, "invalid_arguments", nil), nil
 		}
 		e, ok := idx.byID[input.Operation]
@@ -228,12 +233,19 @@ func (idx *operationIndex) dispatch(name string, audit catalogAudit) mcp.ToolHan
 			}
 			return failure(ctx, id, code), nil
 		}
-		inner := *req.Params
-		inner.Name, inner.Arguments = nativeName(e.op.ID), input.Arguments
-		call := *req
-		call.Params = &inner
-		return idx.handler(e)(ctx, &call)
+		if input.ResolveCollection {
+			return idx.resolveFirstPage(ctx, req, e, input.Arguments, audit)
+		}
+		return idx.invokeEntry(ctx, req, e, input.Arguments)
 	}
+}
+
+func (idx *operationIndex) invokeEntry(ctx context.Context, req *mcp.CallToolRequest, e catalogEntry, args json.RawMessage) (*mcp.CallToolResult, error) {
+	inner := *req.Params
+	inner.Name, inner.Arguments = nativeName(e.op.ID), args
+	call := *req
+	call.Params = &inner
+	return idx.handler(e)(ctx, &call)
 }
 
 func decodeControl(raw json.RawMessage, dst any, keys ...string) bool {
@@ -256,10 +268,13 @@ func baselineInstructions(available map[string]bool) string {
 	if available["baseline_rules"] {
 		out.WriteString(" 用 baseline_rules 查检查项，续页保持筛选不变，传回 revision 和 next_offset 作为 offset。")
 	}
-	for _, block := range []string{baselineSources, baselineAIRouting, baselineShift, baselineGovernance} {
+	for _, block := range []string{baselineSources, baselineAIRouting, baselineShift, baselineGovernance, baselineOverview, " 用 baseline_waivers 查看豁免。", baselineStandards, baselineSave, baselinePlan} {
 		if !slices.ContainsFunc(promptTool.FindAllString(block, -1), func(name string) bool { return !available[name] }) {
 			out.WriteString(block)
 		}
+	}
+	if available["baseline_standard_save"] || available["baseline_change_plan"] {
+		out.WriteString(baselineConsent)
 	}
 	if available["baseline_refresh_one"] {
 		out.WriteString(" 只有用户对具体单台设备明确授权后，才可用 baseline_refresh_one 补采。")
@@ -269,7 +284,7 @@ func baselineInstructions(available map[string]bool) string {
 
 func (idx *operationIndex) runtimeGuidance() string {
 	var out strings.Builder
-	for _, id := range []string{"netops.port.check", "netops.access.check"} {
+	for _, id := range []string{"netops.port.check", "netops.access.check", diagnosisID} {
 		if e, ok := idx.byID[id]; ok {
 			out.WriteString(runtimeHint(e.op))
 		}

@@ -14,6 +14,7 @@ import (
 type argumentGrants struct {
 	artifacts, export, wirelessSensitive, pathPolicy bool
 	identityFields                                   map[string]bool
+	diagnosis                                        operator.DiagnosisAccess
 }
 
 func (m *Managed) argumentGrants(id Identity) argumentGrants {
@@ -23,6 +24,7 @@ func (m *Managed) argumentGrants(id Identity) argumentGrants {
 func (m *Managed) catalogArguments(key security.CatalogAccess) argumentGrants {
 	return argumentGrants{
 		pathPolicy:        m.pathPolicyVisible(key),
+		diagnosis:         m.diagnosisAccess(key),
 		identityFields:    fabricFields(func(f string) bool { return m.ceiling[f] && key.Field(f) }),
 		wirelessSensitive: m.ceiling["sensitive_read"] && key.Allows("wireless", "sensitive_read", true),
 		artifacts:         m.ceiling["sensitive_read"] && fullCoverage(key, "sensitive_read"),
@@ -39,6 +41,16 @@ func fabricLookup(id string) bool {
 }
 
 func (g argumentGrants) allows(op operator.Operation, key string) bool {
+	if op.ID == diagnosisID {
+		switch key {
+		case "since", "until":
+			return g.diagnosis.StationHistory
+		case "account":
+			return g.diagnosis.Account
+		case "policy-snapshot", "service":
+			return g.diagnosis.PolicySnapshot
+		}
+	}
 	if op.ID == pathID && (key == "policy-snapshot" || key == "service") {
 		return g.pathPolicy
 	}
@@ -65,7 +77,7 @@ func (g argumentGrants) allows(op operator.Operation, key string) bool {
 }
 
 func (g argumentGrants) project(op operator.Operation) (operator.Operation, bool) {
-	if op.ID != pathID && !fabricLookup(op.ID) && g.export && g.artifacts && g.wirelessSensitive {
+	if op.ID != pathID && op.ID != diagnosisID && !fabricLookup(op.ID) && g.export && g.artifacts && g.wirelessSensitive {
 		return op, true
 	}
 	props, _ := op.InputSchema["properties"].(map[string]any)
@@ -87,6 +99,9 @@ func (g argumentGrants) project(op operator.Operation) (operator.Operation, bool
 		delete(properties, key)
 	}
 	schema["properties"] = properties
+	if op.ID == diagnosisID && slices.Contains(hidden, "account") && properties["target"] != nil {
+		schema["required"] = []string{"target"}
+	}
 	for _, logic := range []string{"oneOf", "anyOf"} {
 		choices, ok := schema[logic].([]any)
 		if !ok {
@@ -104,27 +119,7 @@ func (g argumentGrants) project(op operator.Operation) (operator.Operation, bool
 		}
 		schema[logic] = allowed
 	}
-	if node, ok := schema["not"].(map[string]any); ok {
-		if !availableInputs(node, hidden) {
-			delete(schema, "not")
-		} else if fabricLookup(op.ID) {
-			// A prohibited combination that mentions a withheld lookup
-			// key is unreachable. Never leak hidden fields via schema logic.
-			if choices, ok := node["anyOf"].([]any); ok {
-				allowed := slices.DeleteFunc(slices.Clone(choices), func(v any) bool {
-					term, _ := v.(map[string]any)
-					return !availableInputs(term, hidden)
-				})
-				if len(allowed) == 0 {
-					delete(schema, "not")
-				} else {
-					logic := maps.Clone(node)
-					logic["anyOf"] = allowed
-					schema["not"] = logic
-				}
-			}
-		}
-	}
+	projectProhibition(schema, hidden, op.ID)
 	op.InputSchema = schema
 	op.Description = projectedDescription(op, hidden)
 	return op, true
@@ -240,4 +235,28 @@ func interactiveSchema(schema map[string]any) map[string]any {
 		}
 	}
 	return out
+}
+
+func projectProhibition(schema map[string]any, hidden []string, id string) {
+	if node, ok := schema["not"].(map[string]any); ok {
+		if !availableInputs(node, hidden) {
+			delete(schema, "not")
+		} else if fabricLookup(id) {
+			// A prohibited combination that mentions a withheld lookup
+			// key is unreachable. Never leak hidden fields via schema logic.
+			if choices, ok := node["anyOf"].([]any); ok {
+				allowed := slices.DeleteFunc(slices.Clone(choices), func(v any) bool {
+					term, _ := v.(map[string]any)
+					return !availableInputs(term, hidden)
+				})
+				if len(allowed) == 0 {
+					delete(schema, "not")
+				} else {
+					logic := maps.Clone(node)
+					logic["anyOf"] = allowed
+					schema["not"] = logic
+				}
+			}
+		}
+	}
 }

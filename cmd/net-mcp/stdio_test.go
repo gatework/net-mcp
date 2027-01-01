@@ -76,7 +76,7 @@ func TestStdio(t *testing.T) {
 		t.Fatalf("registered %d of %d tools", len(names), len(want))
 	}
 	// Personal sessions retain the port workflow but do not offer the managed watch.
-	checkPrompts(ctx, t, s, names, "", 64)
+	checkPrompts(ctx, t, s, names, "", 65)
 	for _, tc := range []struct {
 		name    string
 		args    map[string]any
@@ -133,6 +133,9 @@ func checkPrompts(ctx context.Context, t *testing.T, session *mcp.ClientSession,
 			t.Fatalf("%s: missing workflow or supplied input", prompt.Name)
 		}
 		checkGuideTools(t, prompt.Name, res.Messages[0].Content.(*mcp.TextContent).Text, tools)
+	}
+	if slices.Contains(tools, "netops_diagnose") && !seen["netops_wireless_ticket"] {
+		t.Fatal("missing wireless ticket workflow for the authorized diagnosis tool")
 	}
 	if len(seen) != count {
 		t.Fatalf("got %d prompts, want %d: %v", len(seen), count, seen)

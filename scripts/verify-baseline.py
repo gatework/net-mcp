@@ -221,9 +221,10 @@ def catalog(client, binary):
     actions.add("baseline_cache_import_preview")
     actions.update("baseline_change_" + v for v in ("plan", "show", "apply", "verify"))
     local = {"baseline_issues_" + name for name in ("list", "show", "gaps", "recheck", "repair_preview",
-                                                  "reports", "handoff", "summary", "sources")}
+                                                  "reports", "handoff", "summary", "sources", "track", "accept")}
     local |= {"baseline_cache_import", "baseline_standard_publish", "baseline_standard_history",
-              "baseline_change_register_manual", "baseline_commands", "baseline_completion"}
+              "baseline_change_register_manual", "baseline_change_verify_runtime", "baseline_commands", "baseline_completion"}
+    require({"baseline_issues_track", "baseline_issues_accept"} <= actions, "missing local field acceptance")
     actions -= local
     schemas = client.tool_schemas()
     tools = set(schemas)
@@ -231,6 +232,10 @@ def catalog(client, binary):
             "local issues commands exposed remotely")
     require(all("save" not in schema.get("properties", {}) for schema in schemas.values()),
             "local report writer exposed remotely")
+    for name, schema in schemas.items():
+        if name.startswith("baseline_standard_"):
+            forbidden = {"from", "saved", "review-plan", "review_plan"} & schema.get("properties", {}).keys()
+            require(not forbidden, f"local draft input exposed remotely: {name} {forbidden}")
     require(not (local & tools), f"local operation exposed remotely: {local & tools}")
     require(actions <= tools and all(t.startswith("baseline_") for t in tools), f"missing native routes {actions-tools}")
     prompts = client.send("prompts/list", {})["prompts"]

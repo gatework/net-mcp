@@ -97,14 +97,17 @@ func TestBaselineTaskDirection(t *testing.T) {
 		"我想改设备，不要改标准":                 "baseline.finding.repair_preview",
 		"我想改标准，不要改设备":                 "baseline.standard.preview",
 		"确认生成基线整改计划":                  issuePlan, "确认保存标准草案": saveStandard,
-		"确认按刚才的预览生成整改计划": issuePlan, "我确认本次试算，请保存为草案": saveStandard,
+		"哪些整改还没验完？":          "baseline.status",
+		"站点 LAB1 的基线待验明细":    "baseline.status",
+		"上海以后用这两台 NTP，不要改设备": "baseline.standard.preview",
+		"确认按刚才的预览生成整改计划":     issuePlan, "我确认本次试算，请保存为草案": saveStandard,
 	} {
 		got := idx.search(q, 3)
 		if len(got.Matches) == 0 || got.Matches[0].Operation != want || got.Clarification != "" {
 			t.Errorf("%s: %v", q, got)
 		}
 	}
-	for _, q := range []string{"不要保存标准草案", "我不确认保存标准草案", "别保存基线候选，我只想预览", "请先别保存标准草案", "我还没确认保存标准草案", "我不同意保存标准草案", "不要生成整改计划，先看看风险", "可以保存标准草案吗"} {
+	for _, q := range []string{"不要保存标准草案", "我不确认保存标准草案", "别保存基线候选，我只想预览", "请先别保存标准草案", "我还没确认保存标准草案", "我不同意保存标准草案", "不要生成整改计划，先看看风险", "可以保存标准草案吗", "等主管同意再保存标准草案", "确认一下保存标准草案的影响", "等我确认后再生成整改计划", "确认生成整改计划前，先看影响", "主管说确认生成整改计划"} {
 		for _, hit := range idx.search(q, 10).Matches {
 			if hit.Effect != "read" {
 				t.Errorf("negative request %s suggested %s", q, hit.Operation)

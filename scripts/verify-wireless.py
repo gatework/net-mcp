@@ -52,7 +52,7 @@ def env_for(directory):
     return env
 
 
-def setup(directory, source, live=False):
+def setup_inventory(directory, live=False):
     directory.mkdir(parents=True, exist_ok=False)
     conf = lab_layout.init(directory)
     (conf / "wireless.yml").write_text("{}\n")
@@ -61,6 +61,11 @@ def setup(directory, source, live=False):
     devices = [f"  - {{id: ac{i}, name: AC-{i}, platform: h3c_wireless, mgmt: {host}, site: {site}}}"
                for i, (host, site) in enumerate(zip(hosts, ("hq", "branch")), 1)]
     (conf / "devices.yml").write_text("devices:\n" + "\n".join(devices) + "\n")
+    return hosts
+
+
+def setup(directory, source, live=False):
+    hosts = setup_inventory(directory, live)
     art = artifact_dir(directory)
     rows, changed = [], []
     for name in FILES:
@@ -441,26 +446,33 @@ def verify_station_handoff(netops, directory, batch):
     require(page["scope"]["collection_id"] == batch and page["rows"], "station evidence was lost")
 
 
-def verify_atomic(client, binary, netops, directory, earlier, later):
+def atomic_reader(client, binary, netops, directory):
     # Every read is local. Compare the result with the CLI in the same environment.
-    capture = commands(directory)
-
-    def read(action, **args):
+    def read(action, *, link=None, issue=None, status=None, **args):
         name = action.replace(".", "_")
         doc = call(client, name, args)
-        require(doc.get("status") in ("ok", "partial", "findings") and doc["result_version"] == 1
+        version = 2 if action in ("redundancy", "assessment.list") else 1
+        require(doc.get("status") in ("ok", "partial", "findings") and doc["result_version"] == version
                 and doc["operation"] == "wireless." + action and doc.get("result") is not None,
                 f"wireless.{action}: unexpected response {str(doc)[:320]}")
         private_projection(doc)
         page = doc["result"]
         require(page["scope"]["environment"] == "lab" and len(page["rows"]) <= page["limit"]
                 and page["total"] >= len(page["rows"]), f"{action}: unstable page")
+        if status:
+            require(doc["status"] == status, f"{action}: expected {status}, received {doc['status']}")
+        if issue:
+            require(issue in {v["code"] for v in doc["issues"]}, f"{action}: missing issue {issue}")
+        if link is not None:
+            expected = [] if not link else [{"operation": "wireless." + link[0],
+                "arguments": {**link[1], **({"environment": "lab"} if client.stdio else {})}}]
+            require(doc["next_actions"] == expected, f"{action}: unexpected next_actions {doc['next_actions']}")
         expected_links = []
-        for link in doc["next_actions"]:
-            operation = link["operation"]
+        for suggestion in doc["next_actions"]:
+            operation = suggestion["operation"]
             follow = operation.removeprefix("wireless.").replace(".", "_")
             require(operation.startswith("wireless.") and follow in ATOMIC, "unexpected follow-up")
-            inputs = link["arguments"]
+            inputs = suggestion["arguments"]
             require(inputs.get("environment") == ("lab" if client.stdio else None), "incorrect follow-up environment")
             expected_links.append({"operation": operation, "arguments": {**inputs, "environment": "lab"}})
             result = call(client, follow, inputs)
@@ -480,6 +492,113 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
                 require(cli["result"].get(field) == page.get(field), f"{action}: different {field} from CLI")
         return page
 
+    return read
+
+
+def verify_events(client, binary, netops, directory, scope, patrol, basis):
+    private_projection(patrol)
+    require(patrol["result_version"] == 2 and patrol["operation"] == "wireless.patrol", "unexpected patrol version")
+    events = [row["event"] for row in patrol["result"]["items"] if "event" in row]
+    require(events, "no stable patrol events")
+    for event in events:
+        require(re.fullmatch(r"e_[0-9a-f]{32}", event["ref"]) and event["basis"] == basis
+                and event["priority"] in ("P1", "P2", "P3")
+                and event["state"] in ("observed", "needs_verification", "rule_passed", "unverified"),
+                "invalid event metadata")
+        if event["state"] != "unverified":
+            require(event.get("observed_at"), "verified event has no observation time")
+        for group in event.get("related", []):
+            require(re.fullmatch(r"g_[0-9a-f]{32}", group["ref"]) and group["findings"] >= 2
+                    and group["by"] in ("object", "site", "device", "uplink"), "invalid related findings")
+    groups = [g for e in events for g in e.get("related", [])]
+    if basis == "saved":
+        require(groups and any(e.get("previous_at") for e in events), "saved comparison lost groups or history")
+
+    refs = [events[0]["ref"]] + ([groups[0]["ref"]] if groups else [])
+    for ref in refs:
+        args = {**scope, "event": ref}
+        selected = call(client, "patrol", args)
+        private_projection(selected)
+        page = selected["result"]
+        require(selected["evidence"] == patrol["evidence"] and page["matched"] > 0 and page["items"]
+                and all(ref == i["event"]["ref"] or any(g["ref"] == ref for g in i["event"].get("related", []))
+                        for i in page["items"]), "event lookup lost its scope")
+        for executable, argv in [(binary, ["patrol"]), (netops, ["patrol", "--module", "wireless"])]:
+            if not executable:
+                continue
+            cli = native(executable, directory, [*argv, *json_args(args)])["result"]
+            require(page["matched"] == cli["matched"] and [i["event"] for i in cli["items"]] ==
+                    [i["event"] for i in page["items"]], "event ordering, identity or evidence differs from CLI")
+    absent = call(client, "patrol", {**scope, "event": "e_" + "0" * 32})
+    require(absent["result"]["matched"] == 0 and not absent["result"]["items"] and
+            absent["result"]["total"] == patrol["result"]["total"], "missing event changed the underlying findings")
+
+
+def verify_redundancy(net_mcp, binary, directory, netops):
+    # Two simultaneous controller tables are not reproducible by joining
+    # independent one-AC acquisitions. Seed an isolated store via Publish.
+    setup_inventory(directory)
+    conf = lab_layout.config(directory)
+    settings = conf / "wireless.yml"
+    settings.write_text("redundancy: [{mode: dual, devices: [ac1, ac2]}]\n")
+    subprocess.run(["go", "run", "./testdata/wireless", lab_layout.root(directory), conf / "devices.yml"],
+                   cwd=ROOT, check=True, timeout=180)
+    with service(net_mcp, directory, env_for(directory)) as (url, token):
+        client = MCP(url, token)
+        read = atomic_reader(client, binary, netops, directory)
+        paired, = read("redundancy", collection_id="paired", link=[])["rows"]
+        expected, = paired["expectations"]
+        require(paired["paired"] == paired["objects"] == expected["paired"] == 1 and paired["observations"] == 2
+                and expected["mode"] == "dual" and expected["verdict"] == "match"
+                and len(set(expected["device_keys"])) == len(set(expected["evidence_refs"])) == 2,
+                "dual AC inventory lost or duplicated evidence")
+        conflict, = read("redundancy", collection_id="conflict")["rows"]
+        deviation, = conflict["expectations"]
+        require(deviation["verdict"] == "mismatch" and deviation["reason"] == "role_conflict"
+                and conflict["objects"] == 2 and deviation["role_conflicts"] == conflict["role_conflicts"] == 1
+                and conflict["samples"][0]["relation"] == "role_conflict", "role conflict hidden by a configured pair")
+        scope = {"before": "paired", "after": "conflict", "focus": "redundancy"}
+        patrol = call(client, "patrol", scope)
+        item, = [i for i in patrol["result"]["items"] if i["rule"] == "redundancy.expectation"]
+        require(item["status"] == "fail" and item["confirmation"] == "needs_verification"
+                and item["event"]["state"] == "needs_verification" and item["event"]["priority"] == "P3"
+                and set(item["evidence"]) == set(deviation["evidence_refs"])
+                and item["next_action"]["operation"] == "wireless.redundancy"
+                and item["next_action"]["arguments"]["collection_id"] == "conflict",
+                "unverified registration became a confirmed outage or lost its batch")
+        verify_events(client, binary, netops, directory, scope, patrol, "preview")
+        ap_focus = call(client, "patrol", {**scope, "focus": "ap"})
+        private_projection(ap_focus)
+        require(all(ap_focus["result"][k] == patrol["result"][k] for k in
+                    ("failures", "needs_verification", "total", "unknown")) and
+                not any(i["rule"] == "redundancy.expectation" for i in ap_focus["result"]["items"]),
+                "AP focus changed global redundancy counts or displayed an unrelated finding")
+        key = expected["device_keys"][0]
+        read("collection.resolve", operation="client.list", device_key=key, status="partial", issue="observation_unavailable",
+             link=("controller.list", {"device_key": key}))
+        read("assessment.list", device_key=key, status="ok", issue="assessment_pair_required", link=[])
+        settings.write_text("redundancy: [{mode: single, devices: [ac1]}, {mode: stack, devices: [ac2]}]\n")
+        entry, = read("redundancy", collection_id="paired")["rows"]
+        require(entry["paired"] == 1 and {x["mode"] for x in entry["expectations"]} == {"single", "stack"}
+                and all(x["verdict"] == "mismatch" and x["unexpected_peers"] == 1 for x in entry["expectations"]),
+                "declared topology suppressed an unexpected peer")
+        settings.write_text("redundancy: [{mode: dual, devices: [ac1, private-controller]}]\n")
+        partial, = read("redundancy", collection_id="conflict")["rows"]
+        check, = partial["expectations"]
+        require(check["device_keys"] == [key] and check["verdict"] == "unknown" and
+                check["reason"] == "scope_incomplete" and "private-controller" not in json.dumps(partial),
+                "missing configured endpoint disclosed or inferred")
+        unknown = call(client, "patrol", scope)
+        private_projection(unknown)
+        item, = [i for i in unknown["result"]["items"] if i["rule"] == "redundancy.expectation"]
+        require(item["status"] == "unknown" and item["event"]["state"] == "unverified",
+                "missing endpoint produced a fault")
+    print("Wireless: dual-AC replay, expectation drift, patrol events and missing evidence verified", flush=True)
+
+
+def verify_atomic(client, binary, netops, directory, earlier, later):
+    capture = commands(directory)
+    read = atomic_reader(client, binary, netops, directory)
     review = call(client, "review", {"before": earlier, "after": later})
     private_projection(review)
     require(review["result"]["items"] and all(x["service"]["status"] == "not_verified" for x in review["result"]["items"]), "association is not proof of recovery")
@@ -487,7 +606,7 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
     private_projection(patrol)
     report, = patrol["result"]["reports"]
     expected = native(binary, directory, ["patrol", "--before", earlier, "--after", later])["result"]
-    require(patrol["operation"] == "wireless.patrol" and patrol["result_version"] == 1
+    require(patrol["operation"] == "wireless.patrol" and patrol["result_version"] == 2
             and patrol["evidence"] == [earlier, later] and patrol["result"]["reports"] == expected["reports"]
             and report["module"] == "wireless" and report["selection"] == "pinned"
             and report["source"] == "wireless_assessment" and report["checked"] == 1
@@ -495,6 +614,7 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
             f"unverified wireless patrol: {report}")
     require("latest" not in report["coverage"] and "reference" not in report["coverage"],
             "pinned comparison discovered unrequested history")
+    verify_events(client, binary, netops, directory, {"before": earlier, "after": later}, patrol, "saved")
     automatic = call(client, "patrol")
     private_projection(automatic)
     current, = automatic["result"]["reports"]
@@ -624,8 +744,13 @@ def verify_atomic(client, binary, netops, directory, earlier, later):
     read("client.list", **radio, weak=True)
     for action in ("client.associations", "auth.sessions", "client.diagnose"):
         require(read(action, **scope, target=obj["mac"])["rows"], f"{action}: missing evidence for associated station")
-    batches = {row["collection_id"] for row in read("assessment.list", device_key=key)["rows"]}
-    require({earlier, later} <= batches, "assessments missing from history")
+    pair = {"device_key": key, "before": earlier, "after": later}
+    history = read("assessment.list", device_key=key, link=("risk.compare", pair))
+    require({earlier, later} <= {row["collection_id"] for row in history["rows"]}, "assessments missing from history")
+    read("assessment.list", device_key=key, limit=1, status="ok", issue="assessment_pair_page_required",
+         link=("assessment.list", {"device_key": key, "limit": 1, "offset": 1}))
+    read("risk.compare", device_key=key, before="missing", after=later, status="partial", issue="before_assessment_unavailable",
+         link=("assessment.list", {"device_key": key}))
     risks = read("risk.list", **scope)
     require(risks["rows"], "health findings not returned")
     summary = read("risk.summary", **scope)
@@ -1014,6 +1139,7 @@ def main():
         else:
             fixture = root / "fixture-ssh"
             subprocess.run(["go", "build", "-o", fixture, "./testdata/stoneos"], cwd=ROOT, check=True)
+        verify_redundancy(net_mcp, binary, root / "redundancy", opts.netops.resolve(strict=True) if opts.netops else None)
         directory = root / "offline"
         env = setup(directory, source)
         snapshot, partial = (pinned(binary, directory, kind) for kind in ("captures", "partial"))

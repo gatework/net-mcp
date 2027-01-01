@@ -24,6 +24,10 @@ func main() {
 	switch {
 	case len(os.Args) == 3 && os.Args[1] == "port":
 		err = seedPort(ctx, os.Args[2])
+	case len(os.Args) == 3 && (os.Args[1] == "ticket" || os.Args[1] == "incident"):
+		err = seedTicket(ctx, os.Args[2], os.Args[1] == "incident")
+	case len(os.Args) == 3 && os.Args[1] == "recovery":
+		err = seedRecovery(ctx, os.Args[2])
 	case len(os.Args) == 3 && os.Args[1] == "evidence":
 		err = seedEvidence(ctx, os.Args[2], time.Now().UTC().Truncate(time.Second))
 	case len(os.Args) == 3 && os.Args[1] == "routing":
@@ -40,7 +44,7 @@ func main() {
 			err = a.Close()
 		}
 	default:
-		err = fmt.Errorf("usage: routefixture port ROOT | evidence ROOT | routing ROOT | routing-ledger ROOT | attempt ROOT PLAN | export INVENTORY DEVICE_DIR")
+		err = fmt.Errorf("usage: routefixture port ROOT | ticket ROOT | incident ROOT | recovery ROOT | evidence ROOT | routing ROOT | routing-ledger ROOT | attempt ROOT PLAN | export INVENTORY DEVICE_DIR")
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

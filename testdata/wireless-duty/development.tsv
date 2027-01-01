@@ -1,0 +1,41 @@
+id	operation	ticket
+D01	wireless.patrol	无线值班，哪些 AP 要先处理
+D02	wireless.patrol	今天接班无线网络有哪些风险
+D03	wireless.patrol	无线交班，先看待核实项
+D04	wireless.patrol	AP 巡检只看新增恶化
+D05	wireless.patrol	无线值守时怎么复核事件
+D06	wireless.patrol	按同一站点合并无线告警
+D07	wireless.patrol	当班哪些无线事件最紧急
+D08	wireless.patrol	按同一控制器归并无线告警
+D09	netops.patrol	全局交接班，按优先级列出告警
+D10	netops.patrol	无线和交换机跨域值班巡检
+D11	netops.patrol	跨模块检查无线和上联的共同告警
+D12	netops.patrol	所有模块当班事件汇总
+D13	wireless.redundancy	无线堆叠和主备预期核对
+D14	wireless.redundancy	全网双 AC 登记是否符合预期
+D15	wireless.redundancy	无线冗余单侧可见
+D16	wireless.ap.peers	无线 AP 双主冲突
+D17	wireless.coverage	无线控制器有哪些采集失败
+D18	wireless.coverage	无线 AC 采集覆盖缺口
+D19	wireless.assessment.list	无线巡检有哪些可用基线批次
+D20	wireless.risk.compare	无线两次巡检复验恢复
+D21	netops.diagnose	员工报障，无线连不上
+D22	netops.diagnose	Wi-Fi 登录失败怎么排查
+D23	netops.diagnose	无线账号认证失败
+D24	netops.diagnose	用户说无线网络很慢
+D25	netops.diagnose	无线用户上网卡顿
+D26	netops.diagnose	无线网速慢，联查交换机
+D27	netops.diagnose	无线接入后反复断开
+D28	netops.diagnose	WiFi 频繁掉线
+D29	netops.diagnose	无线用户时断时续
+D30	netops.diagnose	漫游异常怎么定位
+D31	netops.diagnose	无线走动时断网
+D32	netops.diagnose	无线用户跨 AP 切换失败
+D33	netops.diagnose	无线网络拿不到 IP
+D34	netops.diagnose	无线客户端地址异常，联查 BAM
+D35	netops.diagnose	连接 WiFi 后 DHCP 失败
+D36	netops.diagnose	无线用户访问目标服务不可达
+D37	netops.diagnose	无线能连接但打不开业务系统
+D38	netops.diagnose	无线访问不了 192.0.2.80 请核对防火墙
+D39	wireless.client.associations	固定批次无线终端全部关联候选
+D40	wireless.auth.sessions	固定批次无线认证会话记录

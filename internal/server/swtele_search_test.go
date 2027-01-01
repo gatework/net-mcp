@@ -38,6 +38,9 @@ func TestSwitchReadRouting(t *testing.T) {
 		{"SW01 下联故障波及哪些设备", "impact", false, false},
 		{"SW01 的上游是哪台", "dependencies", false, false},
 		{"SW01 聚合口还剩几条链路", "redundancy", false, false},
+		{"SW01 Po1 单个成员故障影响哪些设备", "impact", false, false},
+		{"SW01 Po1 逐个成员状态", "port", false, false},
+		{"SW01 Po1 当前备链路有几条", "redundancy", false, false},
 		{"园区网的交换拓扑", "topology", false, false},
 		{"不要采集，查看 SW01 的现有拓扑", "topology", false, false},
 		{"检修 SW01 前先预览补采范围", "collect.preview", false, false},
@@ -222,6 +225,39 @@ func TestSwitchMemberSelection(t *testing.T) {
 		got := idx.search(tc.q, 1)
 		if len(got.Matches) != 1 || got.Clarification != "" || !strings.Contains(got.Matches[0].Description, tc.tip) {
 			t.Errorf("%s: %+v", tc.q, got)
+		}
+	}
+}
+
+func TestSwitchMaintenanceScope(t *testing.T) {
+	t.Parallel()
+	var entries []catalogEntry
+	for _, op := range suite.Operations() {
+		entries = append(entries, catalogEntry{op: op})
+	}
+	idx := newOperationIndex(entries)
+	for _, tc := range []struct{ query, prefix, clarification string }{
+		{"SW01 Po1 单成员检修", "each-member=true", ""},
+		{"SW01 Po1 如果任意一条成员中断", "each-member=true", ""},
+		{"SW01 Po1 逐个检修成员，剩余带宽够吗", "each-member=true", ""},
+		{"SW01 Eth-Trunk7 每个成员分别断开时的风险", "each-member=true", ""},
+		{"SW01 Po1 拔出一根线", "each-member=true", ""},
+		{"SW01 停用 BAGG2 其中一条成员链路", "each-member=true", ""},
+		{"SW01 检修一个聚合组 Po1", "整组退出", ""},
+		{"SW01 Po1 整组退出", "整组退出", ""},
+		{"SW01 整机退出会影响哪些设备", "省略 port", ""},
+		{"SW01 检修单口", "maintenance=true", "端口名"},
+		{"SW01 检修聚合组", "maintenance=true", "端口名"},
+		{"SW01 Po1 和 Po10 一起检修", "一个物理口", "同时"},
+		{"SW1 和 SW10 同时检修", "一台设备", "同时"},
+		{"SW01 GE1/0/1 与 GE1/0/2 同时检修", "一个物理口", "同时"},
+		{"SW01 下电，Po1 还能连吗", "maintenance=true", "整台设备"},
+	} {
+		got := idx.search(tc.query, 3)
+		if len(got.Matches) != 1 || got.Matches[0].Operation != "swtele.impact" ||
+			!strings.Contains(strings.Split(got.Matches[0].Description, "。")[0], tc.prefix) ||
+			(got.Clarification == "") != (tc.clarification == "") || !strings.Contains(got.Clarification, tc.clarification) {
+			t.Errorf("%s: %v", tc.query, got)
 		}
 	}
 }
